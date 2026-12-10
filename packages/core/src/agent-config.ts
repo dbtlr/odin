@@ -111,21 +111,24 @@ export function loadOdinConfig(path: string): Effect.Effect<OdinConfig, ConfigEr
 /**
  * Loads the config file at `path` once. The first successful read is kept for
  * the life of the returned Effect, so a later bad edit never stops a running
- * Agent; a failed read is tried again the next time.
+ * Agent; a failed read is tried again the next time. Loads that overlap share
+ * the read in progress, so only one read is ever kept.
  */
 export function configLoader(path: string): Effect.Effect<OdinConfig, ConfigError> {
-  let loaded: OdinConfig | undefined;
-  return Effect.suspend(() =>
-    loaded === undefined
-      ? loadOdinConfig(path).pipe(
-          Effect.tap((config) =>
-            Effect.sync(() => {
-              loaded = config;
-            }),
-          ),
-        )
-      : Effect.succeed(loaded),
-  );
+  let shared: Effect.Effect<OdinConfig, ConfigError> | undefined;
+  return Effect.gen(function* () {
+    // Set before the read suspends, so an overlapping load joins this read.
+    shared ??= yield* Effect.cached(
+      loadOdinConfig(path).pipe(
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            shared = undefined;
+          }),
+        ),
+      ),
+    );
+    return yield* shared;
+  });
 }
 
 function isMissingFile(cause: unknown): boolean {

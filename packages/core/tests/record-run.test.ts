@@ -1,7 +1,7 @@
 import { EventType } from '@tanstack/ai';
 import type { StreamChunk } from '@tanstack/ai';
 import { fakeText } from '@tanstack/ai/testing';
-import { Effect, Stream } from 'effect';
+import { Deferred, Effect, Fiber, Stream } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import { startRun } from '../src/run.ts';
 import { recordRun } from '../src/thread-store/record-run.ts';
@@ -71,8 +71,19 @@ test('a client that stops reading fails the Run and stores no partial reply', as
   const result = await withStore(
     recordReply({
       responses: [{ text: 'Hello from Odin.' }],
-      // Reads the first chunk only, as a client that disconnects does.
-      consume: (stream) => Stream.runDrain(Stream.take(stream, 1)),
+      // Reads the first chunk, then interrupts the reading fiber, as a
+      // disconnecting client does to the server's response stream.
+      consume: (stream) =>
+        Effect.gen(function* () {
+          const firstChunk = yield* Deferred.make<void>();
+          const reader = yield* stream.pipe(
+            Stream.tap(() => Deferred.succeed(firstChunk, undefined)),
+            Stream.runDrain,
+            Effect.forkChild,
+          );
+          yield* Deferred.await(firstChunk);
+          yield* Fiber.interrupt(reader);
+        }),
     }),
   );
 
@@ -158,4 +169,23 @@ test('a Run whose outcome cannot be recorded is recorded as failed', async () =>
   );
 
   expect(executed.at(-1)).toEqual([{ _tag: 'FailRun', runId: 'r1', reason: 'database is locked' }]);
+});
+
+test('a stream that ends before the model finishes fails the Run with that reason', async () => {
+  const unfinished = truncatedReply.slice(0, 3);
+
+  const result = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.executeAll(openTurn);
+      yield* Stream.runDrain(recordRun({ runId: 'r1', chunks: Stream.fromIterable(unfinished) }));
+      return (yield* store.events).map(({ event }) => event).at(-1);
+    }),
+  );
+
+  expect(result).toMatchObject({
+    _tag: 'RunFailed',
+    reason: "The model's stream ended before the Run finished.",
+  });
 });

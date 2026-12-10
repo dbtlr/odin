@@ -10,6 +10,7 @@ import type { StoreError } from './store.ts';
 // recorded (ADR-0005). Text deltas are never stored.
 
 const disconnected = 'The client disconnected before the Run finished.';
+const endedEarly = "The model's stream ended before the Run finished.";
 
 /** Where a Run's recording stands: the text of each message so far, and whether the Run's outcome is recorded. */
 interface Recording {
@@ -79,10 +80,11 @@ export function recordRun({
           if ((yield* Ref.get(recording)).ended) {
             return;
           }
-          const reason =
-            Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
-              ? failureReason(exit.cause)
-              : disconnected;
+          const reason = Exit.isSuccess(exit)
+            ? endedEarly
+            : Cause.hasInterruptsOnly(exit.cause)
+              ? disconnected
+              : failureReason(exit.cause);
           yield* fail(reason);
         }).pipe(
           Effect.catch((error) =>

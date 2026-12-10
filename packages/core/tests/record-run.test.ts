@@ -7,6 +7,7 @@ import { startRun } from '../src/run.ts';
 import { recordRun } from '../src/thread-store/record-run.ts';
 import type { Command } from '../src/thread-store/decider.ts';
 import { StoreError, ThreadStore } from '../src/thread-store/store.ts';
+import type { ThreadMessage } from '../src/thread-store/store.ts';
 import { agent, openTurn, tempStoreRunner } from './fixtures.ts';
 
 const withStore = tempStoreRunner();
@@ -39,7 +40,7 @@ function recordReply({
     );
     return {
       run: yield* store.run('r1'),
-      messages: yield* store.threadMessages('t1'),
+      messages: conversation(yield* store.threadMessages('t1')),
       log: (yield* store.events).map(({ event }) => event),
     };
   });
@@ -67,12 +68,11 @@ test('a model error fails the Run with its message and records no reply', async 
   expect(result.log.at(-1)).toMatchObject({ _tag: 'RunFailed', reason: 'model unavailable' });
 });
 
-test('a client that stops reading fails the Run and stores no partial reply', async () => {
+test('an interrupted Run fails and stores no partial reply', async () => {
   const result = await withStore(
     recordReply({
       responses: [{ text: 'Hello from Odin.' }],
-      // Reads the first chunk, then interrupts the reading fiber, as a
-      // disconnecting client does to the server's response stream.
+      // Reads the first chunk, then interrupts the reading fiber.
       consume: (stream) =>
         Effect.gen(function* () {
           const firstChunk = yield* Deferred.make<void>();
@@ -90,7 +90,7 @@ test('a client that stops reading fails the Run and stores no partial reply', as
   expect(result.messages).toEqual([{ role: 'user', text: 'Hello?' }]);
   expect(result.log.at(-1)).toMatchObject({
     _tag: 'RunFailed',
-    reason: 'The client disconnected before the Run finished.',
+    reason: 'The Run was interrupted before it finished.',
   });
 });
 
@@ -113,7 +113,7 @@ test('a message that ends just before a Run error is not stored', async () => {
         recordRun({ runId: 'r1', chunks: Stream.fromIterable(truncatedReply) }),
       );
       return {
-        messages: yield* store.threadMessages('t1'),
+        messages: conversation(yield* store.threadMessages('t1')),
         run: yield* store.run('r1'),
       };
     }),
@@ -145,6 +145,7 @@ test('a Run whose outcome cannot be recorded is recorded as failed', async () =>
     agent: () => Effect.die('unused'),
     thread: () => Effect.die('unused'),
     run: () => Effect.die('unused'),
+    runningRun: () => Effect.die('unused'),
     threadMessages: () => Effect.die('unused'),
     events: Effect.die('unused'),
     rebuildProjections: Effect.die('unused'),
@@ -189,3 +190,8 @@ test('a stream that ends before the model finishes fails the Run with that reaso
     reason: "The model's stream ended before the Run finished.",
   });
 });
+
+/** A Thread's messages as the model sees them: role and text, in order. */
+function conversation(messages: ReadonlyArray<ThreadMessage>) {
+  return messages.map(({ role, text }) => ({ role, text }));
+}

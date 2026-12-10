@@ -29,6 +29,8 @@ export class StoreError extends Data.TaggedError('StoreError')<{ readonly messag
 
 /** One entry of the conversation the model sees. */
 export interface ThreadMessage {
+  /** The sequence number of the event that recorded the message. */
+  readonly sequence: number;
   readonly role: 'user' | 'assistant';
   readonly text: string;
 }
@@ -51,6 +53,8 @@ export class ThreadStore extends Context.Service<
     readonly agent: (name: string) => Effect.Effect<Option.Option<AgentRecord>, StoreError>;
     readonly thread: (id: string) => Effect.Effect<Option.Option<ThreadRecord>, StoreError>;
     readonly run: (id: string) => Effect.Effect<Option.Option<RunRecord>, StoreError>;
+    /** The Thread's Run that is `running`, if it has one. */
+    readonly runningRun: (threadId: string) => Effect.Effect<Option.Option<RunRecord>, StoreError>;
     /** A Thread's messages in log order. */
     readonly threadMessages: (
       threadId: string,
@@ -88,7 +92,11 @@ const RunRow = Schema.Struct({
   input_id: Schema.String,
   status: Schema.Literals(['running', 'completed', 'failed']),
 });
+function toRunRecord(row: typeof RunRow.Type): RunRecord {
+  return { id: row.id, threadId: row.thread_id, inputId: row.input_id, status: row.status };
+}
 const MessageRow = Schema.Struct({
+  sequence: Schema.Number,
   role: Schema.Literals(['user', 'assistant']),
   text: Schema.String,
 });
@@ -153,12 +161,15 @@ export const makeThreadStore = Effect.gen(function* () {
   const run = (id: string) =>
     Effect.map(
       first(RunRow, sql`SELECT id, thread_id, input_id, status FROM runs WHERE id = ${id}`),
-      Option.map((row): RunRecord => ({
-        id: row.id,
-        threadId: row.thread_id,
-        inputId: row.input_id,
-        status: row.status,
-      })),
+      Option.map(toRunRecord),
+    );
+  const runningRun = (threadId: string) =>
+    Effect.map(
+      first(
+        RunRow,
+        sql`SELECT id, thread_id, input_id, status FROM runs WHERE thread_id = ${threadId} AND status = 'running'`,
+      ),
+      Option.map(toRunRecord),
     );
 
   /** Loads the records a command names into a decision state. */
@@ -173,17 +184,23 @@ export const makeThreadStore = Effect.gen(function* () {
       const threadId = 'threadId' in command ? command.threadId : undefined;
       const inputId = 'inputId' in command ? command.inputId : undefined;
       const runId = 'runId' in command ? command.runId : undefined;
-      const [agentRecord, threadRecord, inputRecord, runRecord] = yield* Effect.all([
+      const [agentRecord, threadRecord, inputRecord, runRecord, threadRunning] = yield* Effect.all([
         agentName === undefined ? Effect.succeedNone : agent(agentName),
         threadId === undefined ? Effect.succeedNone : thread(threadId),
         inputId === undefined ? Effect.succeedNone : input(inputId),
         runId === undefined ? Effect.succeedNone : run(runId),
+        // Start Run is rejected while the Thread already has a Run running.
+        command._tag === 'StartRun' ? runningRun(command.threadId) : Effect.succeedNone,
       ]);
+      const runs = new Map(keyed(runRecord, (record) => record.id));
+      for (const record of Option.toArray(threadRunning)) {
+        runs.set(record.id, record);
+      }
       return {
         agents: keyed(agentRecord, (record) => record.name),
         threads: keyed(threadRecord, (record) => record.id),
         inputs: keyed(inputRecord, (record) => record.id),
-        runs: keyed(runRecord, (record) => record.id),
+        runs,
       };
     });
 
@@ -346,10 +363,11 @@ export const makeThreadStore = Effect.gen(function* () {
       ),
     thread,
     run,
+    runningRun,
     threadMessages: (threadId) =>
       rows(
         MessageRow,
-        sql`SELECT role, text FROM messages WHERE thread_id = ${threadId} ORDER BY sequence`,
+        sql`SELECT sequence, role, text FROM messages WHERE thread_id = ${threadId} ORDER BY sequence`,
       ),
     events,
     rebuildProjections,

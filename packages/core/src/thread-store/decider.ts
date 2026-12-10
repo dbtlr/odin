@@ -38,7 +38,10 @@ export interface RunRecord {
   readonly status: RunStatus;
 }
 
-/** The records a command is decided against. The store loads the ones the command names. */
+/**
+ * The records a command is decided against. The store loads the ones the
+ * command names; for Start Run, `runs` also holds the Thread's running Run.
+ */
 export interface DecisionState {
   readonly agents: ReadonlyMap<string, AgentRecord>;
   readonly threads: ReadonlyMap<string, ThreadRecord>;
@@ -88,6 +91,7 @@ export type RejectionRule =
   | 'InputInAnotherThread'
   | 'InputAlreadyStartedRun'
   | 'RunExists'
+  | 'ThreadBusy'
   | 'RunNotFound'
   | 'RunEnded';
 
@@ -168,6 +172,15 @@ export function decide(state: DecisionState, command: Command): Decision {
       }
       if (state.runs.has(command.runId)) {
         return reject('RunExists', `A Run with the id ${command.runId} already exists.`);
+      }
+      const busy = [...state.runs.values()].find(
+        (run) => run.threadId === command.threadId && run.status === 'running',
+      );
+      if (busy !== undefined) {
+        return reject(
+          'ThreadBusy',
+          `Thread ${command.threadId} already has Run ${busy.id} running. Wait for it to end before sending another message.`,
+        );
       }
       return accept({
         _tag: 'RunStarted',

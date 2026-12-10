@@ -1,7 +1,7 @@
 import type { StreamChunk } from '@tanstack/ai';
 import type { AIError } from '@tanstack/ai-effect';
 import { Cause, Effect, Exit, Ref, Stream } from 'effect';
-import type { CommandRejected } from './decider.ts';
+import type { Command, CommandRejected } from './decider.ts';
 import { ThreadStore } from './store.ts';
 import type { StoreError } from './store.ts';
 
@@ -11,17 +11,19 @@ import type { StoreError } from './store.ts';
 
 const disconnected = 'The client disconnected before the Run finished.';
 
-/** Where a Run's recording stands: the text of each unfinished message, and whether the Run has ended. */
+/** Where a Run's recording stands: the text of each message so far, and whether the Run's outcome is recorded. */
 interface Recording {
   readonly drafts: ReadonlyMap<string, string>;
   readonly ended: boolean;
 }
 
 /**
- * Passes a Run's chunks through and records it in the Thread store: each
- * finished message, then Run completed or Run failed. A Run whose stream stops
- * before the model finishes, such as when the client disconnects, is recorded
- * as failed, and its unfinished message is dropped.
+ * Passes a Run's chunks through and records it in the Thread store. When the
+ * model finishes the Run, its messages and Run completed commit together in
+ * one transaction. A Run that ends any other way is recorded as failed and
+ * none of its messages are stored: a model error, a failed stream, a stream
+ * that stops early such as when the client disconnects, or an outcome that
+ * could not be recorded.
  */
 export function recordRun({
   runId,
@@ -35,28 +37,22 @@ export function recordRun({
       const store = yield* ThreadStore;
       const recording = yield* Ref.make<Recording>({ drafts: new Map(), ended: false });
 
-      const recordMessage = (messageId: string) =>
-        Effect.gen(function* () {
-          const { drafts } = yield* Ref.get(recording);
-          const text = drafts.get(messageId);
-          yield* Ref.update(recording, (state) => ({
-            ...state,
-            drafts: without(state.drafts, messageId),
-          }));
-          if (text !== undefined && text !== '') {
-            yield* store.execute({ _tag: 'RecordAssistantMessage', runId, messageId, text });
-          }
-        });
+      // The Run counts as ended only once its outcome has committed, so a
+      // failed write still reaches `onStop`, which records Run failed.
+      const end = (commands: ReadonlyArray<Command>) =>
+        store
+          .executeAll(commands)
+          .pipe(Effect.andThen(Ref.update(recording, (state) => ({ ...state, ended: true }))));
 
-      const end = (outcome: { readonly failed: string } | 'completed') =>
-        Effect.gen(function* () {
-          yield* Ref.update(recording, (state) => ({ ...state, ended: true }));
-          yield* store.execute(
-            outcome === 'completed'
-              ? { _tag: 'CompleteRun', runId }
-              : { _tag: 'FailRun', runId, reason: outcome.failed },
-          );
-        });
+      const complete = Effect.gen(function* () {
+        const { drafts } = yield* Ref.get(recording);
+        const messages = [...drafts].flatMap(([messageId, text]): Array<Command> =>
+          text === '' ? [] : [{ _tag: 'RecordAssistantMessage', runId, messageId, text }],
+        );
+        yield* end([...messages, { _tag: 'CompleteRun', runId }]);
+      });
+
+      const fail = (reason: string) => end([{ _tag: 'FailRun', runId, reason }]);
 
       const record = (chunk: StreamChunk): Effect.Effect<void, StoreError | CommandRejected> => {
         switch (chunk.type) {
@@ -68,16 +64,10 @@ export function recordRun({
                 (state.drafts.get(chunk.messageId) ?? '') + chunk.delta,
               ),
             }));
-          case 'TEXT_MESSAGE_END':
-            return recordMessage(chunk.messageId);
           case 'RUN_FINISHED':
-            return Effect.gen(function* () {
-              const { drafts } = yield* Ref.get(recording);
-              yield* Effect.forEach(drafts.keys(), recordMessage, { discard: true });
-              yield* end('completed');
-            });
+            return complete;
           case 'RUN_ERROR':
-            return end({ failed: chunk.message });
+            return fail(chunk.message);
           default:
             return Effect.void;
         }
@@ -93,7 +83,7 @@ export function recordRun({
             Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
               ? failureReason(exit.cause)
               : disconnected;
-          yield* end({ failed: reason });
+          yield* fail(reason);
         }).pipe(
           Effect.catch((error) =>
             Effect.sync(() => console.error(`Could not record the end of Run ${runId}:`, error)),
@@ -108,10 +98,4 @@ export function recordRun({
 function failureReason(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   return error instanceof Error ? error.message : String(error);
-}
-
-function without<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<string, V> {
-  const next = new Map(map);
-  next.delete(key);
-  return next;
 }

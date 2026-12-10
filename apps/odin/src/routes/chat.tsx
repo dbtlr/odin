@@ -11,7 +11,7 @@ const connection = fetchServerSentEvents('/api/chat');
 
 /** A bare page that sends one message at a time and shows the streamed reply. */
 function Chat() {
-  // One page load is one Thread until the Thread store exists.
+  // One page load is one Thread: the page cannot load a stored Thread's history yet.
   const [threadId] = useState(() => crypto.randomUUID());
   const { messages, sendMessage, isLoading, error } = useChat({ connection, threadId });
   const [draft, setDraft] = useState('');

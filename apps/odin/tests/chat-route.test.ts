@@ -131,7 +131,7 @@ function postChat({
 }: {
   readonly threadId: string;
   readonly runId: string;
-  readonly messages: ReadonlyArray<{ readonly role: string; readonly content: string }>;
+  readonly messages: ReadonlyArray<{ readonly role: string; readonly content: unknown }>;
 }): Promise<Response> {
   const url = app.resolvedUrls?.local[0];
   if (url === undefined) {
@@ -322,4 +322,26 @@ test('a request with no user message is rejected with 400 and calls no model', a
 
   expect(response.status).toBe(400);
   expect(modelRequests).toHaveLength(before);
+});
+
+test('a user message sent as AG-UI text parts reaches the model as its text', async () => {
+  const response = await postChat({
+    threadId: 'thread-parts',
+    runId: 'run-parts',
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Hello ' },
+          { type: 'text', text: 'in parts.' },
+        ],
+      },
+    ],
+  });
+  await response.text();
+
+  expect(response.status).toBe(200);
+  expect(conversationOf(modelRequests.at(-1))).toEqual([
+    { role: 'user', content: 'Hello in parts.' },
+  ]);
 });

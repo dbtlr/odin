@@ -1,9 +1,12 @@
+import { EventType } from '@tanstack/ai';
+import type { StreamChunk } from '@tanstack/ai';
 import { fakeText } from '@tanstack/ai/testing';
 import { Effect, Stream } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import { startRun } from '../src/run.ts';
 import { recordRun } from '../src/thread-store/record-run.ts';
-import { ThreadStore } from '../src/thread-store/store.ts';
+import type { Command } from '../src/thread-store/decider.ts';
+import { StoreError, ThreadStore } from '../src/thread-store/store.ts';
 import { agent, openTurn, tempStoreRunner } from './fixtures.ts';
 
 const withStore = tempStoreRunner();
@@ -78,4 +81,81 @@ test('a client that stops reading fails the Run and stores no partial reply', as
     _tag: 'RunFailed',
     reason: 'The client disconnected before the Run finished.',
   });
+});
+
+/** A Run's chunks as the OpenAI-compatible adapter emits them when the model's response closes early. */
+const truncatedReply: ReadonlyArray<StreamChunk> = [
+  { type: EventType.RUN_STARTED, threadId: 't1', runId: 'r1', timestamp: 0 },
+  { type: EventType.TEXT_MESSAGE_START, messageId: 'm1', role: 'assistant', timestamp: 0 },
+  { type: EventType.TEXT_MESSAGE_CONTENT, messageId: 'm1', delta: 'An unfinished', timestamp: 0 },
+  { type: EventType.TEXT_MESSAGE_END, messageId: 'm1', timestamp: 0 },
+  { type: EventType.RUN_ERROR, message: 'The stream ended without a finish reason.', timestamp: 0 },
+];
+
+test('a message that ends just before a Run error is not stored', async () => {
+  const result = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.executeAll(openTurn);
+      yield* Stream.runDrain(
+        recordRun({ runId: 'r1', chunks: Stream.fromIterable(truncatedReply) }),
+      );
+      return {
+        messages: yield* store.threadMessages('t1'),
+        run: yield* store.run('r1'),
+      };
+    }),
+  );
+
+  expect(result.messages).toEqual([{ role: 'user', text: 'Hello?' }]);
+  expect(result.run).toMatchObject({ value: { status: 'failed' } });
+});
+
+test('a Run whose outcome cannot be recorded is recorded as failed', async () => {
+  const executed: Array<ReadonlyArray<Command>> = [];
+  // A store whose first write of a Run's completion fails, as SQLite does when
+  // another process holds the write lock past its busy timeout.
+  const store = ThreadStore.of({
+    execute: (command) => store.executeAll([command]),
+    executeAll: (commands) =>
+      Effect.suspend(() => {
+        const completes = commands.some(({ _tag }) => _tag === 'CompleteRun');
+        if (
+          completes &&
+          !executed.some((batch) => batch.some(({ _tag }) => _tag === 'CompleteRun'))
+        ) {
+          executed.push(commands);
+          return Effect.fail(new StoreError({ message: 'database is locked' }));
+        }
+        executed.push(commands);
+        return Effect.succeed([]);
+      }),
+    agent: () => Effect.die('unused'),
+    thread: () => Effect.die('unused'),
+    run: () => Effect.die('unused'),
+    threadMessages: () => Effect.die('unused'),
+    events: Effect.die('unused'),
+    rebuildProjections: Effect.die('unused'),
+    subscribe: Effect.die('unused'),
+  });
+  const model = fakeText();
+  model.setResponses([{ text: 'Hello from Odin.' }]);
+
+  await Effect.runPromise(
+    Stream.runDrain(
+      recordRun({
+        runId: 'r1',
+        chunks: startRun({
+          agent,
+          adapter: model,
+          messages: [{ role: 'user', content: 'Hello?' }],
+          threadId: 't1',
+          runId: 'r1',
+        }),
+      }),
+    ).pipe(Effect.ignore, Effect.provideService(ThreadStore, store)),
+  );
+
+  expect(executed.at(-1)).toEqual([{ _tag: 'FailRun', runId: 'r1', reason: 'database is locked' }]);
 });

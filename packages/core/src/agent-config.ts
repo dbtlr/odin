@@ -43,7 +43,7 @@ export const AgentConfig = Schema.Struct({
 export type AgentConfig = typeof AgentConfig.Type;
 
 /** Where the Thread store keeps its data. */
-export const StoreConfig = Schema.Struct({ file: Schema.NonEmptyString });
+export const StoreConfig = Schema.Struct({ file: Schema.optionalKey(Schema.NonEmptyString) });
 export type StoreConfig = typeof StoreConfig.Type;
 
 /** The Thread store file used when `store.file` is not set, relative to the working directory. */

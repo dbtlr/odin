@@ -64,7 +64,7 @@ Every projection can be rebuilt by clearing it and applying the whole log in seq
 2. The configured Agent is recorded with Configure Agent.
 3. One transaction runs three commands: Open Thread opens the Thread for that Agent the first time its id is seen, Receive Input records the newest user message in the request as a chat Input from the owner, and Start Run starts the Run. The other messages in the request are ignored. When any of the three is rejected, none of them is recorded, and the request is answered with 409 and a body that says which rule was broken.
 4. The model receives the Thread's stored messages, which now end with the new Input.
-5. Text deltas stream to the client and are not stored. When the model finishes a message, Record assistant message records its whole text. The Run ends with Run completed, or with Run failed when the model reports an error, the stream fails, or the client disconnects.
+5. Text deltas stream to the client and are not stored. When the model finishes the Run, one transaction runs Record assistant message for each of the Run's messages, with its whole text, and then Complete Run. A Run that ends any other way ends with Run failed and stores none of its messages: when the model reports an error, the stream fails, the client disconnects, or the Run's outcome cannot be recorded.
 
 A Run fails when its client disconnects only until Runs continue with no client attached, which [ADR-0002](decisions/0002-odin-owns-the-thread-store.md) requires and a later change delivers.
 

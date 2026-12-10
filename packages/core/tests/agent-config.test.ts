@@ -139,6 +139,17 @@ test('store.file names the Thread store file, against the working directory', ()
     }),
   ).toBe('/srv/odin/data/odin.db');
   expect(storeFilePath({ config: validConfig, cwd: '/srv/odin' })).toBe('/srv/odin/odin.db');
+  expect(storeFilePath({ config: { ...validConfig, store: {} }, cwd: '/srv/odin' })).toBe(
+    '/srv/odin/odin.db',
+  );
+});
+
+test('a store section without a file loads, keeping the default', async () => {
+  const path = await writeConfig(JSON.stringify({ ...validConfig, store: {} }));
+
+  const config = await Effect.runPromise(loadOdinConfig(path));
+
+  expect(config.store).toEqual({});
 });
 
 test('an empty store.file names the field at fault', async () => {

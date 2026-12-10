@@ -118,12 +118,29 @@ function newestUserText(messages: ReadonlyArray<UIMessage | ModelMessage>): stri
   if (newest === undefined) {
     return undefined;
   }
-  const parts =
+  const parts: ReadonlyArray<unknown> =
     'parts' in newest
       ? newest.parts
       : typeof newest.content === 'string'
-        ? [{ type: 'text' as const, content: newest.content }]
+        ? [{ type: 'text', content: newest.content }]
         : (newest.content ?? []);
-  const text = parts.flatMap((part) => (part.type === 'text' ? [part.content] : [])).join('');
+  const text = parts.flatMap((part) => textOfPart(part) ?? []).join('');
   return text === '' ? undefined : text;
+}
+
+/**
+ * The text of one message part. TanStack AI's parts carry it in `content`;
+ * AG-UI text parts that pass through unconverted carry it in `text`.
+ */
+function textOfPart(part: unknown): string | undefined {
+  if (typeof part !== 'object' || part === null || !('type' in part) || part.type !== 'text') {
+    return undefined;
+  }
+  if ('content' in part && typeof part.content === 'string') {
+    return part.content;
+  }
+  if ('text' in part && typeof part.text === 'string') {
+    return part.text;
+  }
+  return undefined;
 }

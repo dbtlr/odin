@@ -11,6 +11,9 @@
     "test": "vp test"
   },
   "dependencies": {
+    "@tanstack/ai": "catalog:",
+    "@tanstack/ai-effect": "catalog:",
+    "@tanstack/ai-openai": "catalog:",
     "effect": "catalog:"
   },
   "devDependencies": {

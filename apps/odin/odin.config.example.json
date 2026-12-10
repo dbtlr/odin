@@ -1,0 +1,12 @@
+{
+  "agent": {
+    "name": "Odin",
+    "instructions": "You are Odin, a chief of staff. Answer briefly and plainly.",
+    "model": {
+      "provider": "openai-compatible",
+      "baseURL": "https://api.anthropic.com/v1",
+      "model": "claude-sonnet-5-5",
+      "apiKeyEnv": "ODIN_MODEL_API_KEY"
+    }
+  }
+}

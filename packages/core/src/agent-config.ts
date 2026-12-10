@@ -1,0 +1,112 @@
+import { readFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { Data, Effect, Schema } from 'effect';
+
+/** The config file read when `ODIN_CONFIG` is not set, relative to the working directory. */
+export const defaultConfigFile = 'odin.config.json';
+
+/** A configuration problem that stops a Run before it starts. The message says what to fix. */
+export class ConfigError extends Data.TaggedError('ConfigError')<{ readonly message: string }> {}
+
+const isHttpUrl = Schema.makeFilter<string>(
+  (value) =>
+    (URL.canParse(value) && ['http:', 'https:'].includes(new URL(value).protocol)) ||
+    'Expected an http or https URL',
+);
+
+// A name, so a key pasted in by mistake fails here and is never repeated in an error.
+const isEnvVarName = Schema.makeFilter<string>(
+  (value) =>
+    /^[A-Za-z_][A-Za-z0-9_]*$/.test(value) ||
+    'Expected the name of an environment variable (letters, digits, and underscores), not a key',
+);
+
+/** Model access through an endpoint that serves the OpenAI Chat Completions API. */
+export const OpenAICompatibleModel = Schema.Struct({
+  provider: Schema.Literal('openai-compatible'),
+  baseURL: Schema.String.check(isHttpUrl),
+  model: Schema.NonEmptyString,
+  apiKeyEnv: Schema.String.check(isEnvVarName),
+});
+export type OpenAICompatibleModel = typeof OpenAICompatibleModel.Type;
+
+/** How an Agent reaches its model. `provider` discriminates the kinds. */
+export const ModelSelection = OpenAICompatibleModel;
+export type ModelSelection = typeof ModelSelection.Type;
+
+/** An Agent as the configuration file defines it. */
+export const AgentConfig = Schema.Struct({
+  name: Schema.NonEmptyString,
+  instructions: Schema.NonEmptyString,
+  model: ModelSelection,
+});
+export type AgentConfig = typeof AgentConfig.Type;
+
+/** The whole configuration file. See docs/configuration.md. */
+export const OdinConfig = Schema.Struct({ agent: AgentConfig });
+export type OdinConfig = typeof OdinConfig.Type;
+
+const decodeOdinConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinConfig), {
+  onExcessProperty: 'error',
+  errors: 'all',
+});
+
+/** The config file's absolute path: `ODIN_CONFIG` when set, else the default, against `cwd`. */
+export function configPath({
+  env,
+  cwd,
+}: {
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly cwd: string;
+}): string {
+  const configured = env['ODIN_CONFIG'];
+  return resolve(
+    cwd,
+    configured === undefined || configured === '' ? defaultConfigFile : configured,
+  );
+}
+
+/** Reads and validates the config file at `path`. */
+export function loadOdinConfig(path: string): Effect.Effect<OdinConfig, ConfigError> {
+  return Effect.gen(function* () {
+    const text = yield* Effect.tryPromise({
+      try: () => readFile(path, 'utf8'),
+      catch: (cause) =>
+        new ConfigError({
+          message: isMissingFile(cause)
+            ? `No Odin config at ${path}. Copy apps/odin/odin.config.example.json there, or set ODIN_CONFIG to the config file's path.`
+            : `Could not read the Odin config at ${path}: ${String(cause)}`,
+        }),
+    });
+    return yield* decodeOdinConfig(text).pipe(
+      Effect.mapError(
+        (error) =>
+          new ConfigError({ message: `The Odin config at ${path} is invalid:\n${error.message}` }),
+      ),
+    );
+  });
+}
+
+/**
+ * Loads the config file at `path` once. The first successful read is kept for
+ * the life of the returned Effect, so a later bad edit never stops a running
+ * Agent; a failed read is tried again the next time.
+ */
+export function configLoader(path: string): Effect.Effect<OdinConfig, ConfigError> {
+  let loaded: OdinConfig | undefined;
+  return Effect.suspend(() =>
+    loaded === undefined
+      ? loadOdinConfig(path).pipe(
+          Effect.tap((config) =>
+            Effect.sync(() => {
+              loaded = config;
+            }),
+          ),
+        )
+      : Effect.succeed(loaded),
+  );
+}
+
+function isMissingFile(cause: unknown): boolean {
+  return cause instanceof Error && 'code' in cause && cause.code === 'ENOENT';
+}

@@ -36,3 +36,6 @@ dist-ssr
 .output
 .tanstack
 .nitro
+
+# Local Odin configuration
+odin.config.json

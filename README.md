@@ -6,6 +6,7 @@ Odin is a self-hosted server that hosts persistent Agents. Its first Agent opera
 
 - [Glossary](docs/glossary.md): the domain model and its terms.
 - [Decisions](docs/decisions/README.md): the Architecture Decision Records.
+- [Configuration](docs/configuration.md): the configuration file and its Agent.
 
 ## Development
 
@@ -30,11 +31,19 @@ The repository is a pnpm workspace. [Vite+](https://viteplus.dev) (`vp`) runs fo
    pnpm install
    ```
 
-3. Start the development server:
+3. Configure the Agent. Copy the example configuration, then edit the copy as [Configuration](docs/configuration.md) describes:
 
    ```sh
-   pnpm dev
+   cp apps/odin/odin.config.example.json apps/odin/odin.config.json
    ```
+
+4. Start the development server, with the model's API key in the variable that the configuration's `apiKeyEnv` names:
+
+   ```sh
+   ODIN_MODEL_API_KEY=<your key> pnpm dev
+   ```
+
+   Open `/chat` on the address the server prints to talk to the Agent.
 
 Run the checks before you push:
 

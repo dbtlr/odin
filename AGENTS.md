@@ -1,3 +1,8 @@
 # odin
 
-Odin is a new bot that will act as not only a fleet manager, but also a chief of staff. It is an experiment in building a chatbot framework that has a harness underneath it.
+Odin is a self-hosted server that hosts persistent Agents. Its first Agent operates a fleet of machines and acts as chief of staff across projects. Odin is also an experiment in building an agent framework and its chat UI.
+
+## Domain model and decisions
+
+- [docs/glossary.md](docs/glossary.md) is the domain model. Read it before planning or reviewing, and use its terms in code, documents, and task records.
+- [docs/decisions/README.md](docs/decisions/README.md) indexes the Architecture Decision Records and says how each status binds work. Check a plan against it before implementing, and read the full record for any decision the plan touches.

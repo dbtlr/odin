@@ -42,4 +42,4 @@ Run every check that CI runs:
 pnpm run ready
 ```
 
-`ready` runs `vp check` (format, lint, and type check), then the tests and the build in each package.
+`ready` runs `vp check` (format, lint, and type check), then each package's `test` and `build` scripts.

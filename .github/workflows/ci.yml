@@ -27,3 +27,6 @@ jobs:
         run: pnpm exec vp run -r test
       - name: Build
         run: pnpm exec vp run -r build
+      # The build regenerates routeTree.gen.ts. A diff means the committed route tree was stale.
+      - name: Check that the build left no changes
+        run: git diff --exit-code

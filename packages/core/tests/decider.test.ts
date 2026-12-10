@@ -1,0 +1,235 @@
+import { Result } from 'effect';
+import { describe, expect, test } from 'vite-plus/test';
+import { decide, emptyDecisionState } from '../src/thread-store/decider.ts';
+import type {
+  AgentRecord,
+  Command,
+  DecisionState,
+  RunRecord,
+} from '../src/thread-store/decider.ts';
+import type { OdinEvent } from '../src/thread-store/events.ts';
+
+const agent: AgentRecord = {
+  name: 'Odin',
+  instructions: 'You are Odin. Answer briefly.',
+  model: {
+    provider: 'openai-compatible',
+    baseURL: 'https://models.example/v1',
+    model: 'test-model',
+    apiKeyEnv: 'TEST_KEY',
+  },
+};
+
+const owner = { kind: 'owner' } as const;
+
+/** A state holding the Agent, Thread t1, Input i1, and, when given, Run r1. */
+function stateWith({ run }: { readonly run?: RunRecord } = {}): DecisionState {
+  return {
+    agents: new Map([[agent.name, agent]]),
+    threads: new Map([['t1', { id: 't1', agentName: agent.name }]]),
+    inputs: new Map([['i1', { id: 'i1', threadId: 't1', runId: run?.id }]]),
+    runs: new Map(run === undefined ? [] : [[run.id, run]]),
+  };
+}
+
+const running: RunRecord = { id: 'r1', threadId: 't1', inputId: 'i1', status: 'running' };
+
+function events(state: DecisionState, command: Command): ReadonlyArray<OdinEvent> {
+  return Result.getOrThrow(decide(state, command));
+}
+
+function rejection(state: DecisionState, command: Command): string {
+  const result = decide(state, command);
+  if (Result.isSuccess(result)) {
+    throw new Error(`Expected a rejection, got ${JSON.stringify(result.success)}`);
+  }
+  return result.failure.rule;
+}
+
+/** Receive Input of a chat message as Input `inputId` on `threadId`. */
+function receive(inputId: string, threadId = 't1'): Command {
+  return {
+    _tag: 'ReceiveInput',
+    threadId,
+    inputId,
+    principal: owner,
+    input: { kind: 'chat', text: 'Hello?' },
+  };
+}
+
+/** Start Run, by default of Run r1 for Input i1 on Thread t1. */
+function start({
+  threadId = 't1',
+  runId = 'r1',
+  inputId = 'i1',
+}: { threadId?: string; runId?: string; inputId?: string } = {}): Command {
+  return { _tag: 'StartRun', threadId, runId, inputId };
+}
+
+describe('Configure Agent', () => {
+  test('records a new Agent', () => {
+    expect(events(emptyDecisionState, { _tag: 'ConfigureAgent', agent })).toEqual([
+      { _tag: 'AgentConfigured', ...agent },
+    ]);
+  });
+
+  test('records nothing when the stored Agent is the same', () => {
+    expect(events(stateWith(), { _tag: 'ConfigureAgent', agent })).toEqual([]);
+  });
+
+  test('records a change of instructions or model', () => {
+    const changed = { ...agent, model: { ...agent.model, model: 'other-model' } };
+    expect(events(stateWith(), { _tag: 'ConfigureAgent', agent: changed })).toEqual([
+      { _tag: 'AgentConfigured', ...changed },
+    ]);
+  });
+});
+
+describe('Open Thread', () => {
+  test('opens a Thread for an existing Agent', () => {
+    const state = { ...stateWith(), threads: new Map() };
+    expect(events(state, { _tag: 'OpenThread', threadId: 't2', agentName: 'Odin' })).toEqual([
+      { _tag: 'ThreadOpened', threadId: 't2', agentName: 'Odin' },
+    ]);
+  });
+
+  test('records nothing when the Thread is already open for the same Agent', () => {
+    expect(events(stateWith(), { _tag: 'OpenThread', threadId: 't1', agentName: 'Odin' })).toEqual(
+      [],
+    );
+  });
+
+  test('rejects an unknown Agent', () => {
+    expect(
+      rejection(emptyDecisionState, { _tag: 'OpenThread', threadId: 't1', agentName: 'Odin' }),
+    ).toBe('AgentNotFound');
+  });
+
+  test('rejects a Thread that is open for a different Agent', () => {
+    const state = {
+      ...stateWith(),
+      agents: new Map([
+        ['Odin', agent],
+        ['Frigg', { ...agent, name: 'Frigg' }],
+      ]),
+    };
+    expect(rejection(state, { _tag: 'OpenThread', threadId: 't1', agentName: 'Frigg' })).toBe(
+      'ThreadOpenForAnotherAgent',
+    );
+  });
+});
+
+describe('Receive Input', () => {
+  test('records a chat Input from the owner', () => {
+    expect(events(stateWith(), receive('i2'))).toEqual([
+      {
+        _tag: 'InputReceived',
+        threadId: 't1',
+        inputId: 'i2',
+        principal: owner,
+        input: { kind: 'chat', text: 'Hello?' },
+      },
+    ]);
+  });
+
+  test('rejects an unknown Thread', () => {
+    expect(rejection(stateWith(), receive('i2', 't9'))).toBe('ThreadNotFound');
+  });
+
+  test('rejects a repeated Input id', () => {
+    expect(rejection(stateWith(), receive('i1'))).toBe('InputExists');
+  });
+});
+
+describe('Start Run', () => {
+  test('starts a Run for an Input', () => {
+    expect(events(stateWith(), start())).toEqual([
+      { _tag: 'RunStarted', threadId: 't1', runId: 'r1', inputId: 'i1' },
+    ]);
+  });
+
+  test('rejects an unknown Thread', () => {
+    expect(rejection(stateWith(), start({ threadId: 't9' }))).toBe('ThreadNotFound');
+  });
+
+  test('rejects an unknown Input', () => {
+    expect(rejection(stateWith(), start({ inputId: 'i9' }))).toBe('InputNotFound');
+  });
+
+  test("rejects another Thread's Input", () => {
+    const state = {
+      ...stateWith(),
+      threads: new Map([
+        ['t1', { id: 't1', agentName: 'Odin' }],
+        ['t2', { id: 't2', agentName: 'Odin' }],
+      ]),
+    };
+    expect(rejection(state, start({ threadId: 't2' }))).toBe('InputInAnotherThread');
+  });
+
+  test('rejects an Input that already started a Run', () => {
+    expect(rejection(stateWith({ run: running }), start({ runId: 'r2' }))).toBe(
+      'InputAlreadyStartedRun',
+    );
+  });
+
+  test('rejects a repeated Run id', () => {
+    const state = stateWith({ run: running });
+    const withNewInput = {
+      ...state,
+      inputs: new Map([...state.inputs, ['i2', { id: 'i2', threadId: 't1', runId: undefined }]]),
+    };
+    expect(rejection(withNewInput, start({ inputId: 'i2' }))).toBe('RunExists');
+  });
+});
+
+describe('a running Run', () => {
+  const record: Command = {
+    _tag: 'RecordAssistantMessage',
+    runId: 'r1',
+    messageId: 'm1',
+    text: 'Hello from Odin.',
+  };
+
+  test("records an assistant message on the Run's own Thread", () => {
+    expect(events(stateWith({ run: running }), record)).toEqual([
+      {
+        _tag: 'AssistantMessageRecorded',
+        threadId: 't1',
+        runId: 'r1',
+        messageId: 'm1',
+        text: 'Hello from Odin.',
+      },
+    ]);
+  });
+
+  test('completes', () => {
+    expect(events(stateWith({ run: running }), { _tag: 'CompleteRun', runId: 'r1' })).toEqual([
+      { _tag: 'RunCompleted', threadId: 't1', runId: 'r1' },
+    ]);
+  });
+
+  test('fails with a reason', () => {
+    expect(
+      events(stateWith({ run: running }), { _tag: 'FailRun', runId: 'r1', reason: 'boom' }),
+    ).toEqual([{ _tag: 'RunFailed', threadId: 't1', runId: 'r1', reason: 'boom' }]);
+  });
+
+  test.each<Command>([
+    record,
+    { _tag: 'CompleteRun', runId: 'r1' },
+    { _tag: 'FailRun', runId: 'r1', reason: 'boom' },
+  ])('rejects $_tag for an unknown Run', (command) => {
+    expect(rejection(stateWith(), command)).toBe('RunNotFound');
+  });
+
+  test.each<Command>([
+    record,
+    { _tag: 'CompleteRun', runId: 'r1' },
+    { _tag: 'FailRun', runId: 'r1', reason: 'boom' },
+  ])('rejects $_tag once the Run has ended', (command) => {
+    for (const status of ['completed', 'failed'] as const) {
+      expect(rejection(stateWith({ run: { ...running, status } }), command)).toBe('RunEnded');
+    }
+  });
+});

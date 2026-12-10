@@ -3,7 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Exit } from 'effect';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { configLoader, configPath, loadOdinConfig, textAdapterFor } from '../src/index.ts';
+import {
+  configLoader,
+  configPath,
+  loadOdinConfig,
+  storeFilePath,
+  textAdapterFor,
+} from '../src/index.ts';
 import type { OdinConfig } from '../src/index.ts';
 
 const validConfig = {
@@ -123,6 +129,24 @@ test('ODIN_CONFIG picks the config file, against the working directory', () => {
     '/srv/odin/conf/odin.json',
   );
   expect(configPath({ env: {}, cwd: '/srv/odin' })).toBe('/srv/odin/odin.config.json');
+});
+
+test('store.file names the Thread store file, against the working directory', () => {
+  expect(
+    storeFilePath({
+      config: { ...validConfig, store: { file: 'data/odin.db' } },
+      cwd: '/srv/odin',
+    }),
+  ).toBe('/srv/odin/data/odin.db');
+  expect(storeFilePath({ config: validConfig, cwd: '/srv/odin' })).toBe('/srv/odin/odin.db');
+});
+
+test('an empty store.file names the field at fault', async () => {
+  const path = await writeConfig(JSON.stringify({ ...validConfig, store: { file: '' } }));
+
+  const message = await failureMessage(loadOdinConfig(path));
+
+  expect(message).toContain('file');
 });
 
 test('the config loader keeps its first good read when the file later breaks', async () => {

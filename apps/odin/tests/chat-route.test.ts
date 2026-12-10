@@ -107,14 +107,59 @@ beforeAll(async () => {
           apiKeyEnv: 'ODIN_TEST_MODEL_KEY',
         },
       },
+      store: { file: join(configDirectory, 'odin.db') },
     }),
   );
   process.env['ODIN_CONFIG'] = configFile;
   process.env['ODIN_TEST_MODEL_KEY'] = 'test-key';
 
-  app = await createServer({ root: appRoot, logLevel: 'silent', server: { port: 0 } });
-  await app.listen();
+  app = await startApp();
 });
+
+/** Starts the Odin app on a free port. */
+async function startApp(): Promise<ViteDevServer> {
+  const server = await createServer({ root: appRoot, logLevel: 'silent', server: { port: 0 } });
+  await server.listen();
+  return server;
+}
+
+/** Posts one chat request, as the chat page's client does, with `messages` as the client's history. */
+function postChat({
+  threadId,
+  runId,
+  messages,
+}: {
+  readonly threadId: string;
+  readonly runId: string;
+  readonly messages: ReadonlyArray<{ readonly role: string; readonly content: string }>;
+}): Promise<Response> {
+  const url = app.resolvedUrls?.local[0];
+  if (url === undefined) {
+    throw new Error('The Odin app has no local URL');
+  }
+  return fetch(new URL('/api/chat', url), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      threadId,
+      runId,
+      messages: messages.map((message, index) => ({ id: `message-${index}`, ...message })),
+      tools: [],
+      context: [],
+      state: {},
+      forwardedProps: {},
+    }),
+  });
+}
+
+/** The conversation a model request carried after its system prompt. */
+function conversationOf(
+  request: ModelRequest | undefined,
+): Array<{ role: string; content: unknown }> {
+  return (request?.body.messages ?? [])
+    .filter(({ role }) => role !== 'system')
+    .map(({ role, content }) => ({ role, content }));
+}
 
 afterAll(async () => {
   await app.close();
@@ -178,6 +223,102 @@ test('a request that is not a chat request is rejected without calling the model
     headers: { 'content-type': 'application/json' },
     body: '{ not json',
   });
+
+  expect(response.status).toBe(400);
+  expect(modelRequests).toHaveLength(before);
+});
+
+test('the model receives the stored history of the Thread, not the history the client sent', async () => {
+  const first = await postChat({
+    threadId: 'thread-history',
+    runId: 'run-history-1',
+    messages: [{ role: 'user', content: 'Hello?' }],
+  });
+  await first.text();
+  const before = modelRequests.length;
+
+  const second = await postChat({
+    threadId: 'thread-history',
+    runId: 'run-history-2',
+    messages: [
+      { role: 'user', content: 'A history the client made up.' },
+      { role: 'assistant', content: 'A reply Odin never gave.' },
+      { role: 'user', content: 'And now?' },
+    ],
+  });
+  await second.text();
+
+  expect(second.status).toBe(200);
+  expect(modelRequests).toHaveLength(before + 1);
+  expect(conversationOf(modelRequests.at(-1))).toEqual([
+    { role: 'user', content: 'Hello?' },
+    { role: 'assistant', content: replyParts.join('') },
+    { role: 'user', content: 'And now?' },
+  ]);
+});
+
+test('a Thread reads back from the store after the server restarts', async () => {
+  const first = await postChat({
+    threadId: 'thread-restart',
+    runId: 'run-restart-1',
+    messages: [{ role: 'user', content: 'Remember this.' }],
+  });
+  await first.text();
+
+  await app.close();
+  app = await startApp();
+
+  const second = await postChat({
+    threadId: 'thread-restart',
+    runId: 'run-restart-2',
+    messages: [{ role: 'user', content: 'What did I say?' }],
+  });
+  await second.text();
+
+  expect(second.status).toBe(200);
+  expect(conversationOf(modelRequests.at(-1))).toEqual([
+    { role: 'user', content: 'Remember this.' },
+    { role: 'assistant', content: replyParts.join('') },
+    { role: 'user', content: 'What did I say?' },
+  ]);
+});
+
+test('a repeated Run id is rejected with 409, calls no model, and records nothing', async () => {
+  const first = await postChat({
+    threadId: 'thread-repeat',
+    runId: 'run-repeat',
+    messages: [{ role: 'user', content: 'Once.' }],
+  });
+  await first.text();
+  const before = modelRequests.length;
+
+  const repeated = await postChat({
+    threadId: 'thread-repeat',
+    runId: 'run-repeat',
+    messages: [{ role: 'user', content: 'Twice?' }],
+  });
+
+  expect(repeated.status).toBe(409);
+  expect(await repeated.json()).toMatchObject({ error: expect.stringContaining('run-repeat') });
+  expect(modelRequests).toHaveLength(before);
+
+  const next = await postChat({
+    threadId: 'thread-repeat',
+    runId: 'run-repeat-2',
+    messages: [{ role: 'user', content: 'Again.' }],
+  });
+  await next.text();
+  expect(conversationOf(modelRequests.at(-1))).toEqual([
+    { role: 'user', content: 'Once.' },
+    { role: 'assistant', content: replyParts.join('') },
+    { role: 'user', content: 'Again.' },
+  ]);
+});
+
+test('a request with no user message is rejected with 400 and calls no model', async () => {
+  const before = modelRequests.length;
+
+  const response = await postChat({ threadId: 'thread-empty', runId: 'run-empty', messages: [] });
 
   expect(response.status).toBe(400);
   expect(modelRequests).toHaveLength(before);

@@ -1,0 +1,68 @@
+import { Effect } from 'effect';
+import { Migrator } from 'effect/sql';
+import { SqlClient } from 'effect/sql';
+
+// The Thread store's schema. A migration is never edited once it has shipped:
+// a change is a new migration, followed by a rebuild of the projections when a
+// projection's shape changed (ADR-0005).
+
+const initialSchema = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // The log. `sequence` orders every event; `stream_version` numbers the events
+  // of one stream, and the unique index rejects a conflicting write.
+  yield* sql`
+    CREATE TABLE events (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_id TEXT NOT NULL UNIQUE,
+      stream_id TEXT NOT NULL,
+      stream_version INTEGER NOT NULL,
+      type TEXT NOT NULL,
+      version INTEGER NOT NULL,
+      recorded_at TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      UNIQUE (stream_id, stream_version)
+    )
+  `;
+  // The projections, rebuilt from the log by `rebuildProjections`.
+  yield* sql`
+    CREATE TABLE agents (
+      name TEXT PRIMARY KEY,
+      instructions TEXT NOT NULL,
+      model TEXT NOT NULL
+    )
+  `;
+  yield* sql`CREATE TABLE threads (id TEXT PRIMARY KEY, agent_name TEXT NOT NULL)`;
+  yield* sql`
+    CREATE TABLE inputs (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      principal TEXT NOT NULL,
+      content TEXT NOT NULL,
+      run_id TEXT
+    )
+  `;
+  yield* sql`
+    CREATE TABLE runs (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      input_id TEXT NOT NULL,
+      status TEXT NOT NULL,
+      failure_reason TEXT
+    )
+  `;
+  // A Thread's messages, ordered by the sequence of the event that added each.
+  yield* sql`
+    CREATE TABLE messages (
+      sequence INTEGER PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      role TEXT NOT NULL,
+      text TEXT NOT NULL
+    )
+  `;
+  yield* sql`CREATE INDEX messages_by_thread ON messages (thread_id, sequence)`;
+});
+
+/** Every migration of the Thread store, in order. */
+export const threadStoreMigrations = Migrator.fromRecord({
+  '0001_initial_schema': initialSchema,
+});

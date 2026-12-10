@@ -11,6 +11,7 @@
     "test": "vp test"
   },
   "dependencies": {
+    "@effect/sql-sqlite-node": "catalog:",
     "@tanstack/ai": "catalog:",
     "@tanstack/ai-effect": "catalog:",
     "@tanstack/ai-openai": "catalog:",

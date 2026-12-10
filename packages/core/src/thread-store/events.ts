@@ -1,0 +1,162 @@
+import { Data, Effect, Schema } from 'effect';
+
+// Odin's own event types (ADR-0002). Every stored event stays decodable for
+// good (ADR-0005): a schema here never changes in place. A change adds the
+// next version and a step in `decodeStoredEvent` that upgrades the previous one.
+
+/** How an Agent reached its model when the event was recorded. A copy of the config shape, so a config change never changes stored events. */
+const StoredModelSelection = Schema.Struct({
+  provider: Schema.Literal('openai-compatible'),
+  baseURL: Schema.String,
+  model: Schema.String,
+  apiKeyEnv: Schema.String,
+});
+
+/** Who is behind an Input. Only the owner, in chat, exists so far. */
+export const Principal = Schema.Struct({ kind: Schema.Literal('owner') });
+export type Principal = typeof Principal.Type;
+
+/** What an Input carries. Only a chat message exists so far. */
+export const InputContent = Schema.Struct({ kind: Schema.Literal('chat'), text: Schema.String });
+export type InputContent = typeof InputContent.Type;
+
+export const AgentConfigured = Schema.TaggedStruct('AgentConfigured', {
+  name: Schema.String,
+  instructions: Schema.String,
+  model: StoredModelSelection,
+});
+
+export const ThreadOpened = Schema.TaggedStruct('ThreadOpened', {
+  threadId: Schema.String,
+  agentName: Schema.String,
+});
+
+export const InputReceived = Schema.TaggedStruct('InputReceived', {
+  threadId: Schema.String,
+  inputId: Schema.String,
+  principal: Principal,
+  input: InputContent,
+});
+
+export const RunStarted = Schema.TaggedStruct('RunStarted', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  inputId: Schema.String,
+});
+
+/** A finished model message with the `assistant` role: the Agent's reply. */
+export const AssistantMessageRecorded = Schema.TaggedStruct('AssistantMessageRecorded', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  messageId: Schema.String,
+  text: Schema.String,
+});
+
+export const RunCompleted = Schema.TaggedStruct('RunCompleted', {
+  threadId: Schema.String,
+  runId: Schema.String,
+});
+
+export const RunFailed = Schema.TaggedStruct('RunFailed', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  reason: Schema.String,
+});
+
+/** Every event the Thread store records, at its current version. */
+export const OdinEvent = Schema.Union([
+  AgentConfigured,
+  ThreadOpened,
+  InputReceived,
+  RunStarted,
+  AssistantMessageRecorded,
+  RunCompleted,
+  RunFailed,
+]);
+export type OdinEvent = typeof OdinEvent.Type;
+export type OdinEventType = OdinEvent['_tag'];
+
+/** The version each event type is written at. */
+export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
+  AgentConfigured: 1,
+  ThreadOpened: 1,
+  InputReceived: 1,
+  RunStarted: 1,
+  AssistantMessageRecorded: 1,
+  RunCompleted: 1,
+  RunFailed: 1,
+};
+
+/** The stream an event belongs to: its Agent's, or its Thread's. */
+export function streamIdOf(event: OdinEvent): string {
+  return event._tag === 'AgentConfigured' ? `agent:${event.name}` : `thread:${event.threadId}`;
+}
+
+/** An event as the log stores it, with the envelope the store adds. */
+export interface StoredEvent {
+  readonly sequence: number;
+  readonly eventId: string;
+  readonly streamId: string;
+  readonly streamVersion: number;
+  readonly recordedAt: string;
+  readonly event: OdinEvent;
+}
+
+/** A stored row that no known event type and version decodes. */
+export class UndecodableEvent extends Data.TaggedError('UndecodableEvent')<{
+  readonly sequence: number;
+  readonly message: string;
+}> {}
+
+function isOdinEventType(type: string): type is OdinEventType {
+  return Object.hasOwn(currentEventVersion, type);
+}
+
+const decodeCurrent = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinEvent));
+
+/**
+ * Decodes one stored event's payload, given the type and version it was
+ * written at, into the current version of that event.
+ */
+export function decodeStoredEvent({
+  sequence,
+  type,
+  version,
+  payload,
+}: {
+  readonly sequence: number;
+  readonly type: string;
+  readonly version: number;
+  readonly payload: string;
+}): Effect.Effect<OdinEvent, UndecodableEvent> {
+  if (!isOdinEventType(type) || currentEventVersion[type] !== version) {
+    return Effect.fail(
+      new UndecodableEvent({
+        sequence,
+        message: `No decoder for event ${type} version ${version}`,
+      }),
+    );
+  }
+  const invalid = new UndecodableEvent({
+    sequence,
+    message: `Event ${sequence} is not a valid ${type} version ${version}`,
+  });
+  return decodeCurrent(payload).pipe(
+    Effect.mapError(() => invalid),
+    Effect.filterOrFail(
+      (event) => event._tag === type,
+      () => invalid,
+    ),
+  );
+}
+
+const encodeEvent = Schema.encodeSync(Schema.fromJsonString(OdinEvent));
+
+/** The payload, type, and version that the log stores for an event. */
+export function encodeEventPayload(event: OdinEvent) {
+  return {
+    type: event._tag,
+    version: currentEventVersion[event._tag],
+    payload: encodeEvent(event),
+  };
+}

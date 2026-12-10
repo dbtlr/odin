@@ -1,0 +1,72 @@
+# The Thread store
+
+The Thread store records Odin's Agents, Threads, Inputs, and Runs. It lives in `@odin/core` and keeps its data in one SQLite database file. The decisions behind it are [ADR-0002](decisions/0002-odin-owns-the-thread-store.md) and [ADR-0005](decisions/0005-replayable-event-log.md).
+
+In this document an **event** is a record in the store's log. It is not an Input, and it is not a Trigger's external event.
+
+## How a change is made
+
+Every change to the store is a command. The store handles a command in one SQLite transaction:
+
+1. It reads the state that the command needs from the projections.
+2. The decider, a pure function, takes that state and the command and returns either a list of events or a rejection. The decider does no I/O and reads no clock. When the command changes nothing, the list is empty.
+3. The store appends the events to the log and applies each event to the projections.
+
+When any step fails, the transaction rolls back and nothing is recorded. After the transaction commits, the store publishes the new events, in log order, to live subscribers.
+
+A rejection is an ordinary result, not a crash. It says which rule the command broke.
+
+## Commands
+
+| Command                  | Events                     | Rejected when                                                                                                                                   |
+| ------------------------ | -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Configure Agent          | Agent configured, or none  | Never. It records nothing when the stored Agent already has the same instructions and model.                                                    |
+| Open Thread              | Thread opened, or none     | The Agent does not exist, or the Thread is already open for a different Agent. Opening it again for its own Agent records nothing.              |
+| Receive Input            | Input received             | The Thread does not exist, or an Input with the same id exists.                                                                                 |
+| Start Run                | Run started                | The Thread or the Input does not exist, the Input belongs to another Thread, the Input already started a Run, or a Run with the same id exists. |
+| Record assistant message | Assistant message recorded | The Run does not exist, or it has ended.                                                                                                        |
+| Complete Run             | Run completed              | The Run does not exist, or it has ended.                                                                                                        |
+| Fail Run                 | Run failed                 | The Run does not exist, or it has ended.                                                                                                        |
+
+An Agent's key is its configured name. A Run is `running` from Run started until Run completed or Run failed ends it.
+
+## Events
+
+Each event belongs to one stream: an Agent's events to `agent:<name>`, and a Thread's events, including those of its Inputs and Runs, to `thread:<id>`.
+
+| Event (type, version)         | Stream | Payload                                                                                    |
+| ----------------------------- | ------ | ------------------------------------------------------------------------------------------ |
+| `AgentConfigured`, 1          | Agent  | The Agent's name, its instructions, and its model selection.                               |
+| `ThreadOpened`, 1             | Thread | The Thread's id and its Agent's name.                                                      |
+| `InputReceived`, 1            | Thread | The Thread's id, the Input's id, its kind (`chat`), its Principal (`owner`), and its text. |
+| `RunStarted`, 1               | Thread | The Thread's id, the Run's id, and the id of the Input that started it.                    |
+| `AssistantMessageRecorded`, 1 | Thread | The Thread's id, the Run's id, the message's id, and its text.                             |
+| `RunCompleted`, 1             | Thread | The Thread's id and the Run's id.                                                          |
+| `RunFailed`, 1                | Thread | The Thread's id, the Run's id, and a message that says why it failed.                      |
+
+The store adds an envelope to each event: a global sequence number that orders the whole log, the event's version within its stream, a unique event id, and the time it was recorded. Two writes of the same stream version fail on a unique index, so a conflicting write rolls back.
+
+### Changing an event
+
+The log is never pruned, so every stored event must stay decodable. An event's schema never changes in place. A change adds the next version of that event type and a step that upgrades the previous version as it is read. A test decodes a sample of every version the store has written.
+
+## Projections
+
+The projections hold the current state that reads and the decider use: the Agents, the Threads, the Inputs, the Runs and their status, and each Thread's messages in log order. A chat Input's text is the Thread's user message, and an Assistant message recorded event adds the assistant's message.
+
+Every projection can be rebuilt by clearing it and applying the whole log in sequence order. The result equals the projections that the store kept live. A change to a projection's shape is a schema migration followed by a rebuild.
+
+## A chat message
+
+`POST /api/chat` takes an AG-UI run input. Its `threadId` names the Thread and its `runId` names the Run. The store, not the client, holds the Thread's history:
+
+1. The configured Agent is recorded with Configure Agent.
+2. Open Thread opens the Thread for that Agent the first time its id is seen.
+3. The newest user message in the request becomes a chat Input from the owner. The other messages in the request are ignored. A request with no user message is answered with 400.
+4. Start Run starts the Run. A rejected command is answered with 409, and the body says which rule it broke.
+5. The model receives the Thread's stored messages, which now end with the new Input.
+6. Text deltas stream to the client and are not stored. When the model finishes a message, Record assistant message records its whole text. The Run ends with Run completed, or with Run failed when the model reports an error, the stream fails, or the client disconnects.
+
+## The database file
+
+The store opens the file named by `store.file` in the configuration (see [configuration.md](configuration.md)), and creates it and its tables when they do not exist. Migrations run when the store opens.

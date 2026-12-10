@@ -39,3 +39,8 @@ dist-ssr
 
 # Local Odin configuration
 odin.config.json
+
+# Thread store database
+odin.db
+odin.db-shm
+odin.db-wal

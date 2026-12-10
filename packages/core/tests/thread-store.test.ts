@@ -105,8 +105,9 @@ test('a failed projection update rolls back the events of its transaction', asyn
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const store = yield* ThreadStore;
-      // Breaks the Thread projection, so applying Thread opened fails.
-      yield* sql`DROP TABLE threads`;
+      // Breaks the message projection, which only applying an event writes, so
+      // the batch fails after Thread opened and Input received are appended.
+      yield* sql`DROP TABLE messages`;
       return yield* Effect.exit(store.executeAll(openTurn));
     }),
   );

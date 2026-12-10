@@ -1,0 +1,380 @@
+import { randomUUID } from 'node:crypto';
+import { SqliteClient, SqliteMigrator } from '@effect/sql-sqlite-node';
+import { Clock, Context, Data, Effect, Layer, Option, PubSub, Result, Schema } from 'effect';
+import type { Scope } from 'effect';
+import { SqlClient } from 'effect/sql';
+import type { SqlError } from 'effect/sql/SqlError';
+import { decide } from './decider.ts';
+import type {
+  AgentRecord,
+  Command,
+  CommandRejected,
+  DecisionState,
+  InputRecord,
+  RunRecord,
+  ThreadRecord,
+} from './decider.ts';
+import {
+  decodeStoredEvent,
+  encodeEventPayload,
+  InputContent,
+  Principal,
+  streamIdOf,
+} from './events.ts';
+import type { OdinEvent, StoredEvent } from './events.ts';
+import { threadStoreMigrations } from './migrations.ts';
+
+/** The Thread store could not read or write its database. */
+export class StoreError extends Data.TaggedError('StoreError')<{ readonly message: string }> {}
+
+/** One entry of the conversation the model sees. */
+export interface ThreadMessage {
+  readonly role: 'user' | 'assistant';
+  readonly text: string;
+}
+
+/**
+ * Odin's record of its Agents, Threads, Inputs, and Runs (docs/thread-store.md).
+ * Every change is a command, decided and committed in one transaction.
+ */
+export class ThreadStore extends Context.Service<
+  ThreadStore,
+  {
+    /** Decides and commits one command, and returns the events it recorded. */
+    readonly execute: (
+      command: Command,
+    ) => Effect.Effect<ReadonlyArray<StoredEvent>, CommandRejected | StoreError>;
+    /** Decides and commits commands in order in one transaction. A rejection records none of them. */
+    readonly executeAll: (
+      commands: ReadonlyArray<Command>,
+    ) => Effect.Effect<ReadonlyArray<StoredEvent>, CommandRejected | StoreError>;
+    readonly agent: (name: string) => Effect.Effect<Option.Option<AgentRecord>, StoreError>;
+    readonly thread: (id: string) => Effect.Effect<Option.Option<ThreadRecord>, StoreError>;
+    readonly run: (id: string) => Effect.Effect<Option.Option<RunRecord>, StoreError>;
+    /** A Thread's messages in log order. */
+    readonly threadMessages: (
+      threadId: string,
+    ) => Effect.Effect<ReadonlyArray<ThreadMessage>, StoreError>;
+    /** The whole log in sequence order. */
+    readonly events: Effect.Effect<ReadonlyArray<StoredEvent>, StoreError>;
+    /** Clears every projection and applies the whole log again. */
+    readonly rebuildProjections: Effect.Effect<void, StoreError>;
+    /** Committed events, in log order, from the moment of subscribing. */
+    readonly subscribe: Effect.Effect<PubSub.Subscription<StoredEvent>, never, Scope.Scope>;
+  }
+>()('@odin/core/ThreadStore') {}
+
+const AgentRow = Schema.Struct({
+  name: Schema.String,
+  instructions: Schema.String,
+  model: Schema.fromJsonString(
+    Schema.Struct({
+      provider: Schema.Literal('openai-compatible'),
+      baseURL: Schema.String,
+      model: Schema.String,
+      apiKeyEnv: Schema.String,
+    }),
+  ),
+});
+const ThreadRow = Schema.Struct({ id: Schema.String, agent_name: Schema.String });
+const InputRow = Schema.Struct({
+  id: Schema.String,
+  thread_id: Schema.String,
+  run_id: Schema.NullOr(Schema.String),
+});
+const RunRow = Schema.Struct({
+  id: Schema.String,
+  thread_id: Schema.String,
+  input_id: Schema.String,
+  status: Schema.Literals(['running', 'completed', 'failed']),
+});
+const MessageRow = Schema.Struct({
+  role: Schema.Literals(['user', 'assistant']),
+  text: Schema.String,
+});
+const EventRow = Schema.Struct({
+  sequence: Schema.Number,
+  event_id: Schema.String,
+  stream_id: Schema.String,
+  stream_version: Schema.Number,
+  type: Schema.String,
+  version: Schema.Number,
+  recorded_at: Schema.String,
+  payload: Schema.String,
+});
+const StreamVersionRow = Schema.Struct({ version: Schema.Number });
+
+const encodePrincipal = Schema.encodeSync(Schema.fromJsonString(Principal));
+const encodeInputContent = Schema.encodeSync(Schema.fromJsonString(InputContent));
+const encodeModel = Schema.encodeSync(AgentRow.fields.model);
+
+function toStoreError(
+  error: SqlError | Schema.SchemaError | { readonly message: string },
+): StoreError {
+  return new StoreError({ message: `Thread store: ${error.message}` });
+}
+
+/** Reads rows and decodes them with `row`. */
+const rows = <S extends Schema.Constraint>(
+  row: S,
+  query: Effect.Effect<ReadonlyArray<unknown>, SqlError>,
+): Effect.Effect<ReadonlyArray<S['Type']>, StoreError, S['DecodingServices']> =>
+  query.pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(Schema.Array(row))),
+    Effect.mapError(toStoreError),
+  );
+
+const first = <S extends Schema.Constraint>(
+  row: S,
+  query: Effect.Effect<ReadonlyArray<unknown>, SqlError>,
+) => Effect.map(rows(row, query), (found) => Option.fromNullishOr(found[0]));
+
+/** Builds the Thread store on the SqlClient in context. Migrations must already have run. */
+export const makeThreadStore = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const committed = yield* PubSub.unbounded<StoredEvent>();
+
+  const agent = (name: string) =>
+    first(AgentRow, sql`SELECT name, instructions, model FROM agents WHERE name = ${name}`);
+  const thread = (id: string) =>
+    Effect.map(
+      first(ThreadRow, sql`SELECT id, agent_name FROM threads WHERE id = ${id}`),
+      Option.map((row): ThreadRecord => ({ id: row.id, agentName: row.agent_name })),
+    );
+  const input = (id: string) =>
+    Effect.map(
+      first(InputRow, sql`SELECT id, thread_id, run_id FROM inputs WHERE id = ${id}`),
+      Option.map((row): InputRecord => ({
+        id: row.id,
+        threadId: row.thread_id,
+        runId: row.run_id ?? undefined,
+      })),
+    );
+  const run = (id: string) =>
+    Effect.map(
+      first(RunRow, sql`SELECT id, thread_id, input_id, status FROM runs WHERE id = ${id}`),
+      Option.map((row): RunRecord => ({
+        id: row.id,
+        threadId: row.thread_id,
+        inputId: row.input_id,
+        status: row.status,
+      })),
+    );
+
+  /** Loads the records a command names into a decision state. */
+  const loadState = (command: Command): Effect.Effect<DecisionState, StoreError> =>
+    Effect.gen(function* () {
+      const agentName =
+        command._tag === 'ConfigureAgent'
+          ? command.agent.name
+          : command._tag === 'OpenThread'
+            ? command.agentName
+            : undefined;
+      const threadId = 'threadId' in command ? command.threadId : undefined;
+      const inputId = 'inputId' in command ? command.inputId : undefined;
+      const runId = 'runId' in command ? command.runId : undefined;
+      const [agentRecord, threadRecord, inputRecord, runRecord] = yield* Effect.all([
+        agentName === undefined ? Effect.succeedNone : agent(agentName),
+        threadId === undefined ? Effect.succeedNone : thread(threadId),
+        inputId === undefined ? Effect.succeedNone : input(inputId),
+        runId === undefined ? Effect.succeedNone : run(runId),
+      ]);
+      return {
+        agents: keyed(agentRecord, (record) => record.name),
+        threads: keyed(threadRecord, (record) => record.id),
+        inputs: keyed(inputRecord, (record) => record.id),
+        runs: keyed(runRecord, (record) => record.id),
+      };
+    });
+
+  /** Applies one stored event to the projections. */
+  const project = ({ sequence, event }: StoredEvent): Effect.Effect<void, SqlError> => {
+    switch (event._tag) {
+      case 'AgentConfigured': {
+        const model = encodeModel(event.model);
+        return sql`
+          INSERT INTO agents (name, instructions, model)
+          VALUES (${event.name}, ${event.instructions}, ${model})
+          ON CONFLICT (name) DO UPDATE SET instructions = excluded.instructions, model = excluded.model
+        `.pipe(Effect.asVoid);
+      }
+      case 'ThreadOpened':
+        return sql`INSERT INTO threads (id, agent_name) VALUES (${event.threadId}, ${event.agentName})`.pipe(
+          Effect.asVoid,
+        );
+      case 'InputReceived':
+        return Effect.all([
+          sql`
+            INSERT INTO inputs (id, thread_id, principal, content)
+            VALUES (${event.inputId}, ${event.threadId}, ${encodePrincipal(event.principal)}, ${encodeInputContent(event.input)})
+          `,
+          sql`
+            INSERT INTO messages (sequence, thread_id, role, text)
+            VALUES (${sequence}, ${event.threadId}, 'user', ${event.input.text})
+          `,
+        ]).pipe(Effect.asVoid);
+      case 'RunStarted':
+        return Effect.all([
+          sql`
+            INSERT INTO runs (id, thread_id, input_id, status)
+            VALUES (${event.runId}, ${event.threadId}, ${event.inputId}, 'running')
+          `,
+          sql`UPDATE inputs SET run_id = ${event.runId} WHERE id = ${event.inputId}`,
+        ]).pipe(Effect.asVoid);
+      case 'AssistantMessageRecorded':
+        return sql`
+          INSERT INTO messages (sequence, thread_id, role, text)
+          VALUES (${sequence}, ${event.threadId}, 'assistant', ${event.text})
+        `.pipe(Effect.asVoid);
+      case 'RunCompleted':
+        return sql`UPDATE runs SET status = 'completed' WHERE id = ${event.runId}`.pipe(
+          Effect.asVoid,
+        );
+      case 'RunFailed':
+        return sql`
+          UPDATE runs SET status = 'failed', failure_reason = ${event.reason} WHERE id = ${event.runId}
+        `.pipe(Effect.asVoid);
+      default: {
+        const _exhaustive: never = event;
+        return _exhaustive;
+      }
+    }
+  };
+
+  /** Appends one event to the log with its envelope, then projects it. */
+  const append = (event: OdinEvent): Effect.Effect<StoredEvent, StoreError> =>
+    Effect.gen(function* () {
+      const streamId = streamIdOf(event);
+      const [current] = yield* rows(
+        StreamVersionRow,
+        sql`SELECT COALESCE(MAX(stream_version), 0) AS version FROM events WHERE stream_id = ${streamId}`,
+      );
+      const streamVersion = (current?.version ?? 0) + 1;
+      const eventId = randomUUID();
+      const recordedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
+      const { type, version, payload } = encodeEventPayload(event);
+      const inserted = yield* rows(
+        Schema.Struct({ sequence: Schema.Number }),
+        sql`
+          INSERT INTO events (event_id, stream_id, stream_version, type, version, recorded_at, payload)
+          VALUES (${eventId}, ${streamId}, ${streamVersion}, ${type}, ${version}, ${recordedAt}, ${payload})
+          RETURNING sequence
+        `,
+      );
+      const sequence = inserted[0]?.sequence;
+      if (sequence === undefined) {
+        return yield* new StoreError({
+          message: 'Thread store: an appended event has no sequence.',
+        });
+      }
+      const stored: StoredEvent = { sequence, eventId, streamId, streamVersion, recordedAt, event };
+      yield* project(stored).pipe(Effect.mapError(toStoreError));
+      return stored;
+    });
+
+  /** Decides one command against the projections and records its events. Runs inside a transaction. */
+  const decideAndRecord = (command: Command) =>
+    Effect.gen(function* () {
+      const decision = decide(yield* loadState(command), command);
+      if (Result.isFailure(decision)) {
+        return yield* decision.failure;
+      }
+      return yield* Effect.forEach(decision.success, append);
+    });
+
+  const executeAll = (
+    commands: ReadonlyArray<Command>,
+  ): Effect.Effect<ReadonlyArray<StoredEvent>, CommandRejected | StoreError> =>
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const stored = (yield* Effect.forEach(commands, decideAndRecord)).flat();
+          yield* sql.afterCommit(PubSub.publishAll(committed, stored).pipe(Effect.asVoid));
+          return stored;
+        }),
+      )
+      .pipe(Effect.catchTag('SqlError', (error) => Effect.fail(toStoreError(error))));
+
+  const events: Effect.Effect<ReadonlyArray<StoredEvent>, StoreError> = Effect.gen(function* () {
+    const stored = yield* rows(
+      EventRow,
+      sql`
+        SELECT sequence, event_id, stream_id, stream_version, type, version, recorded_at, payload
+        FROM events ORDER BY sequence
+      `,
+    );
+    return yield* Effect.forEach(stored, (row) =>
+      decodeStoredEvent(row).pipe(
+        Effect.map((event): StoredEvent => ({
+          sequence: row.sequence,
+          eventId: row.event_id,
+          streamId: row.stream_id,
+          streamVersion: row.stream_version,
+          recordedAt: row.recorded_at,
+          event,
+        })),
+        Effect.mapError(toStoreError),
+      ),
+    );
+  });
+
+  const rebuildProjections: Effect.Effect<void, StoreError> = sql
+    .withTransaction(
+      Effect.gen(function* () {
+        yield* sql`DELETE FROM agents`;
+        yield* sql`DELETE FROM threads`;
+        yield* sql`DELETE FROM inputs`;
+        yield* sql`DELETE FROM runs`;
+        yield* sql`DELETE FROM messages`;
+        const log = yield* events;
+        yield* Effect.forEach(log, project, { discard: true });
+      }),
+    )
+    .pipe(Effect.catchTag('SqlError', (error) => Effect.fail(toStoreError(error))));
+
+  return ThreadStore.of({
+    execute: (command) => executeAll([command]),
+    executeAll,
+    agent: (name) =>
+      Effect.map(
+        agent(name),
+        Option.map((row): AgentRecord => ({
+          name: row.name,
+          instructions: row.instructions,
+          model: row.model,
+        })),
+      ),
+    thread,
+    run,
+    threadMessages: (threadId) =>
+      rows(
+        MessageRow,
+        sql`SELECT role, text FROM messages WHERE thread_id = ${threadId} ORDER BY sequence`,
+      ),
+    events,
+    rebuildProjections,
+    subscribe: PubSub.subscribe(committed),
+  });
+});
+
+/**
+ * The Thread store on the SQLite database at `file`, created and migrated when
+ * needed. The SqlClient it opens is provided too.
+ */
+export function threadStoreLayer({ file }: { readonly file: string }) {
+  const sqlite = SqliteClient.layer({ filename: file });
+  const migrated = SqliteMigrator.layer({ loader: threadStoreMigrations }).pipe(
+    Layer.provide(sqlite),
+  );
+  return Layer.effect(ThreadStore, makeThreadStore).pipe(
+    Layer.provide(migrated),
+    Layer.provideMerge(sqlite),
+  );
+}
+
+function keyed<A>(record: Option.Option<A>, key: (record: A) => string): ReadonlyMap<string, A> {
+  return Option.match(record, {
+    onNone: () => new Map(),
+    onSome: (value) => new Map([[key(value), value]]),
+  });
+}

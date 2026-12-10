@@ -42,8 +42,18 @@ export const AgentConfig = Schema.Struct({
 });
 export type AgentConfig = typeof AgentConfig.Type;
 
+/** Where the Thread store keeps its data. */
+export const StoreConfig = Schema.Struct({ file: Schema.optionalKey(Schema.NonEmptyString) });
+export type StoreConfig = typeof StoreConfig.Type;
+
+/** The Thread store file used when `store.file` is not set, relative to the working directory. */
+export const defaultStoreFile = 'odin.db';
+
 /** The whole configuration file. See docs/configuration.md. */
-export const OdinConfig = Schema.Struct({ agent: AgentConfig });
+export const OdinConfig = Schema.Struct({
+  agent: AgentConfig,
+  store: Schema.optionalKey(StoreConfig),
+});
 export type OdinConfig = typeof OdinConfig.Type;
 
 const decodeOdinConfig = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinConfig), {
@@ -64,6 +74,17 @@ export function configPath({
     cwd,
     configured === undefined || configured === '' ? defaultConfigFile : configured,
   );
+}
+
+/** The Thread store file's absolute path: `store.file` when set, else the default, against `cwd`. */
+export function storeFilePath({
+  config,
+  cwd,
+}: {
+  readonly config: OdinConfig;
+  readonly cwd: string;
+}): string {
+  return resolve(cwd, config.store?.file ?? defaultStoreFile);
 }
 
 /** Reads and validates the config file at `path`. */

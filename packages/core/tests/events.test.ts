@@ -1,0 +1,82 @@
+import { Effect, Exit } from 'effect';
+import { expect, test } from 'vite-plus/test';
+import { decodeStoredEvent } from '../src/thread-store/events.ts';
+
+// One stored sample of every event type and version the store has written.
+// These rows are literal: they stand for data already in someone's log, so a
+// schema change that stops decoding one of them breaks the log (ADR-0005).
+const storedSamples = [
+  {
+    type: 'AgentConfigured',
+    version: 1,
+    payload:
+      '{"_tag":"AgentConfigured","name":"Odin","instructions":"Be brief.","model":{"provider":"openai-compatible","baseURL":"https://models.example/v1","model":"m","apiKeyEnv":"KEY"}}',
+  },
+  {
+    type: 'ThreadOpened',
+    version: 1,
+    payload: '{"_tag":"ThreadOpened","threadId":"t1","agentName":"Odin"}',
+  },
+  {
+    type: 'InputReceived',
+    version: 1,
+    payload:
+      '{"_tag":"InputReceived","threadId":"t1","inputId":"i1","principal":{"kind":"owner"},"input":{"kind":"chat","text":"Hello?"}}',
+  },
+  {
+    type: 'RunStarted',
+    version: 1,
+    payload: '{"_tag":"RunStarted","threadId":"t1","runId":"r1","inputId":"i1"}',
+  },
+  {
+    type: 'AssistantMessageRecorded',
+    version: 1,
+    payload:
+      '{"_tag":"AssistantMessageRecorded","threadId":"t1","runId":"r1","messageId":"m1","text":"Hi."}',
+  },
+  {
+    type: 'RunCompleted',
+    version: 1,
+    payload: '{"_tag":"RunCompleted","threadId":"t1","runId":"r1"}',
+  },
+  {
+    type: 'RunFailed',
+    version: 1,
+    payload: '{"_tag":"RunFailed","threadId":"t1","runId":"r1","reason":"The model failed."}',
+  },
+];
+
+test.each(storedSamples)('decodes stored $type version $version', (sample) => {
+  const event = Effect.runSync(decodeStoredEvent({ sequence: 1, ...sample }));
+
+  expect(event._tag).toBe(sample.type);
+  expect(event).toEqual(JSON.parse(sample.payload));
+});
+
+test('refuses a version it has no decoder for', () => {
+  const exit = Effect.runSyncExit(
+    decodeStoredEvent({ sequence: 7, type: 'RunCompleted', version: 2, payload: '{}' }),
+  );
+
+  expect(exit).toEqual(
+    Exit.fail(
+      expect.objectContaining({
+        sequence: 7,
+        message: 'No decoder for event RunCompleted version 2',
+      }),
+    ),
+  );
+});
+
+test('refuses a payload that does not match its stored type', () => {
+  const exit = Effect.runSyncExit(
+    decodeStoredEvent({
+      sequence: 3,
+      type: 'RunFailed',
+      version: 1,
+      payload: '{"_tag":"RunCompleted","threadId":"t1","runId":"r1"}',
+    }),
+  );
+
+  expect(Exit.isFailure(exit)).toBe(true);
+});

@@ -1,0 +1,160 @@
+import { Effect, Exit, Option, PubSub } from 'effect';
+import { SqlClient } from 'effect/sql';
+import { expect, test } from 'vite-plus/test';
+import { ThreadStore } from '../src/thread-store/store.ts';
+import { agent, openTurn, owner, tempStoreRunner } from './fixtures.ts';
+
+const withStore = tempStoreRunner();
+
+const recordTurn = Effect.gen(function* () {
+  const store = yield* ThreadStore;
+  yield* store.execute({ _tag: 'ConfigureAgent', agent });
+  yield* store.executeAll(openTurn);
+  yield* store.execute({
+    _tag: 'RecordAssistantMessage',
+    runId: 'r1',
+    messageId: 'm1',
+    text: 'Hello from Odin.',
+  });
+  yield* store.execute({ _tag: 'CompleteRun', runId: 'r1' });
+});
+
+const readTurn = Effect.gen(function* () {
+  const store = yield* ThreadStore;
+  return {
+    agent: yield* store.agent('Odin'),
+    thread: yield* store.thread('t1'),
+    run: yield* store.run('r1'),
+    messages: yield* store.threadMessages('t1'),
+  };
+});
+
+const expectedTurn = {
+  agent: Option.some(agent),
+  thread: Option.some({ id: 't1', agentName: 'Odin' }),
+  run: Option.some({ id: 'r1', threadId: 't1', inputId: 'i1', status: 'completed' }),
+  messages: [
+    { role: 'user', text: 'Hello?' },
+    { role: 'assistant', text: 'Hello from Odin.' },
+  ],
+};
+
+test('a chat turn reads back after the store reopens on the same file', async () => {
+  await withStore(recordTurn);
+
+  expect(await withStore(readTurn)).toEqual(expectedTurn);
+});
+
+test('the log orders every event and numbers each stream', async () => {
+  await withStore(recordTurn);
+
+  const log = await withStore(Effect.flatMap(ThreadStore, (store) => store.events));
+
+  expect(
+    log.map(({ sequence, streamId, streamVersion, event }) => [
+      sequence,
+      streamId,
+      streamVersion,
+      event._tag,
+    ]),
+  ).toEqual([
+    [1, 'agent:Odin', 1, 'AgentConfigured'],
+    [2, 'thread:t1', 1, 'ThreadOpened'],
+    [3, 'thread:t1', 2, 'InputReceived'],
+    [4, 'thread:t1', 3, 'RunStarted'],
+    [5, 'thread:t1', 4, 'AssistantMessageRecorded'],
+    [6, 'thread:t1', 5, 'RunCompleted'],
+  ]);
+});
+
+test('a rejected command in a batch records none of the batch', async () => {
+  const exit = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.executeAll(openTurn);
+      // Run r1 exists, so the second turn's Start Run is rejected.
+      return yield* Effect.exit(
+        store.executeAll([
+          {
+            _tag: 'ReceiveInput',
+            threadId: 't1',
+            inputId: 'i2',
+            principal: owner,
+            input: { kind: 'chat', text: 'Again?' },
+          },
+          { _tag: 'StartRun', threadId: 't1', runId: 'r1', inputId: 'i2' },
+        ]),
+      );
+    }),
+  );
+
+  expect(exit).toMatchObject(Exit.fail(expect.objectContaining({ rule: 'RunExists' })));
+  const messages = await withStore(
+    Effect.flatMap(ThreadStore, (store) => store.threadMessages('t1')),
+  );
+  expect(messages).toEqual([{ role: 'user', text: 'Hello?' }]);
+});
+
+test('a failed projection update rolls back the events of its transaction', async () => {
+  await withStore(
+    Effect.flatMap(ThreadStore, (store) => store.execute({ _tag: 'ConfigureAgent', agent })),
+  );
+
+  const exit = await withStore(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* ThreadStore;
+      // Breaks the message projection, which only applying an event writes, so
+      // the batch fails after Thread opened and Input received are appended.
+      yield* sql`DROP TABLE messages`;
+      return yield* Effect.exit(store.executeAll(openTurn));
+    }),
+  );
+
+  expect(Exit.isFailure(exit)).toBe(true);
+  const log = await withStore(Effect.flatMap(ThreadStore, (store) => store.events));
+  expect(log.map(({ event }) => event._tag)).toEqual(['AgentConfigured']);
+});
+
+test('rebuilding the projections from the log restores what the store kept live', async () => {
+  await withStore(recordTurn);
+
+  const rebuilt = await withStore(
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* ThreadStore;
+      yield* sql`DELETE FROM agents`;
+      yield* sql`DELETE FROM threads`;
+      yield* sql`DELETE FROM inputs`;
+      yield* sql`DELETE FROM runs`;
+      yield* sql`DELETE FROM messages`;
+      yield* store.rebuildProjections;
+      return yield* readTurn;
+    }),
+  );
+
+  expect(rebuilt).toEqual(expectedTurn);
+});
+
+test('subscribers receive committed events in log order, and nothing from a rejection', async () => {
+  const received = await withStore(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        const subscription = yield* store.subscribe;
+        yield* store.execute({ _tag: 'ConfigureAgent', agent });
+        yield* Effect.exit(store.execute({ _tag: 'CompleteRun', runId: 'missing' }));
+        yield* store.executeAll(openTurn);
+        return yield* PubSub.takeAll(subscription);
+      }),
+    ),
+  );
+
+  expect(received.map(({ sequence, event }) => [sequence, event._tag])).toEqual([
+    [1, 'AgentConfigured'],
+    [2, 'ThreadOpened'],
+    [3, 'InputReceived'],
+    [4, 'RunStarted'],
+  ]);
+});

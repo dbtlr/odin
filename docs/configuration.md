@@ -29,9 +29,15 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 
 | Field                | Type            | Meaning                                                                   |
 | -------------------- | --------------- | ------------------------------------------------------------------------- |
-| `agent.name`         | non-empty text  | The Agent's name.                                                         |
+| `agent.name`         | non-empty text  | The Agent's name. The Thread store keys the Agent by it.                  |
 | `agent.instructions` | non-empty text  | The Agent's instructions. Each Run sends them as the system prompt.       |
 | `agent.model`        | model selection | The model that the Agent's Runs call, and how the Odin server reaches it. |
+| `store`              | object          | Optional. Where the Thread store keeps its data.                          |
+| `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.           |
+
+A relative `store.file` resolves against the server's working directory, like `ODIN_CONFIG`. The server creates the file when it does not exist. SQLite also keeps `-wal` and `-shm` files beside it. Git ignores `odin.db` and those files. See [thread-store.md](thread-store.md) for what the store holds.
+
+Renaming the Agent in the file makes a new Agent in the Thread store. Changing its instructions or model updates the stored Agent.
 
 The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored.
 

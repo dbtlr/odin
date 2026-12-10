@@ -75,27 +75,27 @@ The Run does not depend on its client. When the client disconnects, the Run cont
 The live output is the sequence of a Run's stream chunks, kept in the Odin server's memory so that a client can follow the Run. Each chunk has an offset, an opaque string that the client sends back to continue after that chunk. The live output is not part of the Thread store and is not an event log: the store records only the complete pieces that step 7 names. The decision is [ADR-0006](decisions/0006-live-output-in-memory.md).
 
 - The live output starts with the Run and ends with the Run's last chunk.
-- A Run's live output is kept for five minutes after the Run ends, then dropped. After that, the Run's result is read from the Thread's stored messages.
+- A Run's live output is kept for at least five minutes after the Run ends. It is dropped later, when a new Run starts, or sooner when the server holds more than 1024 ended live outputs and this one is among the oldest. After that, the Run's result is read from the Thread's stored messages.
 - A restart loses every live output. A Run that was `running` when the server stopped stays `running` in the store until recovery at boot settles it, which a later change delivers.
 
 ## Following a Run
 
-A client follows a Run that is in progress, or that ended in the last five minutes, by reading its live output. Two requests do this:
+A client follows a Run that is in progress, or whose live output is still kept, by reading its live output. Two requests do this:
 
 - `GET /api/chat?runId=<run id>&offset=-1` reads the Run's live output from its first chunk.
-- A request with a `Last-Event-ID` header, `GET` or `POST`, reads the live output after that offset. The offset names its Run. This is how a client reconnects after a dropped connection.
+- A request with a `Last-Event-ID` header, `GET` or `POST`, reads the live output after that offset. The offset names its Run. This is how a client reconnects after a dropped connection. When a `GET` has both, `Last-Event-ID` wins: a client that drops while following from the first chunk reconnects with its original `?offset=-1` and a `Last-Event-ID`, and reads on after the last chunk it saw.
 
-Both answer with Server-Sent Events, as a chat message does, and keep streaming until the Run's last chunk. They record nothing, and they never start the model. A request for a Run that has no live output fails: a `GET` with no offset is answered with 400, and an unknown Run or an expired offset ends the stream with an error.
+Both answer with Server-Sent Events, as a chat message does, and keep streaming until the Run's last chunk. They record nothing, and they never start the model. A request for an unknown Run, or with an offset whose live output was dropped, ends the stream with an error. A `GET` with a `runId` and no offset is answered with 400.
 
 ## Loading a Thread
 
 `GET /api/chat?threadId=<thread id>` answers with JSON that the chat client uses to restore a Thread, for example after a reload:
 
-- `messages`: the Thread's stored messages in log order, as chat messages with one text part each. A message's id is the sequence number of the event that recorded it.
+- `messages`: the Thread's stored messages in log order, as chat messages with one text part each. A message's id is the sequence number of the event that recorded it, as a string.
 - `activeRun`: `{ "runId": <id> }` for the Thread's `running` Run, or `null`. The client follows that Run as [Following a Run](#following-a-run) says.
 - `interrupts`: always `null`. Odin has no Approvals yet.
 
-A Thread that does not exist answers with no messages and no `activeRun`, because a new chat page names its Thread before its first message. A configuration problem is answered with 500, as for a chat message.
+A Thread that does not exist answers with no messages and no `activeRun`, because a new chat page names its Thread before its first message. Loading a Thread reads the configuration to find the database file, but it starts no Run, so it does not need the model key. A configuration file that is missing or not valid is answered with 500 and the message that says what to fix.
 
 ## The database file
 

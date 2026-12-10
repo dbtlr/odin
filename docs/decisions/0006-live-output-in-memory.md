@@ -15,13 +15,13 @@ modified: 2026-12-10
 
 [ADR-0005](0005-replayable-event-log.md) keeps deltas out of the Thread store's event log. The store records a Run's complete messages when the Run completes.
 
-TanStack AI's stable core has a delivery-durability interface for this. A response that is given a durability adapter keeps pulling the Run's stream when the client disconnects, tags each Server-Sent Event with an offset, and serves reconnects and joins from the adapter. The core ships one adapter, which keeps each Run's chunks in process memory and drops them five minutes after the Run ends. The chat client already reconnects with `Last-Event-ID` and rejoins a Run that a Thread's hydration reports in progress.
+TanStack AI's stable core has a delivery-durability interface for this. A response that is given a durability adapter keeps pulling the Run's stream when the client disconnects, tags each Server-Sent Event with an offset, and serves reconnects and joins from the adapter. The core ships one adapter, which holds each Run's chunks in process memory for at least five minutes after the Run ends. The chat client already reconnects with `Last-Event-ID` and rejoins a Run that a Thread's hydration reports in progress.
 
 ## Decision
 
 A Run's live output, the chunks a client follows, is kept in the Odin server's memory through TanStack AI's in-memory delivery adapter. It is not stored in the Thread store.
 
-- A client that disconnects detaches from the Run. Only an explicit cancel ends a Run early.
+- A client that disconnects detaches from the Run. The disconnect does not end the Run.
 - A client reattaches by offset, or reads the live output from its start.
 - A restart loses every live output. What a restart does to a Run that was in progress is the job of recovery at boot.
 
@@ -33,6 +33,6 @@ A Run's live output, the chunks a client follows, is kept in the Odin server's m
 
 ## Consequences
 
-- One Odin server process serves a Run and every client that follows it, as [ADR-0004](0004-one-host-no-remote-runners.md) already requires.
-- A client that comes back more than five minutes after its Run ended reads the result from the Thread's stored messages, not from the live output.
+- One Odin server process serves a Run and every client that follows it. [ADR-0004](0004-one-host-no-remote-runners.md) requires one host; this decision adds that one process on it serves the chat routes.
+- A client that comes back after its Run's live output was dropped reads the result from the Thread's stored messages, not from the live output.
 - The adapter's chunk types are TanStack AI's. They stay at the edge of the runtime and never enter the Thread store.

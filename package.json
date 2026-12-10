@@ -1,11 +1,11 @@
 {
-  "name": "odin-monorepo",
+  "name": "@odin/monorepo",
   "version": "0.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "ready": "vp check && vp run -r test && vp run -r build",
-    "dev": "vp run odin#dev",
+    "dev": "vp run @odin/odin#dev",
     "prepare": "vp config"
   },
   "devDependencies": {

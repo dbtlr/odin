@@ -1,5 +1,5 @@
 {
-  "name": "odin",
+  "name": "@odin/odin",
   "version": "0.0.0",
   "private": true,
   "description": "The Odin server and its web app.",

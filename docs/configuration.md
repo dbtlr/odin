@@ -61,8 +61,9 @@ The variable named by `apiKeyEnv` must be set, and not empty, in the server's en
 
 The server reads the file the first time a Run needs it, and keeps that configuration until the server restarts. A change to the file takes effect at the next restart, so a bad edit never stops a running Agent. The server reads the key variable when each Run starts.
 
-A Run that cannot read its configuration does not start, and its error says what to fix. The next Run reads the file again:
+A Run that cannot read its configuration does not start, and its error says what to fix. Until the server has read the file successfully, each Run reads it again, so fixing one of these takes effect at the next Run:
 
 - **No file at the path.** The error names the path, `ODIN_CONFIG`, and the example file.
 - **The file is not valid JSON, or a field is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
-- **The key variable is not set or is empty.** The error names the variable.
+
+A Run also does not start when the key variable is not set or is empty, and the error names the variable. The file has already been read successfully by then, so fixing this one takes a restart: set the variable in the server's environment, or change `apiKeyEnv` in the file, then restart the server.

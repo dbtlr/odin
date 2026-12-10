@@ -12,6 +12,8 @@
   },
   "dependencies": {
     "@odin/core": "workspace:*",
+    "@tanstack/ai": "catalog:",
+    "@tanstack/ai-react": "catalog:",
     "@tanstack/react-router": "catalog:",
     "@tanstack/react-start": "catalog:",
     "effect": "catalog:",

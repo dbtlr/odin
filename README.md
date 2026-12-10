@@ -36,10 +36,10 @@ The repository is a pnpm workspace. [Vite+](https://viteplus.dev) (`vp`) runs fo
    pnpm dev
    ```
 
-Run every check that CI runs:
+Run the checks before you push:
 
 ```sh
 pnpm run ready
 ```
 
-`ready` runs `vp check` (format, lint, and type check), then each package's `test` and `build` scripts.
+`ready` runs `vp check` (format, lint, and type check), then each package's `test` and `build` scripts. CI runs the same checks, then fails if the build changed a tracked file. The build regenerates `apps/odin/src/routeTree.gen.ts`, so commit that file when `git status` shows it changed.

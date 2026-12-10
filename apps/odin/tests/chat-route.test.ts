@@ -2,12 +2,13 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import type { IncomingMessage, Server } from 'node:http';
 import { tmpdir } from 'node:os';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Schema } from 'effect';
 import { createServer } from 'vite-plus';
 import type { ViteDevServer } from 'vite-plus';
-import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
+import { afterAll, afterEach, beforeAll, expect, test } from 'vite-plus/test';
 
 const appRoot = fileURLToPath(new URL('..', import.meta.url));
 const instructions = 'You are Odin. Answer briefly.';
@@ -52,18 +53,62 @@ function completionChunk(delta: ChunkDelta, finishReason: 'stop' | null): string
   return `data: ${JSON.stringify(chunk)}\n\n`;
 }
 
-/** A fake model endpoint that streams `replyParts` in the Chat Completions format. */
+/** Gates for the next model replies, in arrival order: a reply waits at its gate after its first part. */
+const replyGates: Array<Promise<void>> = [];
+
+/** A held reply's release, set by its gate's Promise executor. */
+interface HeldReply {
+  release?: () => void;
+}
+
+/**
+ * Makes the next model reply stop after its first part until the returned
+ * function is called, so a test can act while a Run is in progress.
+ */
+function holdNextReply(): () => void {
+  const held: HeldReply = {};
+  replyGates.push(
+    new Promise<void>((resolve) => {
+      held.release = resolve;
+    }),
+  );
+  const { release } = held;
+  if (release === undefined) {
+    throw new Error('A Promise executor runs before its constructor returns');
+  }
+  heldReplyReleases.push(release);
+  return release;
+}
+
+/** Every hold's release, so a test that fails part way does not leave a model reply open. */
+const heldReplyReleases: Array<() => void> = [];
+
+afterEach(() => {
+  for (const release of heldReplyReleases.splice(0)) {
+    release();
+  }
+  replyGates.length = 0;
+});
+
+/**
+ * A fake model endpoint that streams `replyParts` in the Chat Completions
+ * format, holding a reply after its first part when a test asked for that.
+ */
 function startFakeModel(): Promise<{ server: Server; port: number }> {
   const server = createHttpServer((request, response) => {
-    void readBody(request).then((body) => {
+    void readBody(request).then(async (body) => {
       modelRequests.push({
         authorization: request.headers.authorization,
         body: decodeModelRequestBody(body),
       });
+      const gate = replyGates.shift();
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(completionChunk({ role: 'assistant', content: '' }, null));
-      for (const part of replyParts) {
+      for (const [index, part] of replyParts.entries()) {
         response.write(completionChunk({ content: part }, null));
+        if (index === 0 && gate !== undefined) {
+          await gate;
+        }
       }
       response.write(completionChunk({}, 'stop'));
       response.end('data: [DONE]\n\n');
@@ -344,4 +389,347 @@ test('a user message sent as AG-UI text parts reaches the model as its text', as
   expect(conversationOf(modelRequests.at(-1))).toEqual([
     { role: 'user', content: 'Hello in parts.' },
   ]);
+});
+
+/** The Odin app's URL for `path`. */
+function appUrl(path: string): URL {
+  const url = app.resolvedUrls?.local[0];
+  if (url === undefined) {
+    throw new Error('The Odin app has no local URL');
+  }
+  return new URL(path, url);
+}
+
+const ThreadHydration = Schema.Struct({
+  messages: Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      role: Schema.String,
+      parts: Schema.Array(Schema.Struct({ type: Schema.String, content: Schema.String })),
+    }),
+  ),
+  activeRun: Schema.NullOr(Schema.Struct({ runId: Schema.String })),
+  interrupts: Schema.Null,
+});
+const decodeThreadHydration = Schema.decodeUnknownSync(ThreadHydration);
+
+/** Loads a Thread as the chat client does on mount. */
+async function loadThread(threadId: string): Promise<typeof ThreadHydration.Type> {
+  const response = await fetch(appUrl(`/api/chat?threadId=${encodeURIComponent(threadId)}`), {
+    headers: { accept: 'application/json' },
+  });
+  expect(response.status).toBe(200);
+  return decodeThreadHydration(await response.json());
+}
+
+/** A loaded Thread's messages as role and text. */
+function textsOf(thread: typeof ThreadHydration.Type): Array<{ role: string; text: string }> {
+  return thread.messages.map(({ role, parts }) => ({
+    role,
+    text: parts.map(({ content }) => content).join(''),
+  }));
+}
+
+test('loading a Thread returns its stored messages, with string ids, and no Run in progress', async () => {
+  const response = await postChat({
+    threadId: 'thread-load',
+    runId: 'run-load',
+    messages: [{ role: 'user', content: 'Load me.' }],
+  });
+  await response.text();
+
+  const thread = await loadThread('thread-load');
+
+  expect(textsOf(thread)).toEqual([
+    { role: 'user', text: 'Load me.' },
+    { role: 'assistant', text: replyParts.join('') },
+  ]);
+  expect(new Set(thread.messages.map(({ id }) => id)).size).toBe(2);
+  expect(thread.activeRun).toBeNull();
+});
+
+test('loading a Thread that does not exist returns no messages and no Run', async () => {
+  const thread = await loadThread('thread-never-seen');
+
+  expect(thread).toEqual({ messages: [], activeRun: null, interrupts: null });
+});
+
+test('loading a Thread does not need the model key', async () => {
+  const key = process.env['ODIN_TEST_MODEL_KEY'];
+  delete process.env['ODIN_TEST_MODEL_KEY'];
+  try {
+    const thread = await loadThread('thread-no-key');
+    expect(thread.messages).toEqual([]);
+  } finally {
+    process.env['ODIN_TEST_MODEL_KEY'] = key;
+  }
+});
+
+interface SseFrame {
+  /** The event's offset in its Run's live output. */
+  readonly id: string | undefined;
+  readonly event: typeof SseEvent.Type;
+}
+
+/** Reads a Server-Sent Events body one event at a time, so a test can stop part way. */
+function sseReader(response: Response) {
+  if (response.body === null) {
+    throw new Error('The response has no body');
+  }
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+
+  async function next(): Promise<SseFrame | undefined> {
+    for (;;) {
+      const end = buffer.indexOf('\n\n');
+      if (end !== -1) {
+        const lines = buffer.slice(0, end).split('\n');
+        buffer = buffer.slice(end + 2);
+        const field = (name: string) =>
+          lines
+            .find((line) => line.startsWith(`${name}:`))
+            ?.slice(name.length + 1)
+            .trim();
+        const data = field('data');
+        if (data !== undefined && data !== '[DONE]') {
+          return { id: field('id'), event: decodeSseEvent(data) };
+        }
+        continue;
+      }
+      const { done, value } = await reader.read();
+      if (done) {
+        return undefined;
+      }
+      buffer += value;
+    }
+  }
+
+  return {
+    /** Reads events up to and including the first of `type`. */
+    async until(type: string): Promise<Array<SseFrame>> {
+      const frames: Array<SseFrame> = [];
+      for (let frame = await next(); frame !== undefined; frame = await next()) {
+        frames.push(frame);
+        if (frame.event.type === type) {
+          return frames;
+        }
+      }
+      throw new Error(`The stream ended before a ${type} event`);
+    },
+    /** Reads every remaining event. */
+    async rest(): Promise<Array<SseFrame>> {
+      const frames: Array<SseFrame> = [];
+      for (let frame = await next(); frame !== undefined; frame = await next()) {
+        frames.push(frame);
+      }
+      return frames;
+    },
+    /** Stops reading, as a client that goes away does. */
+    cancel: () => reader.cancel(),
+  };
+}
+
+/** The text deltas among `frames`, in order. */
+function deltasOf(frames: ReadonlyArray<SseFrame>): Array<string> {
+  return frames.flatMap(({ event }) =>
+    event.type === 'TEXT_MESSAGE_CONTENT' && event.delta !== undefined ? [event.delta] : [],
+  );
+}
+
+test('a message on a Thread with a Run in progress is rejected with 409, calls no model, and records nothing', async () => {
+  const release = holdNextReply();
+  const first = sseReader(
+    await postChat({
+      threadId: 'thread-busy',
+      runId: 'run-busy-1',
+      messages: [{ role: 'user', content: 'First.' }],
+    }),
+  );
+  await first.until('TEXT_MESSAGE_CONTENT');
+  const before = modelRequests.length;
+
+  const second = await postChat({
+    threadId: 'thread-busy',
+    runId: 'run-busy-2',
+    messages: [{ role: 'user', content: 'Second?' }],
+  });
+
+  expect(second.status).toBe(409);
+  expect(await second.json()).toMatchObject({ error: expect.stringContaining('run-busy-1') });
+  expect(modelRequests).toHaveLength(before);
+  expect((await loadThread('thread-busy')).activeRun).toEqual({ runId: 'run-busy-1' });
+
+  release();
+  await first.rest();
+  const thread = await loadThread('thread-busy');
+  expect(textsOf(thread)).toEqual([
+    { role: 'user', text: 'First.' },
+    { role: 'assistant', text: replyParts.join('') },
+  ]);
+  expect(thread.activeRun).toBeNull();
+});
+
+/** Loads a Thread until its Run in progress has ended, for up to five seconds. */
+async function loadSettledThread(threadId: string): Promise<typeof ThreadHydration.Type> {
+  const deadline = Date.now() + 5000;
+  for (;;) {
+    const thread = await loadThread(threadId);
+    if (thread.activeRun === null || Date.now() > deadline) {
+      return thread;
+    }
+    await sleep(25);
+  }
+}
+
+test('a Run continues after its client disconnects, and its reply is recorded', async () => {
+  const release = holdNextReply();
+  const client = sseReader(
+    await postChat({
+      threadId: 'thread-detach',
+      runId: 'run-detach',
+      messages: [{ role: 'user', content: 'Keep going without me.' }],
+    }),
+  );
+  await client.until('TEXT_MESSAGE_CONTENT');
+
+  await client.cancel();
+  // Gives the server time to see the disconnect before the model finishes.
+  await sleep(100);
+  release();
+
+  const thread = await loadSettledThread('thread-detach');
+  expect(thread.activeRun).toBeNull();
+  expect(textsOf(thread)).toEqual([
+    { role: 'user', text: 'Keep going without me.' },
+    { role: 'assistant', text: replyParts.join('') },
+  ]);
+});
+
+test('a client that rejoins a Run in progress from its first chunk receives the whole reply', async () => {
+  const release = holdNextReply();
+  const original = sseReader(
+    await postChat({
+      threadId: 'thread-rejoin',
+      runId: 'run-rejoin',
+      messages: [{ role: 'user', content: 'Follow me.' }],
+    }),
+  );
+  await original.until('TEXT_MESSAGE_CONTENT');
+  await original.cancel();
+
+  const rejoined = await fetch(appUrl('/api/chat?offset=-1&runId=run-rejoin'));
+  expect(rejoined.status).toBe(200);
+  const follower = sseReader(rejoined);
+  const before = await follower.until('TEXT_MESSAGE_CONTENT');
+  release();
+  const frames = [...before, ...(await follower.rest())];
+
+  expect(deltasOf(frames)).toEqual(replyParts);
+  expect(frames.at(-1)?.event.type).toBe('RUN_FINISHED');
+});
+
+test('a client that reconnects after its last event receives the rest of the Run once', async () => {
+  const release = holdNextReply();
+  const request = {
+    threadId: 'thread-reconnect',
+    runId: 'run-reconnect',
+    messages: [{ role: 'user', content: 'Do not lose me.' }],
+  };
+  const original = sseReader(await postChat(request));
+  const seen = await original.until('TEXT_MESSAGE_CONTENT');
+  await original.cancel();
+  const lastEventId = seen.at(-1)?.id;
+  expect(lastEventId).toBeDefined();
+  const before = modelRequests.length;
+
+  // The chat client re-sends its POST with Last-Event-ID after a dropped
+  // connection. The response starts with its first new event, so the model is
+  // released before the response is awaited.
+  const reconnecting = fetch(appUrl('/api/chat'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'last-event-id': lastEventId ?? '' },
+    body: JSON.stringify({
+      ...request,
+      messages: request.messages.map((message, index) => ({ id: `message-${index}`, ...message })),
+      tools: [],
+      context: [],
+      state: {},
+      forwardedProps: {},
+    }),
+  });
+  release();
+  const reconnected = await reconnecting;
+  expect(reconnected.status).toBe(200);
+  const frames = [...seen, ...(await sseReader(reconnected).rest())];
+
+  expect(deltasOf(frames)).toEqual(replyParts);
+  expect(frames.at(-1)?.event.type).toBe('RUN_FINISHED');
+  expect(modelRequests).toHaveLength(before);
+  expect(textsOf(await loadSettledThread('thread-reconnect'))).toEqual([
+    { role: 'user', text: 'Do not lose me.' },
+    { role: 'assistant', text: replyParts.join('') },
+  ]);
+});
+
+test('a follower that reconnects with both a first-chunk offset and Last-Event-ID reads on from Last-Event-ID', async () => {
+  const release = holdNextReply();
+  const original = sseReader(
+    await postChat({
+      threadId: 'thread-refollow',
+      runId: 'run-refollow',
+      messages: [{ role: 'user', content: 'Again from where I was.' }],
+    }),
+  );
+  const seen = await original.until('TEXT_MESSAGE_CONTENT');
+  await original.cancel();
+
+  const reconnecting = fetch(appUrl('/api/chat?offset=-1&runId=run-refollow'), {
+    headers: { 'last-event-id': seen.at(-1)?.id ?? '' },
+  });
+  release();
+  const reconnected = await reconnecting;
+  const frames = [...seen, ...(await sseReader(reconnected).rest())];
+
+  expect(deltasOf(frames)).toEqual(replyParts);
+});
+
+test('two Threads stream their Runs at the same time, and both replies are recorded', async () => {
+  const releaseFirst = holdNextReply();
+  const releaseSecond = holdNextReply();
+  const first = sseReader(
+    await postChat({
+      threadId: 'thread-together-1',
+      runId: 'run-together-1',
+      messages: [{ role: 'user', content: 'One.' }],
+    }),
+  );
+  const firstSeen = await first.until('TEXT_MESSAGE_CONTENT');
+  const second = sseReader(
+    await postChat({
+      threadId: 'thread-together-2',
+      runId: 'run-together-2',
+      messages: [{ role: 'user', content: 'Two.' }],
+    }),
+  );
+  const secondSeen = await second.until('TEXT_MESSAGE_CONTENT');
+
+  // Both Runs are part way through their replies before either finishes.
+  expect((await loadThread('thread-together-1')).activeRun).toEqual({ runId: 'run-together-1' });
+  expect((await loadThread('thread-together-2')).activeRun).toEqual({ runId: 'run-together-2' });
+
+  releaseSecond();
+  const secondFrames = [...secondSeen, ...(await second.rest())];
+  releaseFirst();
+  const firstFrames = [...firstSeen, ...(await first.rest())];
+
+  expect(deltasOf(firstFrames)).toEqual(replyParts);
+  expect(deltasOf(secondFrames)).toEqual(replyParts);
+  expect(textsOf(await loadThread('thread-together-1')).at(-1)).toEqual({
+    role: 'assistant',
+    text: replyParts.join(''),
+  });
+  expect(textsOf(await loadThread('thread-together-2')).at(-1)).toEqual({
+    role: 'assistant',
+    text: replyParts.join(''),
+  });
 });

@@ -1,1 +1,1 @@
-export { serverStatus, type ServerStatus } from "./server-status.ts";
+export { serverStatus, type ServerStatus } from './server-status.ts';

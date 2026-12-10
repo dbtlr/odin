@@ -1,11 +1,11 @@
-import { serverStatus } from "@odin/core";
-import { createFileRoute } from "@tanstack/react-router";
-import { createServerFn } from "@tanstack/react-start";
-import { Effect } from "effect";
+import { serverStatus } from '@odin/core';
+import { createFileRoute } from '@tanstack/react-router';
+import { createServerFn } from '@tanstack/react-start';
+import { Effect } from 'effect';
 
 const getServerStatus = createServerFn().handler(() => Effect.runPromise(serverStatus));
 
-export const Route = createFileRoute("/")({
+export const Route = createFileRoute('/')({
   loader: () => getServerStatus(),
   component: Home,
 });

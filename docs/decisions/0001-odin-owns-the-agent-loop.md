@@ -26,5 +26,5 @@ Odin runs its own agent loop for every Thread. A Harness is reached only through
 ## Consequences
 
 - Tools, memory, the Policy, and the sandbox are Odin's own. They do not depend on any Harness.
-- A Harness-run Thread stays possible later at low cost, because each tool is defined once and can also be served from Odin's MCP server.
+- Each tool is defined once and can also be served from Odin's MCP server, so a Harness working as a worker can call Odin's tools.
 - A delegated task has lower fidelity than a native Harness session. Odin sees the worker's result and its reported events, not every internal step.

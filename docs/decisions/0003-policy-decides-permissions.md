@@ -16,7 +16,7 @@ Some actions should happen without asking, and some should wait for the owner. S
 
 ## Decision
 
-A deterministic Policy decides. Every Input carries a Principal, and every tool declares a Tool class. The Policy maps the Principal, the Tool class, and the Workspace to one of three outcomes: allow, ask, or deny.
+A deterministic Policy decides. Every Input carries a Principal, and every tool has a Tool class. The Policy maps the Principal, the Tool class, and the Workspace to one of three outcomes: allow, ask, or deny.
 
 - **Ask** parks the Run and creates an Approval for the owner.
 - **The model can only escalate.** It may raise an allowed action to ask. It can never turn ask or deny into allow.
@@ -26,10 +26,10 @@ A deterministic Policy decides. Every Input carries a Principal, and every tool 
 ## Considered options
 
 - **The model judges each action against written tiers, with a deny list as a backstop.** Rejected. A crafted Request or event could persuade the model to act, and the risk grows with each Workspace that pairs.
-- **A Policy ceiling, with the model free to choose inside it.** Rejected for now. It gives the same upper bound, but it makes the outcome for a given action harder to predict and to test.
+- **A Policy ceiling, with the model free to choose inside it.** Rejected. It gives the same upper bound, but it makes the outcome for a given action harder to predict and to test.
 
 ## Consequences
 
 - The Policy is testable as a table, without a model.
-- A tool from an external MCP server needs a Tool class from configuration. The server's own hint about a tool is untrusted, and a tool with no configured class is treated as consequential.
+- A tool that Odin defines declares its own Tool class. A tool from a Connection gets its Tool class from configuration. The server's own hint about a tool is untrusted, and a tool with no configured class is treated as consequential.
 - Odin asks often at first. Fewer asks come from loosening the Policy, not from the model's judgment.

@@ -29,5 +29,5 @@ The host, the bind address, the network exposure, and the sandbox mechanism are 
 ## Consequences
 
 - The sandbox, the secrets, and the Thread store are on one machine, which keeps the boundary set by [ADR-0003](0003-policy-decides-permissions.md) in one place.
-- Work on a repository that exists only on another machine is delegated, not executed by Odin.
+- Odin never executes a Run against a directory on another machine. It acts on that machine only through a named tool.
 - Moving Odin to a different host, or to a different operating system, is a change of configuration and of the sandbox provider.

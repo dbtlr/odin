@@ -11,7 +11,7 @@ The server that hosts Agents and owns their Threads, Policy, and Connections. Wr
 _Avoid_: System (sibling projects use it for a machine), platform, instance
 
 **Agent**:
-A persistent identity hosted by Odin, with its own instructions, model selection, and memory.
+A persistent identity hosted by Odin, with its own instructions, model selection, memory, and grants.
 _Avoid_: Bot, assistant, profile
 
 **Handspike Agent**:
@@ -47,7 +47,7 @@ Who is behind an Input: the owner in chat, a paired Workspace, a Schedule, or a 
 _Avoid_: Caller, user, actor
 
 **Tool class**:
-The risk level a tool declares: read, reversible and scoped, or consequential.
+The risk level assigned to a tool: read, reversible and scoped, or consequential.
 _Avoid_: Tier, permission level, risk
 
 **Policy**:

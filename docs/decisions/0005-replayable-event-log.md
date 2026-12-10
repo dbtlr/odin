@@ -13,7 +13,7 @@ modified: 2026-12-10
 
 [ADR-0002](0002-odin-owns-the-thread-store.md) makes the Thread store Odin's own. The store records state changes as events in a log and keeps projections, the tables that reads use, in the same transaction. A store of this kind either keeps every event or keeps a bounded window of recent events and treats its projections as the source of truth. T3 Code, whose pattern the store follows, keeps one day of events, because its Harness sessions write large and frequent snapshots.
 
-Odin has one owner and a small number of Threads. The Policy ([ADR-0003](0003-policy-decides-permissions.md)) needs a record of what each Agent did and why it was allowed.
+Odin has one owner and a small number of Threads. Agents act while nobody is watching, under a Policy that allows some work without asking ([ADR-0003](0003-policy-decides-permissions.md)), so the owner needs a lasting record of what each Agent did.
 
 ## Decision
 

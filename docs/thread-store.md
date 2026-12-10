@@ -2,7 +2,7 @@
 
 The Thread store records Odin's Agents, Threads, Inputs, and Runs. It lives in `@odin/core` and keeps its data in one SQLite database file. The decisions behind it are [ADR-0002](decisions/0002-odin-owns-the-thread-store.md) and [ADR-0005](decisions/0005-replayable-event-log.md).
 
-In this document an **event** is a record in the store's log. It is not an Input, and it is not a Trigger's external event.
+In this document an **event** is a record in the store's log. It is not an Input, and it is not a Trigger's external event. A **message** is an entry in the conversation the model sees. Its role is `user` or `assistant`, which are the model's role names; the Agent's replies have the `assistant` role.
 
 ## How a change is made
 
@@ -28,7 +28,7 @@ A rejection is an ordinary result, not a crash. It says which rule the command b
 | Complete Run             | Run completed              | The Run does not exist, or it has ended.                                                                                                        |
 | Fail Run                 | Run failed                 | The Run does not exist, or it has ended.                                                                                                        |
 
-An Agent's key is its configured name. A Run is `running` from Run started until Run completed or Run failed ends it.
+Record assistant message, Complete Run, and Fail Run name only the Run, and their events go to the Run's own Thread. An Agent's key is its configured name. A Run is `running` from Run started until Run completed or Run failed ends it.
 
 ## Events
 
@@ -52,7 +52,7 @@ The log is never pruned, so every stored event must stay decodable. An event's s
 
 ## Projections
 
-The projections hold the current state that reads and the decider use: the Agents, the Threads, the Inputs, the Runs and their status, and each Thread's messages in log order. A chat Input's text is the Thread's user message, and an Assistant message recorded event adds the assistant's message.
+The projections hold the current state that reads and the decider use: the Agents, the Threads, the Inputs, the Runs and their status, and each Thread's messages in log order. A chat Input's text is a `user` message, and an Assistant message recorded event adds the Agent's reply as an `assistant` message.
 
 Every projection can be rebuilt by clearing it and applying the whole log in sequence order. The result equals the projections that the store kept live. A change to a projection's shape is a schema migration followed by a rebuild.
 
@@ -60,12 +60,13 @@ Every projection can be rebuilt by clearing it and applying the whole log in seq
 
 `POST /api/chat` takes an AG-UI run input. Its `threadId` names the Thread and its `runId` names the Run. The store, not the client, holds the Thread's history:
 
-1. The configured Agent is recorded with Configure Agent.
-2. Open Thread opens the Thread for that Agent the first time its id is seen.
-3. The newest user message in the request becomes a chat Input from the owner. The other messages in the request are ignored. A request with no user message is answered with 400.
-4. Start Run starts the Run. A rejected command is answered with 409, and the body says which rule it broke.
-5. The model receives the Thread's stored messages, which now end with the new Input.
-6. Text deltas stream to the client and are not stored. When the model finishes a message, Record assistant message records its whole text. The Run ends with Run completed, or with Run failed when the model reports an error, the stream fails, or the client disconnects.
+1. The request is checked before anything is recorded. A request with no user message is answered with 400. A configuration problem, including a missing model key, is answered with 500 and the message that says what to fix (see [configuration.md](configuration.md)).
+2. The configured Agent is recorded with Configure Agent.
+3. One transaction runs three commands: Open Thread opens the Thread for that Agent the first time its id is seen, Receive Input records the newest user message in the request as a chat Input from the owner, and Start Run starts the Run. The other messages in the request are ignored. When any of the three is rejected, none of them is recorded, and the request is answered with 409 and a body that says which rule was broken.
+4. The model receives the Thread's stored messages, which now end with the new Input.
+5. Text deltas stream to the client and are not stored. When the model finishes a message, Record assistant message records its whole text. The Run ends with Run completed, or with Run failed when the model reports an error, the stream fails, or the client disconnects.
+
+A Run fails when its client disconnects only until Runs continue with no client attached, which [ADR-0002](decisions/0002-odin-owns-the-thread-store.md) requires and a later change delivers.
 
 ## The database file
 

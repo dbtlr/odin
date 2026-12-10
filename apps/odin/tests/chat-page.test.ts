@@ -36,7 +36,7 @@ test('the chat page names a new Thread in its URL, so a reload keeps the Thread'
   );
 });
 
-test('the chat page opens the Thread its URL names', async () => {
+test('the chat page keeps the Thread its URL names, without a redirect', async () => {
   const response = await fetch(pageUrl('/chat?thread=thread-from-url'), { redirect: 'manual' });
 
   expect(response.status).toBe(200);

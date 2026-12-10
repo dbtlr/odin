@@ -15,7 +15,7 @@ modified: 2026-12-10
 
 [ADR-0005](0005-replayable-event-log.md) keeps deltas out of the Thread store's event log. The store records a Run's complete messages when the Run completes.
 
-TanStack AI's stable core has a delivery-durability interface for this. A response that is given a durability adapter keeps pulling the Run's stream when the client disconnects, tags each Server-Sent Event with an offset, and serves reconnects and joins from the adapter. The core ships one adapter, which holds each Run's chunks in process memory for at least five minutes after the Run ends. The chat client already reconnects with `Last-Event-ID` and rejoins a Run that a Thread's hydration reports in progress.
+TanStack AI's stable core has a delivery-durability interface for this. A response that is given a durability adapter keeps pulling the Run's stream when the client disconnects, tags each Server-Sent Event with an offset, and serves reconnects and joins from the adapter. The core ships one adapter, which holds each Run's chunks in process memory and drops ended ones five minutes after they end, or sooner when it holds more than 1024 Runs. The chat client already reconnects with `Last-Event-ID` and rejoins a Run that a Thread's hydration reports in progress.
 
 ## Decision
 

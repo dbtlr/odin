@@ -119,9 +119,10 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
 }
 
 /**
- * Answers a chat GET (docs/thread-store.md, "Loading a Thread"): a Thread's
- * stored messages and its Run in progress, in the shape the chat client
- * hydrates from.
+ * Answers a chat GET (docs/thread-store.md). A request that names an offset or
+ * a runId follows a Run ("Following a Run"). Otherwise it loads a Thread
+ * ("Loading a Thread"): the Thread's stored messages and its Run in progress,
+ * in the shape the chat client hydrates from.
  */
 export function respondToChatQuery(request: Request): Effect.Effect<Response> {
   return Effect.gen(function* () {

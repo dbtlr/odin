@@ -75,7 +75,7 @@ The Run does not depend on its client. When the client disconnects, the Run cont
 The live output is the sequence of a Run's stream chunks, kept in the Odin server's memory so that a client can follow the Run. Each chunk has an offset, an opaque string that the client sends back to continue after that chunk. The live output is not part of the Thread store and is not an event log: the store records only the complete pieces that step 7 names. The decision is [ADR-0006](decisions/0006-live-output-in-memory.md).
 
 - The live output starts with the Run and ends with the Run's last chunk.
-- A Run's live output is kept for at least five minutes after the Run ends. It is dropped later, when a new Run starts, or sooner when the server holds more than 1024 ended live outputs and this one is among the oldest. After that, the Run's result is read from the Thread's stored messages.
+- The server drops ended live outputs only when it creates a new one, for a new Run or for a follow from the first chunk of an unknown Run. Then it drops each live output that ended more than five minutes ago, and, while it holds more than 1024 live outputs, running or ended, the oldest ended ones. After its live output is dropped, a Run's result is read from the Thread's stored messages.
 - A restart loses every live output. A Run that was `running` when the server stopped stays `running` in the store until recovery at boot settles it, which a later change delivers.
 
 ## Following a Run

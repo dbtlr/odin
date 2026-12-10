@@ -34,8 +34,8 @@ const expectedTurn = {
   thread: Option.some({ id: 't1', agentName: 'Odin' }),
   run: Option.some({ id: 'r1', threadId: 't1', inputId: 'i1', status: 'completed' }),
   messages: [
-    { role: 'user', text: 'Hello?' },
-    { role: 'assistant', text: 'Hello from Odin.' },
+    { sequence: 3, role: 'user', text: 'Hello?' },
+    { sequence: 5, role: 'assistant', text: 'Hello from Odin.' },
   ],
 };
 
@@ -93,7 +93,7 @@ test('a rejected command in a batch records none of the batch', async () => {
   const messages = await withStore(
     Effect.flatMap(ThreadStore, (store) => store.threadMessages('t1')),
   );
-  expect(messages).toEqual([{ role: 'user', text: 'Hello?' }]);
+  expect(messages).toEqual([{ sequence: 3, role: 'user', text: 'Hello?' }]);
 });
 
 test('a failed projection update rolls back the events of its transaction', async () => {
@@ -156,5 +156,67 @@ test('subscribers receive committed events in log order, and nothing from a reje
     [2, 'ThreadOpened'],
     [3, 'InputReceived'],
     [4, 'RunStarted'],
+  ]);
+});
+
+/** Receive Input i2 on Thread t1 and start Run r2 for it, as one turn. */
+const secondTurn = [
+  {
+    _tag: 'ReceiveInput',
+    threadId: 't1',
+    inputId: 'i2',
+    principal: owner,
+    input: { kind: 'chat', text: 'Again?' },
+  },
+  { _tag: 'StartRun', threadId: 't1', runId: 'r2', inputId: 'i2' },
+] as const;
+
+test('a Thread with a running Run rejects the next turn and records none of it', async () => {
+  const exit = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.executeAll(openTurn);
+      return yield* Effect.exit(store.executeAll(secondTurn));
+    }),
+  );
+
+  expect(exit).toMatchObject(Exit.fail(expect.objectContaining({ rule: 'ThreadBusy' })));
+  const messages = await withStore(
+    Effect.flatMap(ThreadStore, (store) => store.threadMessages('t1')),
+  );
+  expect(messages.map(({ text }) => text)).toEqual(['Hello?']);
+});
+
+test("a Thread's running Run is read until it ends, and the next turn then starts", async () => {
+  const [whileRunning, afterEnd] = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.executeAll(openTurn);
+      const before = yield* store.runningRun('t1');
+      yield* store.execute({ _tag: 'CompleteRun', runId: 'r1' });
+      const after = yield* store.runningRun('t1');
+      yield* store.executeAll(secondTurn);
+      return [before, after] as const;
+    }),
+  );
+
+  expect(whileRunning).toEqual(
+    Option.some({ id: 'r1', threadId: 't1', inputId: 'i1', status: 'running' }),
+  );
+  expect(afterEnd).toEqual(Option.none());
+});
+
+test("a Thread's messages carry the sequence number of the event that recorded each", async () => {
+  await withStore(recordTurn);
+
+  const messages = await withStore(
+    Effect.flatMap(ThreadStore, (store) => store.threadMessages('t1')),
+  );
+
+  expect(messages).toEqual([
+    { sequence: 3, role: 'user', text: 'Hello?' },
+    { sequence: 5, role: 'assistant', text: 'Hello from Odin.' },
   ]);
 });

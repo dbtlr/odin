@@ -9,7 +9,7 @@ import type { StoreError } from './store.ts';
 // chunks pass through to the client unchanged, and only complete pieces are
 // recorded (ADR-0005). Text deltas are never stored.
 
-const disconnected = 'The client disconnected before the Run finished.';
+const interrupted = 'The Run was interrupted before it finished.';
 const endedEarly = "The model's stream ended before the Run finished.";
 
 /** Where a Run's recording stands: the text of each message so far, and whether the Run's outcome is recorded. */
@@ -23,8 +23,8 @@ interface Recording {
  * model finishes the Run, its messages and Run completed commit together in
  * one transaction. A Run that ends any other way is recorded as failed and
  * none of its messages are stored: a model error, a failed stream, a stream
- * that stops early such as when the client disconnects, or an outcome that
- * could not be recorded.
+ * that stops early or is interrupted, or an outcome that could not be recorded.
+ * A client that disconnects does not stop the stream (ADR-0006).
  */
 export function recordRun({
   runId,
@@ -83,7 +83,7 @@ export function recordRun({
           const reason = Exit.isSuccess(exit)
             ? endedEarly
             : Cause.hasInterruptsOnly(exit.cause)
-              ? disconnected
+              ? interrupted
               : failureReason(exit.cause);
           yield* fail(reason);
         }).pipe(

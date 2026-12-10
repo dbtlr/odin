@@ -181,6 +181,26 @@ describe('Start Run', () => {
     };
     expect(rejection(withNewInput, start({ inputId: 'i2' }))).toBe('RunExists');
   });
+
+  test('rejects a second Run while the Thread has a Run that is running', () => {
+    const state = stateWith({ run: running });
+    const withNewInput = {
+      ...state,
+      inputs: new Map([...state.inputs, ['i2', { id: 'i2', threadId: 't1', runId: undefined }]]),
+    };
+    expect(rejection(withNewInput, start({ runId: 'r2', inputId: 'i2' }))).toBe('ThreadBusy');
+  });
+
+  test('starts a Run once the Thread has no Run that is running', () => {
+    const state = stateWith({ run: { ...running, status: 'completed' } });
+    const withNewInput = {
+      ...state,
+      inputs: new Map([...state.inputs, ['i2', { id: 'i2', threadId: 't1', runId: undefined }]]),
+    };
+    expect(events(withNewInput, start({ runId: 'r2', inputId: 'i2' }))).toEqual([
+      { _tag: 'RunStarted', threadId: 't1', runId: 'r2', inputId: 'i2' },
+    ]);
+  });
 });
 
 describe('a running Run', () => {

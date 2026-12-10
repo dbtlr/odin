@@ -180,3 +180,16 @@ test('the config loader reads again after a failed read', async () => {
 
   expect(await Effect.runPromise(loadConfig)).toEqual(validConfig);
 });
+
+test('overlapping first loads share one read, and that read is the one kept', async () => {
+  const path = await writeConfig(JSON.stringify(validConfig));
+  const loadConfig = configLoader(path);
+
+  const [first, second] = await Effect.runPromise(
+    Effect.all([loadConfig, loadConfig], { concurrency: 'unbounded' }),
+  );
+  const later = await Effect.runPromise(loadConfig);
+
+  expect(second).toBe(first);
+  expect(later).toBe(first);
+});

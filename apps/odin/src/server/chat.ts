@@ -11,12 +11,17 @@ import {
   threadStoreLayer,
 } from '@odin/core';
 import type { RunMessages } from '@odin/core';
-import { chatParamsFromRequestBody, toServerSentEventsResponse } from '@tanstack/ai';
+import {
+  chatParamsFromRequestBody,
+  memoryStream,
+  resumeServerSentEventsResponse,
+  toServerSentEventsResponse,
+} from '@tanstack/ai';
 import type { ModelMessage, UIMessage } from '@tanstack/ai';
 import type { Context } from 'effect';
-import { Data, Effect, Layer, Scope, Stream } from 'effect';
+import { Data, Effect, Layer, Option, Scope, Stream } from 'effect';
 
-// The configuration is read once, by the first Run that needs it, and kept until restart.
+// The configuration is read once, by the first request that needs it, and kept until restart.
 const loadConfig = configLoader(configPath({ env: process.env, cwd: process.cwd() }));
 
 // The Thread store stays open for the life of the server process.
@@ -56,6 +61,10 @@ class BadChatRequest extends Data.TaggedError('BadChatRequest')<{ readonly messa
  */
 export function respondToChat(request: Request): Effect.Effect<Response> {
   return Effect.gen(function* () {
+    if (request.headers.has('Last-Event-ID')) {
+      // The chat client re-sends its POST with Last-Event-ID to reconnect.
+      return followRun(request);
+    }
     const params = yield* Effect.tryPromise({
       try: async () => chatParamsFromRequestBody(await request.json()),
       catch: (cause) => new BadChatRequest({ message: String(cause) }),
@@ -91,7 +100,11 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
         runId,
         chunks: startRun({ agent, adapter, messages, threadId, runId }),
       }).pipe(Stream.provideContext(storeContext));
-      return toServerSentEventsResponse(Stream.toAsyncIterable(run));
+      // The Run's live output (ADR-0006): a client that disconnects detaches,
+      // and the Run keeps going until the model finishes.
+      return toServerSentEventsResponse(Stream.toAsyncIterable(run), {
+        durability: { adapter: memoryStream({ runId }) },
+      });
     }).pipe(Effect.provideContext(storeContext));
   }).pipe(
     Effect.catchTags({
@@ -103,6 +116,58 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
       StoreError: (error) => serverError(error.message),
     }),
   );
+}
+
+/**
+ * Answers a chat GET (docs/thread-store.md). A request that names an offset or
+ * a runId follows a Run ("Following a Run"). Otherwise it loads a Thread
+ * ("Loading a Thread"): the Thread's stored messages and its Run in progress,
+ * in the shape the chat client hydrates from.
+ */
+export function respondToChatQuery(request: Request): Effect.Effect<Response> {
+  return Effect.gen(function* () {
+    const query = new URL(request.url).searchParams;
+    if (request.headers.has('Last-Event-ID') || query.has('offset') || query.has('runId')) {
+      return followRun(request);
+    }
+    const threadId = query.get('threadId');
+    if (threadId === null) {
+      return Response.json({ error: 'Name a threadId to load a Thread.' }, { status: 400 });
+    }
+    const config = yield* loadConfig;
+    const storeContext = yield* threadStoreAt(storeFilePath({ config, cwd: process.cwd() }));
+    return yield* Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const messages = yield* store.threadMessages(threadId);
+      const running = yield* store.runningRun(threadId);
+      return Response.json({
+        messages: messages.map(({ sequence, role, text }) => ({
+          id: String(sequence),
+          role,
+          parts: [{ type: 'text', content: text }],
+        })),
+        activeRun: Option.match(running, {
+          onNone: () => null,
+          onSome: (run) => ({ runId: run.id }),
+        }),
+        interrupts: null,
+      });
+    }).pipe(Effect.provideContext(storeContext));
+  }).pipe(
+    Effect.catchTags({
+      ConfigError: (error) => serverError(error.message),
+      StoreError: (error) => serverError(error.message),
+    }),
+  );
+}
+
+/**
+ * Serves a Run's live output (docs/thread-store.md, "Following a Run"): from
+ * the offset in Last-Event-ID, or else in `?offset`, to the Run's last chunk.
+ * It records nothing and never starts the model.
+ */
+function followRun(request: Request): Response {
+  return resumeServerSentEventsResponse({ adapter: memoryStream(request) });
 }
 
 function serverError(message: string): Effect.Effect<Response> {

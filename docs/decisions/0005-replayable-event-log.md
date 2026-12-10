@@ -20,7 +20,7 @@ Odin has one owner and a small number of Threads. Agents act while nobody is wat
 The Thread store keeps every event it records. The log is the source of truth, and every projection can be rebuilt from it.
 
 - An event's type and its schema version are stored with it. A schema never changes in place: a change adds the next version, together with a step that upgrades the previous version when it is read. Every event in the log stays decodable.
-- Model text deltas are not events. They go only to clients that are attached to a Run. Each assistant message of a Run that completes is recorded as one event, in the same transaction as Run completed. A Run that fails records none of its messages, so a message cut off by an error never enters a Thread's history.
+- Model text deltas are not events. They go only to a Run's live output in the server's memory ([ADR-0006](0006-live-output-in-memory.md)), which clients read. Each assistant message of a Run that completes is recorded as one event, in the same transaction as Run completed. A Run that fails records none of its messages, so a message cut off by an error never enters a Thread's history.
 - The store does not prune the log.
 
 ## Considered options
@@ -31,9 +31,10 @@ The Thread store keeps every event it records. The log is the source of truth, a
 ## Consequences
 
 - A change to a projection's shape is a migration that alters its tables, followed by a rebuild from the log.
-- A crash or a failure during a Run loses all of that Run's assistant messages. The events recorded before the Run ended remain. This holds until Runs continue with no client attached and survive a restart, as [ADR-0002](0002-odin-owns-the-thread-store.md) requires; that work decides which parts of a Run are recorded while it is still going.
+- A crash or a failure during a Run loses all of that Run's assistant messages. The events recorded before the Run ended remain. A Run now continues when its client disconnects ([ADR-0006](0006-live-output-in-memory.md)), so this holds for a crash, a restart, or a model failure. It holds until Runs survive a restart, as [ADR-0002](0002-odin-owns-the-thread-store.md) requires; that work decides which parts of a Run are recorded while it is still going.
 - Removing an event type, or changing its schema without a new version, breaks the log. A test decodes every version that the store has written.
 
 ## Changelog
 
 - 2026-12-10: A Run's assistant messages are recorded with Run completed, not as each message ends. The adapter marks a message ended before it reports that the stream broke, so recording at the message's end stored text that was cut off.
+- 2026-12-10: A client that disconnects no longer ends a Run (ADR-0006), so only a crash, a restart, or a failure loses a Run's messages.

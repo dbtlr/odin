@@ -76,6 +76,26 @@ export function loadOdinConfig(path: string): Effect.Effect<OdinConfig, ConfigEr
   });
 }
 
+/**
+ * Loads the config file at `path` once. The first successful read is kept for
+ * the life of the returned Effect, so a later bad edit never stops a running
+ * Agent; a failed read is tried again the next time.
+ */
+export function configLoader(path: string): Effect.Effect<OdinConfig, ConfigError> {
+  let loaded: OdinConfig | undefined;
+  return Effect.suspend(() =>
+    loaded === undefined
+      ? loadOdinConfig(path).pipe(
+          Effect.tap((config) =>
+            Effect.sync(() => {
+              loaded = config;
+            }),
+          ),
+        )
+      : Effect.succeed(loaded),
+  );
+}
+
 function isMissingFile(cause: unknown): boolean {
   return cause instanceof Error && 'code' in cause && cause.code === 'ENOENT';
 }

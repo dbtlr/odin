@@ -1,6 +1,9 @@
-import { configPath, loadOdinConfig, startRun, textAdapterFor } from '@odin/core';
+import { configLoader, configPath, startRun, textAdapterFor } from '@odin/core';
 import { chatParamsFromRequestBody, toServerSentEventsResponse } from '@tanstack/ai';
 import { Data, Effect, Stream } from 'effect';
+
+// The configuration is read once, by the first Run that needs it, and kept until restart.
+const loadConfig = configLoader(configPath({ env: process.env, cwd: process.cwd() }));
 
 /** A request body that is not JSON, or not an AG-UI run input. */
 class BadChatRequest extends Data.TaggedError('BadChatRequest')<{ readonly message: string }> {}
@@ -16,7 +19,7 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
       try: async () => chatParamsFromRequestBody(await request.json()),
       catch: (cause) => new BadChatRequest({ message: String(cause) }),
     });
-    const config = yield* loadOdinConfig(configPath({ env: process.env, cwd: process.cwd() }));
+    const config = yield* loadConfig;
     const adapter = yield* textAdapterFor({ model: config.agent.model, env: process.env });
     const run = startRun({
       agent: config.agent,

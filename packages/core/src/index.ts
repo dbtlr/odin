@@ -4,6 +4,7 @@ export {
   ModelSelection,
   OdinConfig,
   OpenAICompatibleModel,
+  configLoader,
   configPath,
   defaultConfigFile,
   loadOdinConfig,

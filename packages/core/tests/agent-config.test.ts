@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Exit } from 'effect';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { configPath, loadOdinConfig, textAdapterFor } from '../src/index.ts';
+import { configLoader, configPath, loadOdinConfig, textAdapterFor } from '../src/index.ts';
 import type { OdinConfig } from '../src/index.ts';
 
 const validConfig = {
@@ -93,4 +93,25 @@ test('ODIN_CONFIG picks the config file, against the working directory', () => {
     '/srv/odin/conf/odin.json',
   );
   expect(configPath({ env: {}, cwd: '/srv/odin' })).toBe('/srv/odin/odin.config.json');
+});
+
+test('the config loader keeps its first good read when the file later breaks', async () => {
+  const path = await writeConfig(JSON.stringify(validConfig));
+  const loadConfig = configLoader(path);
+
+  const first = await Effect.runPromise(loadConfig);
+  await writeFile(path, '{ broken');
+  const second = await Effect.runPromise(loadConfig);
+
+  expect(second).toEqual(first);
+});
+
+test('the config loader reads again after a failed read', async () => {
+  const path = await writeConfig('{ broken');
+  const loadConfig = configLoader(path);
+
+  expect(await failureMessage(loadConfig)).toContain('is invalid');
+  await writeFile(path, JSON.stringify(validConfig));
+
+  expect(await Effect.runPromise(loadConfig)).toEqual(validConfig);
 });

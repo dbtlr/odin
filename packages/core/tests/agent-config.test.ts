@@ -1,0 +1,96 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Effect, Exit } from 'effect';
+import { afterEach, expect, test } from 'vite-plus/test';
+import { configPath, loadOdinConfig, textAdapterFor } from '../src/index.ts';
+import type { OdinConfig } from '../src/index.ts';
+
+const validConfig = {
+  agent: {
+    name: 'Odin',
+    instructions: 'You are Odin.',
+    model: {
+      provider: 'openai-compatible',
+      baseURL: 'https://models.example/v1',
+      model: 'test-model',
+      apiKeyEnv: 'TEST_MODEL_KEY',
+    },
+  },
+} satisfies OdinConfig;
+
+const directories: Array<string> = [];
+
+afterEach(async () => {
+  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })));
+});
+
+async function writeConfig(contents: string): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), 'odin-config-'));
+  directories.push(directory);
+  const path = join(directory, 'odin.config.json');
+  await writeFile(path, contents);
+  return path;
+}
+
+async function failureMessage<A>(effect: Effect.Effect<A, { readonly message: string }>) {
+  const exit = await Effect.runPromiseExit(effect);
+  if (Exit.isSuccess(exit)) {
+    throw new Error('Expected the effect to fail');
+  }
+  const error = exit.cause.reasons.find((reason) => reason._tag === 'Fail')?.error;
+  return error?.message ?? '';
+}
+
+test('a valid config file loads its Agent', async () => {
+  const path = await writeConfig(JSON.stringify(validConfig));
+
+  const config = await Effect.runPromise(loadOdinConfig(path));
+
+  expect(config).toEqual(validConfig);
+});
+
+test('a missing config file names the path and how to fix it', async () => {
+  const path = join(tmpdir(), 'odin-config-does-not-exist', 'odin.config.json');
+
+  const message = await failureMessage(loadOdinConfig(path));
+
+  expect(message).toContain(path);
+  expect(message).toContain('ODIN_CONFIG');
+  expect(message).toContain('odin.config.example.json');
+});
+
+test('an invalid field names the path and the field at fault', async () => {
+  const path = await writeConfig(
+    JSON.stringify({ agent: { ...validConfig.agent, instructions: '', extra: true } }),
+  );
+
+  const message = await failureMessage(loadOdinConfig(path));
+
+  expect(message).toContain(path);
+  expect(message).toContain('instructions');
+  expect(message).toContain('extra');
+});
+
+test('a file that is not JSON fails with the path', async () => {
+  const path = await writeConfig('{ not json');
+
+  const message = await failureMessage(loadOdinConfig(path));
+
+  expect(message).toContain(`The Odin config at ${path} is invalid`);
+});
+
+test('a missing key variable names the variable', async () => {
+  const message = await failureMessage(
+    textAdapterFor({ model: validConfig.agent.model, env: { TEST_MODEL_KEY: '' } }),
+  );
+
+  expect(message).toContain('TEST_MODEL_KEY');
+});
+
+test('ODIN_CONFIG picks the config file, against the working directory', () => {
+  expect(configPath({ env: { ODIN_CONFIG: 'conf/odin.json' }, cwd: '/srv/odin' })).toBe(
+    '/srv/odin/conf/odin.json',
+  );
+  expect(configPath({ env: {}, cwd: '/srv/odin' })).toBe('/srv/odin/odin.config.json');
+});

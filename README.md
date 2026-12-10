@@ -6,3 +6,40 @@ Odin is a self-hosted server that hosts persistent Agents. Its first Agent opera
 
 - [Glossary](docs/glossary.md): the domain model and its terms.
 - [Decisions](docs/decisions/README.md): the Architecture Decision Records.
+
+## Development
+
+The repository is a pnpm workspace. [Vite+](https://viteplus.dev) (`vp`) runs formatting, linting, type checks, tests, and builds.
+
+| Path            | Contents                                                     |
+| --------------- | ------------------------------------------------------------ |
+| `apps/odin`     | The Odin server and its web app, on TanStack Start and Node. |
+| `packages/core` | Odin's runtime, built on Effect.                             |
+
+[mise](https://mise.jdx.dev) pins the Node and pnpm versions in `mise.toml`. Package versions are pinned exactly in the catalog in `pnpm-workspace.yaml`.
+
+1. Install the pinned tools:
+
+   ```sh
+   mise install
+   ```
+
+2. Install the dependencies. This also installs the Git pre-commit hook, which runs `vp check --fix` on staged files.
+
+   ```sh
+   pnpm install
+   ```
+
+3. Start the development server:
+
+   ```sh
+   pnpm dev
+   ```
+
+Run every check that CI runs:
+
+```sh
+pnpm run ready
+```
+
+`ready` runs `vp check` (format, lint, and type check), then the tests and the build in each package.

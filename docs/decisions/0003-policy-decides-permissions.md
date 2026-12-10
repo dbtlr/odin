@@ -6,6 +6,7 @@ status: proposed
 created: 2026-12-10
 modified: 2026-12-10
 ---
+
 # ADR-0003 - Policy decides permissions
 
 ## Context

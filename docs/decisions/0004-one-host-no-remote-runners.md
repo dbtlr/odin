@@ -6,6 +6,7 @@ status: proposed
 created: 2026-12-10
 modified: 2026-12-10
 ---
+
 # ADR-0004 - One host, no remote runners
 
 ## Context

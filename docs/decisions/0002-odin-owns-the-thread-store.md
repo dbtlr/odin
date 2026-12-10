@@ -6,6 +6,7 @@ status: proposed
 created: 2026-12-10
 modified: 2026-12-10
 ---
+
 # ADR-0002 - Odin owns the Thread store on the stable TanStack AI core
 
 ## Context

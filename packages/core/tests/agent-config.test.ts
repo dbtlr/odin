@@ -86,6 +86,36 @@ test('a missing key variable names the variable', async () => {
   );
 
   expect(message).toContain('TEST_MODEL_KEY');
+  expect(message).toContain('not set or is empty');
+});
+
+test('a key written into apiKeyEnv is rejected without repeating it', async () => {
+  const key = 'sk-live-0123456789abcdef';
+  const path = await writeConfig(
+    JSON.stringify({
+      agent: { ...validConfig.agent, model: { ...validConfig.agent.model, apiKeyEnv: key } },
+    }),
+  );
+
+  const message = await failureMessage(loadOdinConfig(path));
+
+  expect(message).toContain('apiKeyEnv');
+  expect(message).not.toContain(key);
+});
+
+test('a baseURL without an http or https scheme names the field', async () => {
+  const path = await writeConfig(
+    JSON.stringify({
+      agent: {
+        ...validConfig.agent,
+        model: { ...validConfig.agent.model, baseURL: 'gateway.example:8317/v1' },
+      },
+    }),
+  );
+
+  const message = await failureMessage(loadOdinConfig(path));
+
+  expect(message).toContain('baseURL');
 });
 
 test('ODIN_CONFIG picks the config file, against the working directory', () => {

@@ -16,7 +16,7 @@ export function textAdapterFor({
   if (apiKey === undefined || apiKey === '') {
     return Effect.fail(
       new ConfigError({
-        message: `The Agent's model key is read from the environment variable ${model.apiKeyEnv}, which is not set. Set it in the Odin server's environment.`,
+        message: `The Agent's model key is read from the environment variable ${model.apiKeyEnv}, which is not set or is empty. Set it in the Odin server's environment.`,
       }),
     );
   }

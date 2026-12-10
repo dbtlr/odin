@@ -8,14 +8,25 @@ export const defaultConfigFile = 'odin.config.json';
 /** A configuration problem that stops a Run before it starts. The message says what to fix. */
 export class ConfigError extends Data.TaggedError('ConfigError')<{ readonly message: string }> {}
 
-const isUrl = Schema.makeFilter<string>((value) => URL.canParse(value) || 'Expected a URL');
+const isHttpUrl = Schema.makeFilter<string>(
+  (value) =>
+    (URL.canParse(value) && ['http:', 'https:'].includes(new URL(value).protocol)) ||
+    'Expected an http or https URL',
+);
+
+// A name, so a key pasted in by mistake fails here and is never repeated in an error.
+const isEnvVarName = Schema.makeFilter<string>(
+  (value) =>
+    /^[A-Za-z_][A-Za-z0-9_]*$/.test(value) ||
+    'Expected the name of an environment variable (letters, digits, and underscores), not a key',
+);
 
 /** Model access through an endpoint that serves the OpenAI Chat Completions API. */
 export const OpenAICompatibleModel = Schema.Struct({
   provider: Schema.Literal('openai-compatible'),
-  baseURL: Schema.String.check(isUrl),
+  baseURL: Schema.String.check(isHttpUrl),
   model: Schema.NonEmptyString,
-  apiKeyEnv: Schema.NonEmptyString,
+  apiKeyEnv: Schema.String.check(isEnvVarName),
 });
 export type OpenAICompatibleModel = typeof OpenAICompatibleModel.Type;
 

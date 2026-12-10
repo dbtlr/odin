@@ -134,7 +134,7 @@ function sseEvents(body: string): Array<typeof SseEvent.Type> {
     .map((line) => decodeSseEvent(line.slice('data: '.length)));
 }
 
-test('a chat message runs one turn of the configured Agent and streams the reply', async () => {
+test('a chat message starts one Run of the configured Agent and streams the reply', async () => {
   const url = app.resolvedUrls?.local[0];
   expect(url).toBeDefined();
 

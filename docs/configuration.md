@@ -49,9 +49,11 @@ An endpoint that serves the OpenAI Chat Completions API (`{baseURL}/chat/complet
 | Field       | Type                  | Meaning                                                                     |
 | ----------- | --------------------- | --------------------------------------------------------------------------- |
 | `provider`  | `"openai-compatible"` | Selects this kind.                                                          |
-| `baseURL`   | URL                   | The endpoint's base address, up to and including the API version path.      |
+| `baseURL`   | http or https URL     | The endpoint's base address, up to and including the API version path.      |
 | `model`     | non-empty text        | The model identifier the endpoint expects.                                  |
-| `apiKeyEnv` | non-empty text        | The name of the environment variable that holds the API key. Never the key. |
+| `apiKeyEnv` | variable name         | The name of the environment variable that holds the API key. Never the key. |
+
+A variable name is letters, digits, and underscores, and does not start with a digit. A value with any other character, such as a pasted key, fails validation, and the error does not repeat it.
 
 The variable named by `apiKeyEnv` must be set, and not empty, in the server's environment.
 

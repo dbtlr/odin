@@ -43,8 +43,8 @@ _Avoid_: Turn, job, task
 ### Permission
 
 **Principal**:
-Who is behind an Input: the owner in chat, a paired Workspace, a Schedule, or a Trigger.
-_Avoid_: Caller, user, actor
+Who is behind an Input: the owner in chat, a Caller, a Schedule, or a Trigger.
+_Avoid_: User, actor, identity
 
 **Tool class**:
 The risk level assigned to a tool: read, reversible and scoped, or consequential.
@@ -60,12 +60,16 @@ _Avoid_: Escalation, permission request, prompt
 
 ### Reach
 
+**Caller**:
+A party outside Odin, such as a coding session in another project, that has completed Pairing and makes Requests. A Caller is never a Workspace.
+_Avoid_: Client, paired Workspace, requester
+
 **Request**:
-A call that a paired Workspace makes to Odin, which opens a Thread under that Workspace's Principal.
+A call that a Caller makes to Odin, which opens a Thread under that Caller's Principal.
 _Avoid_: Ask, ticket, message
 
 **Pairing**:
-The one-time exchange that gives a Workspace a key bound to its Principal.
+The one-time exchange that gives a Caller a key bound to its Principal.
 _Avoid_: Registration, login, enrollment
 
 **Connection**:

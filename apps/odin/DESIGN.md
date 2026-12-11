@@ -45,11 +45,11 @@ Color tokens name a role, not a hue. The current values are a provisional light 
 | `--color-composer`      | The composer capsule.                                                                                                                                                               | `ink`, `ink-muted` 4.5:1; `edge-control`, `action` 3:1         | `#F3ECF0`      |
 | `--color-raised`        | Outlined buttons, text fields, a file's icon tile, and an identifier chip on a slip.                                                                                                | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1                   | `#FFFFFF`      |
 | `--color-code`          | An identifier chip in prose.                                                                                                                                                        | `ink` 4.5:1                                                    | `#EFE7EC`      |
-| `--color-ink`           | Text.                                                                                                                                                                               | See each surface                                               | `#1D1A26`      |
+| `--color-ink`           | Text, and the outcome glyph in an idle status line.                                                                                                                                 | See each surface                                               | `#1D1A26`      |
 | `--color-ink-muted`     | Secondary text and icons: meta, captions, notes, and placeholders.                                                                                                                  | See each surface                                               | `#5E5766`      |
 | `--color-agent`         | The Agent's identity: list bullets, the quote mark, the streaming caret, the thinking and replying glyphs in the status line, and the avatar's backing when no image is configured. | 3:1 on `column`                                                | `#3B32C4`      |
 | `--color-on-agent`      | A glyph or initial drawn on `agent`.                                                                                                                                                | 4.5:1 on `agent`                                               | `#FFFFFF`      |
-| `--color-action`        | Primary buttons, the send button, links, and text actions.                                                                                                                          | 4.5:1 on every surface it sits on                              | `#3B32C4`      |
+| `--color-action`        | Primary buttons, the send and Stop buttons, links, and text actions.                                                                                                                | 4.5:1 on every surface it sits on                              | `#3B32C4`      |
 | `--color-on-action`     | Text and icons on `action`.                                                                                                                                                         | 4.5:1 on `action`                                              | `#FFFFFF`      |
 | `--color-focus`         | The keyboard focus ring.                                                                                                                                                            | 3:1 on every surface                                           | `#3B32C4`      |
 | `--color-chart`         | A chart's data line and its fill.                                                                                                                                                   | 3:1 on `media`                                                 | `#3B32C4`      |
@@ -124,12 +124,12 @@ The avatar is a slot for the configured image. It is round, 36px in the Thread h
 
 The image and its edge never change with state: nothing is drawn on or around the image. The Agent's state lives in the status line under the title, as a small leading glyph and a phrase, and in the byline as the same glyph and a fixed word while the Agent thinks or waits.
 
-| State    | When                                               | Header status line                                                                              | Byline                                         | Halo     |
-| -------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------- | -------- |
-| Idle     | No Run is running and nothing waits for the owner. | "Last reply at 07:14" at weight 400, with no glyph.                                             | The "Replied in" fold.                         | None     |
-| Thinking | A Run has started and no text has streamed yet.    | A rising trail of three `agent` dots, small to large (4, 5 and 6.5px), and a `thinking` phrase. | The trail and "Thinking".                      | Breathes |
-| Replying | Text is streaming.                                 | Three equal `agent` dots on a baseline, and a `replying` phrase.                                | The name only: the caret marks the live reply. | Breathes |
-| Waiting  | A slip waits for the owner.                        | An 18px `lamp` disc with the slip kind's 12px glyph, and a phrase for that kind, in `ink`.      | The lamp and "Waiting for you".                | None     |
+| State    | When                                               | Header status line                                                                                                                                                                                                                                              | Byline                                         | Halo     |
+| -------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- | -------- |
+| Idle     | No Run is running and nothing waits for the owner. | After a finished reply: "Last reply at 07:14" at weight 400, with no glyph. After a Run that ended without a reply: its outcome glyph and "Last reply failed at 11:31", "Last reply cut off at 11:39" or "Last reply stopped at 11:42", in `ink` at weight 500. | The "Replied in" fold.                         | None     |
+| Thinking | A Run has started and no text has streamed yet.    | A rising trail of three `agent` dots, small to large (4, 5 and 6.5px), and a `thinking` phrase.                                                                                                                                                                 | The trail and "Thinking".                      | Breathes |
+| Replying | Text is streaming.                                 | Three equal `agent` dots on a baseline, and a `replying` phrase.                                                                                                                                                                                                | The name only: the caret marks the live reply. | Breathes |
+| Waiting  | A slip waits for the owner.                        | An 18px `lamp` disc with the slip kind's 12px glyph, and a phrase for that kind, in `ink`.                                                                                                                                                                      | The lamp and "Waiting for you".                | None     |
 
 The halo shows only behind the 36px header avatar, never in the byline. The thinking and replying glyphs differ in shape, so the two states stay distinct with motion stopped.
 
@@ -142,7 +142,7 @@ The header's phrase is picked at random from a configured list for the current s
 A reply starts with a byline: the Agent's avatar at 22px and its name. For a finished reply, the byline continues with a "Replied in 14s" fold, which opens the reply's details. The reply's text follows, unboxed, in `--font-prose`.
 
 - **Lists** use a 6px `agent` dot as the bullet.
-- **Identifiers** sit in a chip: `--font-mono` at `--text-sm` on `code`, or on `raised` inside a slip. A chip wraps at any character, so a long identifier never overflows.
+- **Identifiers** sit in a chip: `--font-mono` at `--text-sm` on `code`, or on `raised` inside a slip or an opened fold. A chip wraps at any character, so a long identifier never overflows.
 - **Emphasis** uses weight 600.
 
 A reply that is still streaming ends with a block caret in `agent`. The caret blinks, and it stops blinking when the user prefers reduced motion.
@@ -179,26 +179,49 @@ The secret slip promises that the value never appears in the Thread. Its note sa
 A fold is a Collapsible trigger that shows one line in place of something longer. It comes in two variants, and no third one exists:
 
 - **The slip fold.** Once the owner answers, the slip folds to a `fold` pill: the kind's glyph, outlined and in `ink-muted`, a sentence that states the outcome ("You approved the restart at 07:03", "You chose Saturday at 09:00", "Token stored at 07:12"), and a chevron that reopens it. A fold sentence has no trailing period. The kind glyphs share one stroke weight.
-- **The byline fold.** "Replied in 14s" sits in a reply's byline as quiet `ink-muted` text with a chevron, with no pill. It opens the reply's details.
+- **The byline fold.** "Replied in 14s" sits in a reply's byline as quiet `ink-muted` text with a chevron, with no pill. It opens the reply's details on a `fold` panel with `--radius-lg` corners: a timed list in `--text-sm` `ink-muted` with 12px by 18px padding, quieter than an opened slip fold on purpose, because it is metadata about a reply that finished.
+
+An opened slip fold is the same fold, not a third variant: the trigger line stays, and its body opens below it on `fold` with `--radius-lg` corners and 18px padding (22px by 24px at desktop width). The body is set in `--text-base` `ink`, because it is the content the owner opened it to read.
+
+### Reply outcomes
+
+A Run ends in one of four ways. Only a finished reply is stored, so a Run that ends any other way keeps no reply text after a reload.
+
+| Outcome                  | Shown as                                                                   | Glyph                         | Opened                                                                                                                          |
+| ------------------------ | -------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Finished                 | The reply, with a "Replied in 14s" byline fold.                            | A ringed check                | The reply's details.                                                                                                            |
+| Finished after a restart | The reply, with its byline fold reading "Replied in 14s, after a restart". | A ringed check                | A timed list: the restart, the retry, and when the retry finished.                                                              |
+| Failed                   | A slip fold: "Reply failed at 11:31".                                      | A ringed exclamation mark     | The reason, then "Send again".                                                                                                  |
+| Cut off twice            | A slip fold: "Reply cut off by two restarts at 11:39".                     | A restart arc, struck through | Both restart times, the sentence "{name} won't try a third time. Send your message again to get the reply.", then "Send again". |
+| Stopped                  | A slip fold: "You stopped the reply at 11:42".                             | A ringed square               | "A stopped reply isn't kept, so the text {name} had written is gone.", then "Send again".                                       |
+
+A failed, cut-off or stopped Run sits where its reply would have been, under the owner's message. Its fold renders opened while it is the Thread's latest Run, so "Send again" is in view, and closed once anything newer follows it. "Send again" is one outlined button with the send arrow, 14px below the body. It sends a new copy of the owner's message, which starts a new Run.
+
+A Run cut off by one restart is retried once with the same message. When the retry finishes, only the finished reply shows, with "after a restart" in its byline fold.
 
 ### Composer
 
 The composer is a `composer` capsule with `--radius-xl` corners at the bottom of the Thread. It holds a round attach button (on `raised`, with an `edge-control` ring), the message field, and a round send button in `action`.
 
-While a Run is running, the composer is locked: the send button turns to `control-off`, and the field reads "{name} is replying. You can send when the reply finishes." The sentence carries the locked state; the disabled fill does not need to stand out from the composer.
+While a Run is running, the composer is locked, and the sentence in the field carries the locked state:
+
+- **Streaming:** "{name} is replying. You can send when the reply finishes."
+- **A slip waits:** "{name} is waiting for your answer above. You can send when the reply finishes."
+
+In both, the attach button is disabled with the field, and the send button becomes a Stop button: a 44px-high pill in `action` with a 16px square glyph and the label "Stop" in `on-action`. Stop ends the Run, which then shows as a stopped reply.
 
 ## Components
 
 The app builds these parts from ui-sdk components.
 
-| Part                                          | ui-sdk component                                                  |
-| --------------------------------------------- | ----------------------------------------------------------------- |
-| Slip buttons, choices, Open, attach, and send | Button                                                            |
-| "Something else…" and its free-answer field   | Collapsible, with a Field and an Input                            |
-| The secret field                              | Field, with a Password Input; its note is the Field's description |
-| The reveal toggle                             | Toggle, with a visible pressed state                              |
-| The slip fold and the byline fold             | Collapsible trigger, in two variants                              |
-| The composer's message field                  | Field, with a Textarea                                            |
+| Part                                                            | ui-sdk component                                                  |
+| --------------------------------------------------------------- | ----------------------------------------------------------------- |
+| Slip buttons, choices, Open, Send again, attach, send, and Stop | Button                                                            |
+| "Something else…" and its free-answer field                     | Collapsible, with a Field and an Input                            |
+| The secret field                                                | Field, with a Password Input; its note is the Field's description |
+| The reveal toggle                                               | Toggle, with a visible pressed state                              |
+| The slip fold and the byline fold                               | Collapsible trigger, in two variants                              |
+| The composer's message field                                    | Field, with a Textarea                                            |
 
 A Thread does not use toasts. An outcome shows in the transcript, as a fold or a reply.
 

@@ -4,7 +4,7 @@ title: ADR-0005 - The Thread store's event log is fully replayable
 description: The Thread store keeps every event it records, and every projection can be rebuilt from the log. Event schemas are versioned and never break. Model text deltas are not events.
 status: proposed
 created: 2026-12-10
-modified: 2026-12-10
+modified: 2026-12-11
 ---
 
 # ADR-0005 - The Thread store's event log is fully replayable
@@ -31,10 +31,11 @@ The Thread store keeps every event it records. The log is the source of truth, a
 ## Consequences
 
 - A change to a projection's shape is a migration that alters its tables, followed by a rebuild from the log.
-- A crash or a failure during a Run loses all of that Run's assistant messages. The events recorded before the Run ended remain. A Run now continues when its client disconnects ([ADR-0006](0006-live-output-in-memory.md)), so this holds for a crash, a restart, or a model failure. It holds until Runs survive a restart, as [ADR-0002](0002-odin-owns-the-thread-store.md) requires; that work decides which parts of a Run are recorded while it is still going.
+- A crash or a failure during a Run loses all of that Run's assistant messages. The events recorded before the Run ended remain. A Run now continues when its client disconnects ([ADR-0006](0006-live-output-in-memory.md)), so this holds for a crash, a restart, or a model failure. Recovery at boot answers the Input of a Run that a crash or a restart cut off with a new Run ([thread-store.md](../thread-store.md#recovery-at-boot)), so a restart loses the partial reply but not the answer. While a Run has no tools, nothing of it needs to be recorded before it ends. Runs that call tools will decide which parts are recorded while the Run is still going, because a retry would call those tools again.
 - Removing an event type, or changing its schema without a new version, breaks the log. A test decodes every version that the store has written.
 
 ## Changelog
 
 - 2026-12-10: A Run's assistant messages are recorded with Run completed, not as each message ends. The adapter marks a message ended before it reports that the stream broke, so recording at the message's end stored text that was cut off.
 - 2026-12-10: A client that disconnects no longer ends a Run (ADR-0006), so only a crash, a restart, or a failure loses a Run's messages.
+- 2026-12-11: Recovery at boot retries a Run that a restart cut off, so recording parts of a Run while it is still going waits for Runs that call tools.

@@ -4,7 +4,7 @@
 
 This is the design contract for the Odin web app. Read it before you design, build, or review any part of the UI. It uses the terms in [the glossary](../../docs/glossary.md).
 
-The contract covers the inside of one Thread: its header, its transcript, and its composer. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
+The contract covers the inside of one Thread (its header, its transcript, and its composer) and home on a phone. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
 
 ## The Agent's identity
 
@@ -39,7 +39,7 @@ Color tokens name a role, not a hue. The current values are a provisional light 
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | -------------- |
 | `--color-ground`        | The backdrop around the reading column on wide screens.                                                                                                                             | None                                                           | `#ECE5E9`      |
 | `--color-column`        | The reading column, and the whole screen on a phone.                                                                                                                                | `ink` 4.5:1 or more, and `ink-muted` 4.5:1 or more             | `#FDFAF9`      |
-| `--color-slip`          | A slip that waits for the owner. It is the strongest tint in the column.                                                                                                            | `ink`, `ink-muted` 4.5:1; `edge-control`, `focus` 3:1          | `#EFE5EC`      |
+| `--color-slip`          | A slip that waits for the owner, and home's \"Needs you\" group. It is the strongest tint in the column.                                                                            | `ink`, `ink-muted` 4.5:1; `edge-control`, `focus` 3:1          | `#EFE5EC`      |
 | `--color-media`         | Media panels: a chart or a file row. Quieter than `slip`.                                                                                                                           | `ink`, `ink-muted` 4.5:1; `edge-control`, `chart` 3:1          | `#F5EEF2`      |
 | `--color-fold`          | A folded slip. Quieter than `slip`.                                                                                                                                                 | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1                   | `#F3ECF0`      |
 | `--color-composer`      | The composer capsule.                                                                                                                                                               | `ink`, `ink-muted` 4.5:1; `edge-control`, `action` 3:1         | `#F3ECF0`      |
@@ -57,6 +57,8 @@ Color tokens name a role, not a hue. The current values are a provisional light 
 | `--color-on-owner-pill` | Text in the owner's messages.                                                                                                                                                       | 4.5:1 on `owner-pill`                                          | `#2A2380`      |
 | `--color-lamp`          | The disc behind a slip kind's glyph: on a waiting slip, and in the status line and byline while the Agent waits.                                                                    | 3:1 on `slip` and on `column`                                  | `#1D1A26`      |
 | `--color-on-lamp`       | The glyph on the lamp.                                                                                                                                                              | 3:1 on `lamp`                                                  | `#FFFFFF`      |
+| `--color-count`         | The disc behind a count of Threads that need the owner.                                                                                                                             | 3:1 on `fold`                                                  | `#1D1A26`      |
+| `--color-on-count`      | The number on the count disc.                                                                                                                                                       | 4.5:1 on `count`                                               | `#FFFFFF`      |
 | `--color-edge-control`  | The edge of an outlined button, a text field, and the attach button.                                                                                                                | 3:1 on every surface it sits on                                | `#776F7F`      |
 | `--color-control-off`   | A disabled button's fill.                                                                                                                                                           | `ink-muted` 4.5:1                                              | `#E6DEE3`      |
 | `--color-shadow`        | The base color that shadows mix from.                                                                                                                                               | None                                                           | `#1D1A26`      |
@@ -76,8 +78,8 @@ An image the owner attaches, such as a screenshot of another tool, keeps its own
 | `--text-xs`         | 12px   | Chart labels and axes.                                                                 |
 | `--text-sm`         | 13.5px | Meta text, captions, notes, a slip's heading line, field labels, and identifier chips. |
 | `--text-base`       | 15px   | UI text: the owner's messages, buttons, a slip's detail, folds, and the composer.      |
-| `--text-lg`         | 17px   | A slip's question or request.                                                          |
-| `--text-xl`         | 18px   | The Agent's prose on a phone.                                                          |
+| `--text-lg`         | 17px   | A slip's question or request, and a Thread's label in a home row (weight 500).         |
+| `--text-xl`         | 18px   | The Agent's prose on a phone, and home's group headings in `--font-prose`.             |
 | `--text-prose-wide` | 18.5px | The Agent's prose and quotations at desktop width.                                     |
 | `--text-title`      | 20px   | The Thread title on a phone.                                                           |
 | `--text-title-wide` | 24px   | The Thread title at desktop width.                                                     |
@@ -201,7 +203,7 @@ A Run cut off by one restart is retried once with the same message. When the ret
 
 ### Composer
 
-The composer is a `composer` capsule with `--radius-xl` corners at the bottom of the Thread. It holds a round attach button (on `raised`, with an `edge-control` ring), the message field, and a round send button in `action`.
+The composer is a `composer` capsule with `--radius-xl` corners at the bottom of the Thread. As a message grows onto more lines, the attach and send buttons stay pinned to the capsule's bottom edge, 8px in, so send stays under the thumb. It holds a round attach button (on `raised`, with an `edge-control` ring), the message field, and a round send button in `action`.
 
 While a Run is running, the composer is locked, and the sentence in the field carries the locked state:
 
@@ -209,6 +211,45 @@ While a Run is running, the composer is locked, and the sentence in the field ca
 - **A slip waits:** "{name} is waiting for your answer above. You can send when the reply finishes."
 
 In both, the attach button is disabled with the field, and the send button becomes a Stop button: a 44px-high pill in `action` with a 16px square glyph and the label "Stop" in `on-action`. Stop ends the Run, which then shows as a stopped reply.
+
+## Home on a phone
+
+Home is the first screen. It lists the Agent's Threads, grouped by what each needs from the owner, above a composer that starts a new Thread.
+
+### Top bar
+
+The Agent's avatar at 36px, with no halo, and its name in `--font-prose` at `--text-title` and weight 600 sit at the top left. A gear button in `ink-muted` at the top right opens the Agent's settings.
+
+### Groups
+
+| Group     | Holds                                                                                        | Surface                                                                                | Heading                  |
+| --------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------ |
+| Needs you | Threads with a waiting slip, and Threads whose last Run failed, was cut off, or was stopped. | `slip`, with `--radius-lg` corners and no shadow. It is the only tinted block on home. | "Needs you" and a count  |
+| Working   | Threads that are thinking or replying.                                                       | `column`                                                                               | "Working" and a count    |
+| Earlier   | Every other Thread.                                                                          | `column`                                                                               | "Earlier", with no count |
+
+Group headings are `--text-xl` in `--font-prose` at weight 600, with the count after them in `--text-sm` `--font-ui` `ink-muted` at weight 400, on the heading's baseline. A group with no Threads is not shown. Within a group, Threads sort by latest activity, newest first. The list scrolls as one surface above the pinned composer, which is lifted by a soft fade mixed from `shadow`, never a hairline.
+
+### Rows
+
+A row is one link to its Thread, at least 64px tall. A pressed row shows a tint with `--radius-md` corners.
+
+1. The Thread's label, its first message, in `--text-lg` at weight 500, clamped to two lines, with the time of its latest activity at the right in `--text-sm` `ink-muted`.
+2. The state: the contract's glyph in a fixed 18px slot, and a short fixed phrase in `--text-sm`. Waiting rows use the slip's heading for the kind ("Needs your approval", "Needs your answer", "Needs a secret"). Outcome rows use the idle line's words ("Last reply failed at 11:31"). Live rows say "Thinking" or "Replying", and finished rows say "Replied" with the ringed check. Rows never use the random status phrases. A Thread with a waiting slip shows the waiting phrase, even if an earlier Run in it failed. Waiting and outcome phrases are `ink` at weight 500, live phrases `ink-muted` at 500, and "Replied" `ink-muted` at 400, so rows that need the owner rank above the rest without color.
+3. For a Thread that started from a Schedule or a Request, a quiet origin line in `--text-sm` `ink-muted`: a dashed clock with the Schedule's name and rule, or an inbound tray with "From" and the Caller.
+
+### Starting a Thread
+
+The composer on home starts a new Thread: its placeholder reads "Message {name} to start a Thread", and while the owner writes, a hint above it reads "Sending starts a new Thread", led by the same pen-on-square glyph as the New Thread pill. Sending opens the new Thread, titled by the message, with the Agent thinking. The composer's focus ring is the same on home and in a Thread.
+
+With no Threads yet, home shows "Start your first Thread" at `--text-title` in `--font-prose`, the note "Write a message below, or tap a sample to draft it.", and a few outlined sample messages. A sample fills and focuses the composer; it does not send.
+
+### Inside a Thread
+
+Above a Thread's header, on their own 44px row, sit two pills on `fold` in `ink`, with labels at weight 600: Back at the start and New Thread at the end. The settled header (avatar, title and status line, centered) follows below that row.
+
+- **Back:** a chevron, "Threads" at `--text-base`, and a `count` disc, 22px tall and widening for more digits, with the number of Threads that need the owner. With none, it reads "Threads" alone.
+- **New Thread:** a pen-on-square glyph and "New Thread". It goes home with the composer focused and its hint showing, so starting a Thread has one path.
 
 ## Components
 
@@ -221,6 +262,8 @@ The app builds these parts from ui-sdk components.
 | The secret field                                                | Field, with a Password Input; its note is the Field's description |
 | The reveal toggle                                               | Toggle, with a visible pressed state                              |
 | The slip fold and the byline fold                               | Collapsible trigger, in two variants                              |
+| The back and New Thread pills, and settings                     | Button                                                            |
+| A home row                                                      | A plain link; no ui-sdk component                                 |
 | The composer's message field                                    | Field, with a Textarea                                            |
 
 A Thread does not use toasts. An outcome shows in the transcript, as a fold or a reply.

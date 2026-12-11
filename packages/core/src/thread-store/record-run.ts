@@ -26,13 +26,22 @@ interface Recording {
 export interface RunStop {
   /**
    * Asks the Run to stop on behalf of `principal`, then waits until the Run's
-   * outcome is recorded and answers its status: `stopped`, or how the Run
-   * ended when it ended another way first. It fails with the store's error
-   * when the stop, or any outcome, could not be recorded.
+   * outcome is recorded. It answers the status the Run ended with, and whether
+   * this stop is the one that ended it: a stop takes no hold when the Run
+   * ended another way, or another stop was asked for, first. It fails with the
+   * store's error when the stop, or any outcome, could not be recorded.
    */
-  readonly stop: (principal: Principal) => Effect.Effect<RunStatus, StoreError | CommandRejected>;
+  readonly stop: (
+    principal: Principal,
+  ) => Effect.Effect<RunStopResult, StoreError | CommandRejected>;
   readonly requested: Deferred.Deferred<Principal>;
   readonly outcome: Deferred.Deferred<RunStatus, StoreError | CommandRejected>;
+}
+
+/** How a stop went: whether it ended the Run, and the status the Run ended with. */
+export interface RunStopResult {
+  readonly tookHold: boolean;
+  readonly status: RunStatus;
 }
 
 export const makeRunStop: Effect.Effect<RunStop> = Effect.gen(function* () {
@@ -42,7 +51,12 @@ export const makeRunStop: Effect.Effect<RunStop> = Effect.gen(function* () {
     requested,
     outcome,
     stop: (principal) =>
-      Deferred.succeed(requested, principal).pipe(Effect.andThen(Deferred.await(outcome))),
+      Effect.gen(function* () {
+        // Only the first stop asked for is the one that can be recorded.
+        const first = yield* Deferred.succeed(requested, principal);
+        const status = yield* Deferred.await(outcome);
+        return { tookHold: first && status === 'stopped', status };
+      }),
   };
 });
 

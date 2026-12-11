@@ -194,16 +194,18 @@ test('a stream that ends before the model finishes fails the Run with that reaso
 
 /**
  * Records Run r1 from `chunks` followed by a model that never answers again,
- * and stops it once `stopAfter` chunks have passed through. Reports how the
- * Run ended, what the store holds, what a client read, and whether the model
- * stream was interrupted.
+ * and stops it `stopCount` times at once once `stopAfter` chunks have passed
+ * through. Reports what each stop answered, what the store holds, what a
+ * client read, and whether the model stream was interrupted.
  */
 function stopReply({
   chunks,
   stopAfter,
+  stopCount = 1,
 }: {
   readonly chunks: ReadonlyArray<StreamChunk>;
   readonly stopAfter: number;
+  readonly stopCount?: number;
 }) {
   return Effect.gen(function* () {
     const store = yield* ThreadStore;
@@ -232,10 +234,13 @@ function stopReply({
     if (stopAfter > 0) {
       yield* Deferred.await(seen);
     }
-    const status = yield* stop.stop(owner);
+    const stops = yield* Effect.all(
+      Array.from({ length: stopCount }, () => stop.stop(owner)),
+      { concurrency: 'unbounded' },
+    );
     const read = yield* Fiber.join(reader);
     return {
-      status,
+      stops,
       modelInterrupted,
       read: [...read],
       run: yield* store.run('r1'),
@@ -250,7 +255,7 @@ const partialReply: ReadonlyArray<StreamChunk> = truncatedReply.slice(0, 3);
 test('a stopped Run records its reply so far and who stopped it', async () => {
   const result = await withStore(stopReply({ chunks: partialReply, stopAfter: 3 }));
 
-  expect(result.status).toBe('stopped');
+  expect(result.stops).toEqual([{ tookHold: true, status: 'stopped' }]);
   expect(result.modelInterrupted).toBe(true);
   expect(result.run).toMatchObject({ value: { status: 'stopped' } });
   expect(result.messages).toEqual([
@@ -272,10 +277,20 @@ test('a stopped Run records its reply so far and who stopped it', async () => {
 test('a Run stopped before the model answers records Run stopped alone', async () => {
   const result = await withStore(stopReply({ chunks: [], stopAfter: 0 }));
 
-  expect(result.status).toBe('stopped');
+  expect(result.stops).toEqual([{ tookHold: true, status: 'stopped' }]);
   expect(result.modelInterrupted).toBe(true);
   expect(result.messages).toEqual([{ role: 'user', text: 'Hello?' }]);
   expect(result.log.at(-1)).toMatchObject({ _tag: 'RunStopped', runId: 'r1' });
+});
+
+test('of two stops at once, only one takes hold, and the other learns the Run had stopped', async () => {
+  const result = await withStore(stopReply({ chunks: partialReply, stopAfter: 3, stopCount: 2 }));
+
+  expect(result.stops).toEqual([
+    { tookHold: true, status: 'stopped' },
+    { tookHold: false, status: 'stopped' },
+  ]);
+  expect(result.log.filter(({ _tag }) => _tag === 'RunStopped')).toHaveLength(1);
 });
 
 test('stopping a Run that has completed changes nothing and reports that it completed', async () => {
@@ -287,7 +302,7 @@ test('stopping a Run that has completed changes nothing and reports that it comp
 
   const result = await withStore(stopReply({ chunks: finished, stopAfter: finished.length }));
 
-  expect(result.status).toBe('completed');
+  expect(result.stops).toEqual([{ tookHold: false, status: 'completed' }]);
   expect(result.log.at(-1)).toMatchObject({ _tag: 'RunCompleted', runId: 'r1' });
   expect(result.messages.at(-1)).toEqual({ role: 'assistant', text: 'An unfinished' });
   expect(result.read.at(-1)).toMatchObject({ type: EventType.RUN_FINISHED });

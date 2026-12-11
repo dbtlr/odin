@@ -92,7 +92,7 @@ Both answer with Server-Sent Events, as a chat message does, and keep streaming 
 
 ## Stopping a Run
 
-The owner stops a Run that is `running`, for example to end a reply they no longer need. The Thread keeps what the Run said before it stopped: the owner saw that text and chose to end the reply there.
+The owner stops a Run that is `running`, for example to end a reply they no longer need. The Thread keeps what the Run said before the stop took hold, so the reply the owner chose to end stays in the Thread.
 
 `POST /api/chat/cancel` takes the JSON body `{ "runId": <run id>, "threadId": <thread id> }`. The chat client sends it when the owner presses Stop.
 
@@ -104,7 +104,7 @@ The owner stops a Run that is `running`, for example to end a reply they no long
 
 When the Run ends before the stop takes hold, for example because the model finishes or another stop is recorded first, the Run keeps that outcome and the request is answered with 409 and a body that says how the Run ended. When the stop cannot be recorded, the Run is recorded as failed, as step 7 of [A chat message](#a-chat-message) says, and the request is answered with 500.
 
-A Run that is `running` in the store but that this server process is not running has nothing to abort: step 7 could not record how it ended. Stopping it records Stop Run alone, which frees its Thread without waiting for [recovery at boot](#recovery-at-boot).
+A Run that is `running` in the store but that this server process is not running has nothing to abort: either its stream never started, or step 7 could not record how it ended. Stopping it records Stop Run alone, which frees its Thread without waiting for [recovery at boot](#recovery-at-boot).
 
 A stopped Run is not retried. Its Input counts as answered by the messages the Run recorded before it stopped.
 

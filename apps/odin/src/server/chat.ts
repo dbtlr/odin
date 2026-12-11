@@ -234,7 +234,11 @@ function streamRun({
   }).pipe(Effect.provideContext(storeContext));
 }
 
-/** A request body that is not JSON, not an AG-UI run input, or has no user message. */
+/**
+ * A chat or stop request that cannot be answered: a body that is not JSON or
+ * not the expected shape, a chat request with no user message, or a runId
+ * that is empty or contains a carriage return or a line feed.
+ */
 class BadChatRequest extends Data.TaggedError('BadChatRequest')<{ readonly message: string }> {}
 
 /**
@@ -339,13 +343,13 @@ export function respondToStop(request: Request): Effect.Effect<Response> {
       }
       const live = liveRuns.get(runId);
       // A Run that no server process is running has nothing to abort.
-      const status =
+      const { tookHold, status } =
         live === undefined
           ? yield* store
               .execute({ _tag: 'StopRun', runId, principal: owner })
-              .pipe(Effect.as('stopped' as const))
+              .pipe(Effect.as({ tookHold: true, status: 'stopped' } as const))
           : yield* live.stop(owner);
-      return status === 'stopped' ? new Response(null, { status: 204 }) : runEnded(runId, status);
+      return tookHold ? new Response(null, { status: 204 }) : runEnded(runId, status);
     }).pipe(Effect.provideContext(storeContext));
   }).pipe(
     Effect.catchTags({

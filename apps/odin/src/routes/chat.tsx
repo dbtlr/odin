@@ -66,12 +66,16 @@ function Chat() {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
         />
+        {/* Distinct keys make React replace the button. Reusing it would turn
+            the click that pressed Stop into a submit that sends the draft. */}
         {isLoading ? (
-          <button type="button" onClick={stop}>
+          <button key="stop" type="button" onClick={stop}>
             Stop
           </button>
         ) : (
-          <button type="submit">Send</button>
+          <button key="send" type="submit">
+            Send
+          </button>
         )}
       </form>
     </main>

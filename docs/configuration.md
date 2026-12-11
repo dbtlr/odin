@@ -27,19 +27,48 @@ The server reads the file at the path in the `ODIN_CONFIG` environment variable.
 
 The file defines one Agent, under `agent`. A later change that hosts several Agents changes this shape.
 
-| Field                | Type            | Meaning                                                                   |
-| -------------------- | --------------- | ------------------------------------------------------------------------- |
-| `agent.name`         | non-empty text  | The Agent's name. The Thread store keys the Agent by it.                  |
-| `agent.instructions` | non-empty text  | The Agent's instructions. Each Run sends them as the system prompt.       |
-| `agent.model`        | model selection | The model that the Agent's Runs call, and how the Odin server reaches it. |
-| `store`              | object          | Optional. Where the Thread store keeps its data.                          |
-| `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.           |
+| Field                | Type            | Meaning                                                                                                        |
+| -------------------- | --------------- | -------------------------------------------------------------------------------------------------------------- |
+| `agent.name`         | non-empty text  | The Agent's name. The Thread store keys the Agent by it.                                                       |
+| `agent.instructions` | non-empty text  | The Agent's instructions. Each Run sends them as the system prompt.                                            |
+| `agent.model`        | model selection | The model that the Agent's Runs call, and how the Odin server reaches it.                                      |
+| `agent.avatar`       | text            | Optional. The Agent's avatar image, as a file path or a URL. See [The Agent's identity](#the-agents-identity). |
+| `agent.color`        | text            | Optional. The Agent's identity color, as a hex color. See [The Agent's identity](#the-agents-identity).        |
+| `store`              | object          | Optional. Where the Thread store keeps its data.                                                               |
+| `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                |
 
 A relative `store.file` resolves against the server's working directory, like `ODIN_CONFIG`. The server creates the file when it does not exist. SQLite also keeps `-wal` and `-shm` files beside it. Git ignores `odin.db` and those files. See [thread-store.md](thread-store.md) for what the store holds.
 
-Renaming the Agent in the file makes a new Agent in the Thread store. Changing its instructions or model updates the stored Agent.
+Renaming the Agent in the file makes a new Agent in the Thread store. Changing its instructions or model updates the stored Agent. The Thread store does not record the avatar or the color, so changing them changes only how the chat page shows the Agent.
 
 The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored.
+
+## The Agent's identity
+
+The Agent's name, avatar, and color are how the chat page shows the Agent. A fork of Odin changes them in this file, and no component hard-codes them. The chat page shows the avatar beside the Agent's name, and the color marks what belongs to the Agent.
+
+`agent.avatar` is one of two things:
+
+- **A URL** that starts with `http://` or `https://`. The browser loads the image from that address, so the image's host must be reachable wherever the chat page is open.
+- **A file path.** A relative path resolves against the server's working directory, like `store.file`. The file must be an SVG, PNG, WebP, or JPEG image, named with the extension `.svg`, `.png`, `.webp`, `.jpg`, or `.jpeg`. The server reads the file when it reads the configuration, and serves it at `/api/agent/avatar`.
+
+When `agent.avatar` is not set, the avatar shows the first letter of the Agent's name on the Agent's color.
+
+`agent.color` is a hex color of three or six digits, such as `#3B32C4`. It must be dark enough to read on the chat page's background, and white text must be readable on it:
+
+- At least 3:1 contrast against the column background, `#FDFAF9`.
+- At least 4.5:1 contrast for white text drawn on the color.
+
+When `agent.color` is not set, the Agent's color is `#3B32C4`.
+
+A bad avatar or color does not stop the Agent. The server logs a warning that names the field and what to fix, and uses the fallback: the first letter for an avatar, `#3B32C4` for a color. A value is bad when:
+
+- The avatar file does not exist, cannot be read, or has an extension other than those listed.
+- The color is not a three- or six-digit hex color, or misses either contrast floor.
+
+The field's type is still checked like any other field: an avatar or a color that is not text fails the configuration.
+
+The server reads the avatar file and checks both values once, with the rest of the file, so a change to either takes effect at the next restart.
 
 ## Model selection
 
@@ -71,5 +100,7 @@ A request that cannot read the configuration fails, and its error says what to f
 
 - **No file at the path.** The error names the path, `ODIN_CONFIG`, and the example file.
 - **The file is not valid JSON, or a field is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
+
+A bad `agent.avatar` or `agent.color` value does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes.
 
 A Run also does not start when the key variable is not set or is empty, and the error names the variable. The file has already been read successfully by then, so fixing this one takes a restart: set the variable in the server's environment, or change `apiKeyEnv` in the file, then restart the server.

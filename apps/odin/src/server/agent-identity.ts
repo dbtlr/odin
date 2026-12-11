@@ -69,7 +69,7 @@ export const pageIdentity: Effect.Effect<PageIdentity | undefined> = agentIdenti
 
 /**
  * Serves the configured avatar file, or 404 when the avatar is a URL, is not
- * set, or fell back. An SVG may hold script, so the response forbids it from
+ * set, or fell back, or when the configuration cannot be read. An SVG may hold script, so the response forbids it from
  * running even when the file is opened on its own.
  */
 export const respondWithAvatar: Effect.Effect<Response> = agentIdentity.pipe(

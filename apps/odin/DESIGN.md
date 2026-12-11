@@ -114,7 +114,7 @@ Every control has a hit area of at least 44px by 44px. A quiet control, such as 
 
 ### Header
 
-The Agent's avatar sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600 and wraps when long. Under the title, the status line shows the Agent's state on one line of fixed height, so the header never shifts when the state changes. See [The Agent's avatar and status](#the-agents-avatar-and-status).
+The Agent's avatar sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600. It wraps when long and is clamped to three lines with an ellipsis; the full first message stays visible as the first message below. Under the title, the status line shows the Agent's state on one line of fixed height, so the header never shifts when the state changes. See [The Agent's avatar and status](#the-agents-avatar-and-status).
 
 ### The owner's messages
 

@@ -999,6 +999,9 @@ test.each([
 });
 
 test('stopping a Run that no server process is running frees its Thread', async () => {
+  // Opens the store first, so that recovery at boot does not settle the Run
+  // this test records as one a stopped process left behind.
+  await loadThread('thread-orphan-warm');
   await recordRunningTurn({ threadId: 'thread-orphan', runId: 'run-orphan', text: 'Anyone?' });
   expect((await loadThread('thread-orphan')).activeRun).toEqual({ runId: 'run-orphan' });
 

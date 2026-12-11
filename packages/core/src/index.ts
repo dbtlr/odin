@@ -12,6 +12,14 @@ export {
   StoreConfig,
   storeFilePath,
 } from './agent-config.ts';
+export {
+  contrastRatio,
+  defaultAgentColor,
+  resolveAgentIdentity,
+  type AgentAvatar,
+  type AgentIdentity,
+  type ResolvedAgentIdentity,
+} from './agent-identity.ts';
 export { textAdapterFor } from './model-adapter.ts';
 export { startRun, type RunMessages } from './run.ts';
 export { serverStatus, type ServerStatus } from './server-status.ts';

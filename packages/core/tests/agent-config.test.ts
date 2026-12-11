@@ -78,6 +78,26 @@ test('an invalid field names the path and the field at fault', async () => {
   expect(message).toContain('extra');
 });
 
+test('a config file loads the Agent avatar and color as written', async () => {
+  const agent = { ...validConfig.agent, avatar: 'ravens.svg', color: '#0B6E4F' };
+  const path = await writeConfig(JSON.stringify({ agent }));
+
+  const config = await Effect.runPromise(loadOdinConfig(path));
+
+  expect(config.agent).toEqual(agent);
+});
+
+test('an avatar or a color that is not text names the field at fault', async () => {
+  const path = await writeConfig(
+    JSON.stringify({ agent: { ...validConfig.agent, avatar: 42, color: ['#000000'] } }),
+  );
+
+  const message = await failureMessage(loadOdinConfig(path));
+
+  expect(message).toContain('avatar');
+  expect(message).toContain('color');
+});
+
 test('a file that is not JSON fails with the path', async () => {
   const path = await writeConfig('{ not json');
 

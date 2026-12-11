@@ -34,11 +34,17 @@ export type OpenAICompatibleModel = typeof OpenAICompatibleModel.Type;
 export const ModelSelection = OpenAICompatibleModel;
 export type ModelSelection = typeof ModelSelection.Type;
 
-/** An Agent as the configuration file defines it. */
+/**
+ * An Agent as the configuration file defines it. `avatar` and `color` are
+ * checked only as text here: a bad value warns and falls back when the
+ * Agent's identity is resolved (see agent-identity.ts), so it never stops a Run.
+ */
 export const AgentConfig = Schema.Struct({
   name: Schema.NonEmptyString,
   instructions: Schema.NonEmptyString,
   model: ModelSelection,
+  avatar: Schema.optionalKey(Schema.String),
+  color: Schema.optionalKey(Schema.String),
 });
 export type AgentConfig = typeof AgentConfig.Type;
 

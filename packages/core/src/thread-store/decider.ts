@@ -122,10 +122,13 @@ const reject = (rule: RejectionRule, message: string): Decision =>
 export function decide(state: DecisionState, command: Command): Decision {
   switch (command._tag) {
     case 'ConfigureAgent': {
-      const stored = state.agents.get(command.agent.name);
+      // Only what a Run uses is recorded: a configured avatar or color never
+      // reaches the store (docs/configuration.md, "The Agent's identity").
+      const { name, instructions, model } = command.agent;
+      const stored = state.agents.get(name);
       return stored !== undefined && sameAgent(stored, command.agent)
         ? accept()
-        : accept({ _tag: 'AgentConfigured', ...command.agent });
+        : accept({ _tag: 'AgentConfigured', name, instructions, model });
     }
     case 'OpenThread': {
       if (!state.agents.has(command.agentName)) {

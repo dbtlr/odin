@@ -69,13 +69,13 @@ Every projection can be rebuilt by clearing it and applying the whole log in seq
 4. One transaction runs three commands: Open Thread opens the Thread for that Agent the first time its id is seen, Receive Input records the newest user message in the request as a chat Input from the owner, and Start Run starts the Run. The other messages in the request are ignored. When any of the three is rejected, none of them is recorded, and the request is answered with 409 and a body that says which rule was broken. A Thread that already has a `running` Run rejects Start Run this way.
 5. The model receives the Thread's stored messages, which now end with the new Input.
 6. The Run's stream chunks, text deltas included, go to the Run's live output and from there to the client as Server-Sent Events. Each event carries the chunk's offset in its `id` field. Deltas are not stored.
-7. When the model finishes the Run, one transaction runs Record assistant message for each of the Run's messages that has text, with its whole text, and then Complete Run. A Run that the owner stops is recorded as [Stopping a Run](#stopping-a-run) says. A Run that ends any other way records Run failed and none of its messages: when the model reports an error, the stream fails or ends before the model finishes, the Run is interrupted, or the Run's outcome cannot be recorded. When Run failed cannot be recorded either, the failure is logged and the Run stays `running` until [recovery at boot](#recovery-at-boot) settles it at the next start.
+7. When the model finishes the Run, one transaction runs Record assistant message for each of the Run's messages that has text, with its whole text, and then Complete Run. A Run that the owner stops is recorded as [Stopping a Run](#stopping-a-run) says. A Run that ends any other way records Run failed and none of its messages: when the model reports an error, the stream fails or ends before the model finishes, the Run is interrupted, or the Run's outcome cannot be recorded. When Run failed cannot be recorded either, the failure is logged and the Run stays `running` until the owner stops it ([Stopping a Run](#stopping-a-run)) or [recovery at boot](#recovery-at-boot) settles it at the next start.
 
 The Run does not depend on its client. When the client disconnects, the Run continues, its live output keeps growing, and its outcome is recorded as step 7 says. Several Threads can each have a `running` Run at the same time.
 
 ## A Run's live output
 
-The live output is the sequence of a Run's stream chunks, kept in the Odin server's memory so that a client can follow the Run. Each chunk has an offset, an opaque string that the client sends back to continue after that chunk. The live output is not part of the Thread store and is not an event log: the store records only the complete pieces that step 7 names. The decision is [ADR-0006](decisions/0006-live-output-in-memory.md).
+The live output is the sequence of a Run's stream chunks, kept in the Odin server's memory so that a client can follow the Run. Each chunk has an offset, an opaque string that the client sends back to continue after that chunk. The live output is not part of the Thread store and is not an event log: the store records only the messages that step 7 and [Stopping a Run](#stopping-a-run) name: a completed Run's whole messages, and a stopped Run's text so far. The decision is [ADR-0006](decisions/0006-live-output-in-memory.md).
 
 - The live output starts with the Run and ends with the Run's last chunk.
 - The server drops ended live outputs only when it creates a new one, for a new Run or for a follow from the first chunk of an unknown Run. Then it drops each live output that ended more than five minutes ago, and, while it holds more than 1024 live outputs, running or ended, the oldest ended ones. After its live output is dropped, a Run's result is read from the Thread's stored messages.
@@ -101,7 +101,7 @@ The owner stops a Run that is `running`, for example to end a reply they no long
 3. The server stops the Run. It aborts the model request at once, whether or not the model has sent any text yet. The Run's live output ends with an error event, so every client that follows the Run sees it end.
 4. One transaction runs Record assistant message for each of the Run's messages that has text so far, with the text so far, and then Stop Run with the owner as its Principal. The request is answered with 204 once the transaction commits.
 
-When the Run ends another way before the stop takes hold, for example because the model finishes first, the Run keeps that outcome and the request is answered with 409. When the stop cannot be recorded, the Run is recorded as failed, as step 7 of [A chat message](#a-chat-message) says, and the request is answered with 500.
+When the Run ends before the stop takes hold, for example because the model finishes or another stop is recorded first, the Run keeps that outcome and the request is answered with 409 and a body that says how the Run ended. When the stop cannot be recorded, the Run is recorded as failed, as step 7 of [A chat message](#a-chat-message) says, and the request is answered with 500.
 
 A Run that is `running` in the store but that this server process is not running has nothing to abort: step 7 could not record how it ended. Stopping it records Stop Run alone, which frees its Thread without waiting for [recovery at boot](#recovery-at-boot).
 
@@ -120,7 +120,7 @@ Recovery never settles a Run that the same server process started, its retries i
 
 What a restart costs:
 
-- The interrupted Run's partial reply is lost: it was in the lost live output, and a Run records its messages only when it completes. The retry calls the model again, so its reply can differ from the one that was cut off.
+- The interrupted Run's partial reply is lost: it was in the lost live output, and a Run records its messages only when it completes or the owner stops it. The retry calls the model again, so its reply can differ from the one that was cut off.
 - A client that was following the interrupted Run reconnects to the old Run's id. That live output is gone, so the stream ends with an error. Loading the Thread reports the retry as `activeRun`, and the client follows it from its first chunk.
 - A retry that a second restart interrupts is failed and not retried again. This bounds a Run that stops the server every time it runs to two attempts. A retry that cannot start uses up the Input's retry too, so the Input is not answered after the cause is fixed.
 

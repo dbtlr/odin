@@ -49,12 +49,12 @@ The Agent's name, avatar, and color are how the chat page shows the Agent. A for
 
 `agent.avatar` is one of two things:
 
-- **A URL** that starts with `http://` or `https://`. The browser loads the image from that address, so the image's host must be reachable wherever the chat page is open.
-- **A file path.** A relative path resolves against the server's working directory, like `store.file`. The file must be an SVG, PNG, WebP, or JPEG image, named with the extension `.svg`, `.png`, `.webp`, `.jpg`, or `.jpeg`. The server reads the file when it reads the configuration, and serves it at `/api/agent/avatar`.
+- **A URL** that starts with `http://` or `https://`, in any letter case. The browser loads the image from that address, so the image's host must be reachable wherever the chat page is open.
+- **A file path.** A relative path resolves against the server's working directory, like `store.file`. The file's extension, in any letter case, must be `.svg`, `.png`, `.webp`, `.jpg`, or `.jpeg`. The server takes the image type from the extension and does not inspect the file's content, so a file whose content does not match its extension shows as a broken image. The server serves the file at `/api/agent/avatar`.
 
 When `agent.avatar` is not set, the avatar shows the first letter of the Agent's name on the Agent's color.
 
-`agent.color` is a hex color of three or six digits, such as `#3B32C4`. It must be dark enough to read on the chat page's background, and white text must be readable on it:
+`agent.color` is a hex color: `#` and then three or six hex digits in either letter case, such as `#3B32C4`. It must be dark enough to read on the chat page's background, and white text must be readable on it:
 
 - At least 3:1 contrast against the column background, `#FDFAF9`.
 - At least 4.5:1 contrast for white text drawn on the color.
@@ -63,12 +63,13 @@ When `agent.color` is not set, the Agent's color is `#3B32C4`.
 
 A bad avatar or color does not stop the Agent. The server logs a warning that names the field and what to fix, and uses the fallback: the first letter for an avatar, `#3B32C4` for a color. A value is bad when:
 
+- The avatar starts with `http://` or `https://` but is not a valid URL.
 - The avatar file does not exist, cannot be read, or has an extension other than those listed.
-- The color is not a three- or six-digit hex color, or misses either contrast floor.
+- The color is not `#` and three or six hex digits, or misses either contrast floor.
 
 The field's type is still checked like any other field: an avatar or a color that is not text fails the configuration.
 
-The server reads the avatar file and checks both values once, with the rest of the file, so a change to either takes effect at the next restart.
+The server reads the avatar file and checks both values after its first successful read of the configuration, and keeps the result until it restarts. A change to either takes effect at the next restart, and each warning is logged once.
 
 ## Model selection
 

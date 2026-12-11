@@ -82,15 +82,34 @@ test.each([
   expect(identity.avatar).toMatchObject({ kind: 'file', contentType });
 });
 
-test.each(['https://images.example/odin.png', 'http://tailnet-host:8080/odin.svg'])(
-  'an avatar URL %s goes to the browser as it is',
-  async (url) => {
-    const { identity, warnings } = await resolve({ avatar: url }, await workingDirectory());
+test('an avatar file extension matches in any letter case', async () => {
+  const cwd = await workingDirectory();
+  await writeFile(join(cwd, 'IMG_001.JPG'), 'image bytes');
 
-    expect(identity.avatar).toEqual({ kind: 'url', url });
-    expect(warnings).toEqual([]);
-  },
-);
+  const { identity, warnings } = await resolve({ avatar: 'IMG_001.JPG' }, cwd);
+
+  expect(identity.avatar).toMatchObject({ kind: 'file', contentType: 'image/jpeg' });
+  expect(warnings).toEqual([]);
+});
+
+test('an avatar that starts with http:// or https:// but is not a URL warns and falls back', async () => {
+  const { identity, warnings } = await resolve({ avatar: 'https://' }, await workingDirectory());
+
+  expect(identity.avatar).toBeUndefined();
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).toContain('agent.avatar');
+});
+
+test.each([
+  'https://images.example/odin.png',
+  'http://tailnet-host:8080/odin.svg',
+  'HTTPS://images.example/odin.png',
+])('an avatar URL %s goes to the browser as it is', async (url) => {
+  const { identity, warnings } = await resolve({ avatar: url }, await workingDirectory());
+
+  expect(identity.avatar).toEqual({ kind: 'url', url });
+  expect(warnings).toEqual([]);
+});
 
 test('a missing avatar file warns with the field and the path, and falls back to the initial', async () => {
   const cwd = await workingDirectory();

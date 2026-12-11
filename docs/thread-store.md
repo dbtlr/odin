@@ -29,7 +29,7 @@ A rejection is an ordinary result, not a crash. It says which rule the command b
 | Fail Run                 | Run failed                                                      | The Run does not exist, or it has ended.                                                                                                                                                        |
 | Recover Run              | Run failed, then Run started for the retry, or Run failed alone | The Run does not exist, it has ended, or a Run with the retry's id exists.                                                                                                                      |
 
-Record assistant message, Complete Run, Fail Run, and Recover Run name only the Run, and their events go to the Run's own Thread. Recover Run also names the id for a retry. It fails the Run because the Odin server stopped before the Run finished, then starts the retry, a new Run for the same Input. When the Run was itself a retry, which means its Input already has another Run, Recover Run records Run failed alone and starts no retry. [Recovery at boot](#recovery-at-boot) is the only sender of Recover Run. An Agent's key is its configured name. A Run is `running` from Run started until Run completed or Run failed ends it. A Thread has at most one `running` Run; a queue for Inputs that arrive while a Run is `running` is later work.
+Record assistant message, Complete Run, Fail Run, and Recover Run name only the Run, and their events go to the Run's own Thread. Recover Run also names the id for a retry. It fails the Run because the Odin server stopped before the Run was settled, then starts the retry, a new Run for the same Input. When the Run was itself a retry, which means its Input already has another Run, Recover Run records Run failed alone and starts no retry. [Recovery at boot](#recovery-at-boot) is the only sender of Recover Run. An Agent's key is its configured name. A Run is `running` from Run started until Run completed or Run failed ends it. A Thread has at most one `running` Run; a queue for Inputs that arrive while a Run is `running` is later work.
 
 ## Events
 
@@ -90,17 +90,20 @@ Both answer with Server-Sent Events, as a chat message does, and keep streaming 
 
 ## Recovery at boot
 
-A Run that is `running` when the Odin server opens its Thread store belongs to a server process that stopped, by a crash or a restart, before the Run ended. One server process uses a database file ([ADR-0004](decisions/0004-one-host-no-remote-runners.md), [ADR-0006](decisions/0006-live-output-in-memory.md)), so no live process still runs it. Recovery settles each such Run, so that its Thread is not left blocked and its Input is still answered:
+A Run that is `running` when the Odin server opens its Thread store has no live process left to settle it. The server process that ran it stopped, by a crash or a restart, either before the Run ended or after it failed to record how the Run ended (step 7 of [A chat message](#a-chat-message)). One server process uses a database file ([ADR-0004](decisions/0004-one-host-no-remote-runners.md), [ADR-0006](decisions/0006-live-output-in-memory.md)). Recovery settles each such Run, so that its Thread is not left blocked and its Input is answered:
 
-1. The server opens its Thread store. Under a build, it does this when the server process starts. Under the development server, it does this at the first request. When the open fails, the next request that needs the store tries again.
-2. Before the server answers any request that uses the store, it sends Recover Run, with a new id for the retry, for each `running` Run. Each Run is recovered in its own transaction.
-3. The server starts each retry as it starts a Run for a chat message, from step 5 of [A chat message](#a-chat-message), with no client attached. The configured Agent answers it, and the model receives the Thread's stored messages, which end with the Input. The retry's live output is kept, and its outcome is recorded as step 7 says. When the retry cannot start, because the model is not configured or the Thread belongs to another Agent, the server records Run failed for it with a reason that says what to fix.
+1. The server opens its Thread store. Under a build, it does this when the server process starts. Under the development server, it does this at the first request. When the open fails, including when the configuration cannot be read, the failure is logged, the server keeps running, and the next request that needs the store tries again.
+2. In one transaction, the server records the configured Agent with Configure Agent, then sends Recover Run, with a new id for the retry, for each `running` Run. When the transaction fails, nothing is recorded and the open fails, so the next try recovers every Run again from the start.
+3. The server starts each retry as it starts a Run for a chat message, from step 5 of [A chat message](#a-chat-message), with no client attached. The configured Agent answers it, and the model receives the Thread's stored messages, which end with the Input. The retry's live output is kept, and its outcome is recorded as step 7 says. When the retry cannot start, because the model key is not set or the Thread belongs to an Agent other than the configured one, the server records Run failed for it with a reason that says what to fix.
+4. The server answers no request that uses the store until each retry has either sent its first chunk to its live output or been recorded as failed. A client that loads the Thread and then follows its `activeRun` therefore finds the retry's live output.
+
+Recovery runs once in a server process, at its first successful opening of the store. A Run that this process started is never recovered by it.
 
 What a restart costs:
 
 - The interrupted Run's partial reply is lost: it was in the lost live output, and a Run records its messages only when it completes. The retry calls the model again, so its reply can differ from the one that was cut off.
 - A client that was following the interrupted Run reconnects to the old Run's id. That live output is gone, so the stream ends with an error. Loading the Thread reports the retry as `activeRun`, and the client follows it from its first chunk.
-- A retry that a second restart interrupts is failed and not retried again. This bounds a Run that stops the server every time it runs to two attempts.
+- A retry that a second restart interrupts is failed and not retried again. This bounds a Run that stops the server every time it runs to two attempts. A retry that cannot start uses up the Input's retry too, so the Input is not answered after the cause is fixed.
 
 Recovery is a step of the Odin server's own opening of the store, not of opening a store. Code that opens the store file for another reason, such as a test or an inspection tool, changes no Runs.
 

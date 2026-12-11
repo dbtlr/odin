@@ -98,8 +98,9 @@ The owner stops a Run that is `running`, for example to end a reply they no long
 
 1. The request is checked before anything happens. A body that is not JSON, a `runId` or `threadId` that is missing or not text, and a `runId` that is empty or contains a carriage return or a line feed are answered with 400. A configuration problem is answered with 500 and the message that says what to fix.
 2. When the Thread has no Run with that id, the request is answered with 404. When the Run has ended, it is answered with 409 and a body that says how the Run ended.
-3. The server stops the Run. It aborts the model request at once, whether or not the model has sent any text yet. The Run's live output ends with an error event, so every client that follows the Run sees it end.
-4. One transaction runs Record assistant message for each of the Run's messages that has text so far, with the text so far, and then Stop Run with the owner as its Principal. The request is answered with 204 once the transaction commits.
+3. The server stops the Run. It aborts the model request at once, whether or not the model has sent any text yet.
+4. One transaction runs Record assistant message for each of the Run's messages that has text so far, with the text so far, and then Stop Run with the owner as its Principal.
+5. After the transaction commits, the Run's live output ends with an error event that says who stopped the Run, so every client that follows the Run sees it end and then finds the Thread settled. The request is answered with 204.
 
 When the Run ends before the stop takes hold, for example because the model finishes or another stop is recorded first, the Run keeps that outcome and the request is answered with 409 and a body that says how the Run ended. When the stop cannot be recorded, the Run is recorded as failed, as step 7 of [A chat message](#a-chat-message) says, and the request is answered with 500.
 

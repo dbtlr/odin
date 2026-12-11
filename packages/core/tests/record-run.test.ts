@@ -4,11 +4,11 @@ import { fakeText } from '@tanstack/ai/testing';
 import { Deferred, Effect, Fiber, Stream } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import { startRun } from '../src/run.ts';
-import { recordRun } from '../src/thread-store/record-run.ts';
+import { makeRunStop, recordRun } from '../src/thread-store/record-run.ts';
 import type { Command } from '../src/thread-store/decider.ts';
 import { StoreError, ThreadStore } from '../src/thread-store/store.ts';
 import type { ThreadMessage } from '../src/thread-store/store.ts';
-import { agent, openTurn, tempStoreRunner } from './fixtures.ts';
+import { agent, openTurn, owner, tempStoreRunner } from './fixtures.ts';
 
 const withStore = tempStoreRunner();
 
@@ -190,6 +190,107 @@ test('a stream that ends before the model finishes fails the Run with that reaso
     _tag: 'RunFailed',
     reason: "The model's stream ended before the Run finished.",
   });
+});
+
+/**
+ * Records Run r1 from `chunks` followed by a model that never answers again,
+ * and stops it once `stopAfter` chunks have passed through. Reports how the
+ * Run ended, what the store holds, what a client read, and whether the model
+ * stream was interrupted.
+ */
+function stopReply({
+  chunks,
+  stopAfter,
+}: {
+  readonly chunks: ReadonlyArray<StreamChunk>;
+  readonly stopAfter: number;
+}) {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    yield* store.execute({ _tag: 'ConfigureAgent', agent });
+    yield* store.executeAll(openTurn);
+    let modelInterrupted = false;
+    const model = Stream.fromIterable(chunks).pipe(
+      Stream.concat(Stream.never),
+      Stream.onExit(() =>
+        Effect.sync(() => {
+          modelInterrupted = true;
+        }),
+      ),
+    );
+    const stop = yield* makeRunStop;
+    const seen = yield* Deferred.make<void>();
+    let count = 0;
+    const reader = yield* recordRun({ runId: 'r1', chunks: model, stop }).pipe(
+      Stream.tap(() => {
+        count += 1;
+        return count >= stopAfter ? Deferred.succeed(seen, undefined) : Effect.void;
+      }),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
+    if (stopAfter > 0) {
+      yield* Deferred.await(seen);
+    }
+    const status = yield* stop.stop(owner);
+    const read = yield* Fiber.join(reader);
+    return {
+      status,
+      modelInterrupted,
+      read: [...read],
+      run: yield* store.run('r1'),
+      messages: conversation(yield* store.threadMessages('t1')),
+      log: (yield* store.events).map(({ event }) => event),
+    };
+  });
+}
+
+const partialReply: ReadonlyArray<StreamChunk> = truncatedReply.slice(0, 3);
+
+test('a stopped Run records its reply so far and who stopped it', async () => {
+  const result = await withStore(stopReply({ chunks: partialReply, stopAfter: 3 }));
+
+  expect(result.status).toBe('stopped');
+  expect(result.modelInterrupted).toBe(true);
+  expect(result.run).toMatchObject({ value: { status: 'stopped' } });
+  expect(result.messages).toEqual([
+    { role: 'user', text: 'Hello?' },
+    { role: 'assistant', text: 'An unfinished' },
+  ]);
+  expect(result.log.at(-1)).toEqual({
+    _tag: 'RunStopped',
+    threadId: 't1',
+    runId: 'r1',
+    principal: owner,
+  });
+  expect(result.read.at(-1)).toMatchObject({
+    type: EventType.RUN_ERROR,
+    message: 'The owner stopped the Run.',
+  });
+});
+
+test('a Run stopped before the model answers records Run stopped alone', async () => {
+  const result = await withStore(stopReply({ chunks: [], stopAfter: 0 }));
+
+  expect(result.status).toBe('stopped');
+  expect(result.modelInterrupted).toBe(true);
+  expect(result.messages).toEqual([{ role: 'user', text: 'Hello?' }]);
+  expect(result.log.at(-1)).toMatchObject({ _tag: 'RunStopped', runId: 'r1' });
+});
+
+test('stopping a Run that has completed changes nothing and reports that it completed', async () => {
+  const finished: ReadonlyArray<StreamChunk> = [
+    ...partialReply,
+    { type: EventType.TEXT_MESSAGE_END, messageId: 'm1', timestamp: 0 },
+    { type: EventType.RUN_FINISHED, threadId: 't1', runId: 'r1', timestamp: 0 },
+  ];
+
+  const result = await withStore(stopReply({ chunks: finished, stopAfter: finished.length }));
+
+  expect(result.status).toBe('completed');
+  expect(result.log.at(-1)).toMatchObject({ _tag: 'RunCompleted', runId: 'r1' });
+  expect(result.messages.at(-1)).toEqual({ role: 'assistant', text: 'An unfinished' });
+  expect(result.read.at(-1)).toMatchObject({ type: EventType.RUN_FINISHED });
 });
 
 /** A Thread's messages as the model sees them: role and text, in order. */

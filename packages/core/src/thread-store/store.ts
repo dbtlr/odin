@@ -92,7 +92,7 @@ const RunRow = Schema.Struct({
   id: Schema.String,
   thread_id: Schema.String,
   input_id: Schema.String,
-  status: Schema.Literals(['running', 'completed', 'failed']),
+  status: Schema.Literals(['running', 'completed', 'stopped', 'failed']),
 });
 function toRunRecord(row: typeof RunRow.Type): RunRecord {
   return { id: row.id, threadId: row.thread_id, inputId: row.input_id, status: row.status };
@@ -272,6 +272,10 @@ export const makeThreadStore = Effect.gen(function* () {
         `.pipe(Effect.asVoid);
       case 'RunCompleted':
         return sql`UPDATE runs SET status = 'completed' WHERE id = ${event.runId}`.pipe(
+          Effect.asVoid,
+        );
+      case 'RunStopped':
+        return sql`UPDATE runs SET status = 'stopped' WHERE id = ${event.runId}`.pipe(
           Effect.asVoid,
         );
       case 'RunFailed':

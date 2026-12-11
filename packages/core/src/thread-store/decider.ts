@@ -29,7 +29,7 @@ export interface InputRecord {
   readonly runId: string | undefined;
 }
 
-export type RunStatus = 'running' | 'completed' | 'failed';
+export type RunStatus = 'running' | 'completed' | 'stopped' | 'failed';
 
 export interface RunRecord {
   readonly id: string;
@@ -81,6 +81,7 @@ export type Command =
       readonly text: string;
     }
   | { readonly _tag: 'CompleteRun'; readonly runId: string }
+  | { readonly _tag: 'StopRun'; readonly runId: string; readonly principal: Principal }
   | { readonly _tag: 'FailRun'; readonly runId: string; readonly reason: string }
   | { readonly _tag: 'RecoverRun'; readonly runId: string; readonly retryRunId: string };
 
@@ -201,6 +202,7 @@ export function decide(state: DecisionState, command: Command): Decision {
     }
     case 'RecordAssistantMessage':
     case 'CompleteRun':
+    case 'StopRun':
     case 'FailRun': {
       const run = state.runs.get(command.runId);
       if (run === undefined) {
@@ -244,7 +246,10 @@ export function decide(state: DecisionState, command: Command): Decision {
 /** The event for a command on a running Run, on the Run's own Thread. */
 function runEvent(
   run: RunRecord,
-  command: Extract<Command, { _tag: 'RecordAssistantMessage' | 'CompleteRun' | 'FailRun' }>,
+  command: Extract<
+    Command,
+    { _tag: 'RecordAssistantMessage' | 'CompleteRun' | 'StopRun' | 'FailRun' }
+  >,
 ): OdinEvent {
   const { threadId } = run;
   switch (command._tag) {
@@ -258,6 +263,8 @@ function runEvent(
       };
     case 'CompleteRun':
       return { _tag: 'RunCompleted', threadId, runId: run.id };
+    case 'StopRun':
+      return { _tag: 'RunStopped', threadId, runId: run.id, principal: command.principal };
     case 'FailRun':
       return { _tag: 'RunFailed', threadId, runId: run.id, reason: command.reason };
     default: {

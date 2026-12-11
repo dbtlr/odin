@@ -57,6 +57,13 @@ export const RunCompleted = Schema.TaggedStruct('RunCompleted', {
   runId: Schema.String,
 });
 
+/** The Principal who stopped a Run that was still going; its messages so far are recorded with it. */
+export const RunStopped = Schema.TaggedStruct('RunStopped', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  principal: Principal,
+});
+
 export const RunFailed = Schema.TaggedStruct('RunFailed', {
   threadId: Schema.String,
   runId: Schema.String,
@@ -71,6 +78,7 @@ export const OdinEvent = Schema.Union([
   RunStarted,
   AssistantMessageRecorded,
   RunCompleted,
+  RunStopped,
   RunFailed,
 ]);
 export type OdinEvent = typeof OdinEvent.Type;
@@ -84,6 +92,7 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   RunStarted: 1,
   AssistantMessageRecorded: 1,
   RunCompleted: 1,
+  RunStopped: 1,
   RunFailed: 1,
 };
 

@@ -40,6 +40,11 @@ const storedSamples = [
     payload: '{"_tag":"RunCompleted","threadId":"t1","runId":"r1"}',
   },
   {
+    type: 'RunStopped',
+    version: 1,
+    payload: '{"_tag":"RunStopped","threadId":"t1","runId":"r1","principal":{"kind":"owner"}}',
+  },
+  {
     type: 'RunFailed',
     version: 1,
     payload: '{"_tag":"RunFailed","threadId":"t1","runId":"r1","reason":"The model failed."}',

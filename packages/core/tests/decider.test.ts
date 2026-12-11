@@ -240,9 +240,16 @@ describe('a running Run', () => {
     ).toEqual([{ _tag: 'RunFailed', threadId: 't1', runId: 'r1', reason: 'boom' }]);
   });
 
+  test('stops, naming the Principal who stopped it', () => {
+    expect(
+      events(stateWith({ run: running }), { _tag: 'StopRun', runId: 'r1', principal: owner }),
+    ).toEqual([{ _tag: 'RunStopped', threadId: 't1', runId: 'r1', principal: owner }]);
+  });
+
   test.each<Command>([
     record,
     { _tag: 'CompleteRun', runId: 'r1' },
+    { _tag: 'StopRun', runId: 'r1', principal: owner },
     { _tag: 'FailRun', runId: 'r1', reason: 'boom' },
   ])('rejects $_tag for an unknown Run', (command) => {
     expect(rejection(stateWith(), command)).toBe('RunNotFound');
@@ -251,9 +258,10 @@ describe('a running Run', () => {
   test.each<Command>([
     record,
     { _tag: 'CompleteRun', runId: 'r1' },
+    { _tag: 'StopRun', runId: 'r1', principal: owner },
     { _tag: 'FailRun', runId: 'r1', reason: 'boom' },
   ])('rejects $_tag once the Run has ended', (command) => {
-    for (const status of ['completed', 'failed'] as const) {
+    for (const status of ['completed', 'stopped', 'failed'] as const) {
       expect(rejection(stateWith({ run: { ...running, status } }), command)).toBe('RunEnded');
     }
   });

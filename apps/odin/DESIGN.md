@@ -6,15 +6,25 @@ This is the design contract for the Odin web app. Read it before you design, bui
 
 The contract covers the inside of one Thread: its header, its transcript, and its composer. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
 
+## The Agent's identity
+
+The Agent's name, its avatar, and its identity color are configuration, not design. A fork of Odin changes them without touching a component. The UI never hard-codes them:
+
+- Copy uses the Agent's configured name. In this document, `{name}` stands for it.
+- The avatar is a slot that shows the configured image.
+- The `agent` color token takes the configured identity color.
+
+The examples in this document show an Agent named Odin.
+
 ## Character
 
-Odin writes, and the owner speaks briefly. Odin's replies are unboxed serif prose at reading size, like a note from a chief of staff. The owner's messages are short pills on the right. Anything that asks the owner for something sits in a tinted slip inset into the column, led by a glyph that names its kind, and folds to a quiet line once answered. One identity hue marks everything that is Odin's.
+The Agent writes, and the owner speaks briefly. The Agent's replies are unboxed serif prose at reading size, like a note from a chief of staff. The owner's messages are short pills on the right. Anything that asks the owner for something sits in a tinted slip inset into the column, led by a glyph that names its kind, and folds to a quiet line once answered. One identity hue marks everything that is the Agent's.
 
 Keep these properties when you change the design:
 
 - **No bordered panels.** Surfaces are set apart by tint, corner radius, and soft depth, never by hairline borders. Controls are the exception: an outlined control has a visible edge.
-- **Messaging-sized type.** Body text is 15px or larger, and Odin's prose is 18px or larger.
-- **Color means identity, not status.** The `odin` color marks Odin. State reads through a glyph's shape and a plain sentence, never through color alone.
+- **Messaging-sized type.** Body text is 15px or larger, and the Agent's prose is 18px or larger.
+- **Color means identity, not status.** The `agent` color marks the Agent. State reads through a glyph's shape and a plain sentence, never through color alone.
 - **Buttons name the action.** A slip's buttons say what happens, such as "Restart it" and "Not now", not "OK" and "Cancel".
 
 ## Tokens
@@ -25,34 +35,34 @@ The app styles everything through the tokens below. They are Tailwind v4 theme v
 
 Color tokens name a role, not a hue. The current values are a provisional light theme: replace them freely, but keep the contrast each role requires.
 
-| Token                   | Role                                                                                                    | Contrast it must keep                                  | Current value |
-| ----------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------- |
-| `--color-ground`        | The backdrop around the reading column on wide screens.                                                 | None                                                   | `#ECE5E9`     |
-| `--color-column`        | The reading column, and the whole screen on a phone.                                                    | `ink` 4.5:1 or more, and `ink-muted` 4.5:1 or more     | `#FDFAF9`     |
-| `--color-slip`          | A slip that waits for the owner. It is the strongest tint in the column.                                | `ink`, `ink-muted` 4.5:1; `edge-control`, `focus` 3:1  | `#EFE5EC`     |
-| `--color-media`         | Media panels: a chart or a file row. Quieter than `slip`.                                               | `ink`, `ink-muted` 4.5:1; `edge-control`, `chart` 3:1  | `#F5EEF2`     |
-| `--color-fold`          | A folded slip. Quieter than `slip`.                                                                     | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1           | `#F3ECF0`     |
-| `--color-composer`      | The composer capsule.                                                                                   | `ink`, `ink-muted` 4.5:1; `edge-control`, `action` 3:1 | `#F3ECF0`     |
-| `--color-raised`        | Outlined buttons, text fields, a file's icon tile, and an identifier chip on a slip.                    | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1           | `#FFFFFF`     |
-| `--color-code`          | An identifier chip in prose.                                                                            | `ink` 4.5:1                                            | `#EFE7EC`     |
-| `--color-ink`           | Text.                                                                                                   | See each surface                                       | `#1D1A26`     |
-| `--color-ink-muted`     | Secondary text and icons: meta, captions, notes, and placeholders.                                      | See each surface                                       | `#5E5766`     |
-| `--color-odin`          | Odin's identity: the mark, list bullets, the quote mark, the streaming caret, and the live-status dots. | 3:1 on `column`                                        | `#3B32C4`     |
-| `--color-on-odin`       | The eye inside Odin's mark.                                                                             | 4.5:1 on `odin`                                        | `#FFFFFF`     |
-| `--color-action`        | Primary buttons, the send button, links, and text actions.                                              | 4.5:1 on every surface it sits on                      | `#3B32C4`     |
-| `--color-on-action`     | Text and icons on `action`.                                                                             | 4.5:1 on `action`                                      | `#FFFFFF`     |
-| `--color-focus`         | The keyboard focus ring.                                                                                | 3:1 on every surface                                   | `#3B32C4`     |
-| `--color-chart`         | A chart's data line and its fill.                                                                       | 3:1 on `media`                                         | `#3B32C4`     |
-| `--color-owner-pill`    | The owner's messages.                                                                                   | None                                                   | `#E8E5FA`     |
-| `--color-on-owner-pill` | Text in the owner's messages.                                                                           | 4.5:1 on `owner-pill`                                  | `#2A2380`     |
-| `--color-lamp`          | The disc behind a waiting slip's glyph.                                                                 | 3:1 on `slip`                                          | `#1D1A26`     |
-| `--color-on-lamp`       | The glyph on the lamp.                                                                                  | 3:1 on `lamp`                                          | `#FFFFFF`     |
-| `--color-edge-control`  | The edge of an outlined button, a text field, and the attach button.                                    | 3:1 on every surface it sits on                        | `#776F7F`     |
-| `--color-control-off`   | A disabled button's fill.                                                                               | `ink-muted` 4.5:1                                      | `#E6DEE3`     |
-| `--color-shadow`        | The base color that shadows mix from.                                                                   | None                                                   | `#1D1A26`     |
-| `--color-sheet-glow`    | The tint of the reading sheet's large shadow at desktop width.                                          | None                                                   | `#3B32C4`     |
+| Token                   | Role                                                                                                                                                     | Contrast it must keep                                  | Current value |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------- |
+| `--color-ground`        | The backdrop around the reading column on wide screens.                                                                                                  | None                                                   | `#ECE5E9`     |
+| `--color-column`        | The reading column, and the whole screen on a phone.                                                                                                     | `ink` 4.5:1 or more, and `ink-muted` 4.5:1 or more     | `#FDFAF9`     |
+| `--color-slip`          | A slip that waits for the owner. It is the strongest tint in the column.                                                                                 | `ink`, `ink-muted` 4.5:1; `edge-control`, `focus` 3:1  | `#EFE5EC`     |
+| `--color-media`         | Media panels: a chart or a file row. Quieter than `slip`.                                                                                                | `ink`, `ink-muted` 4.5:1; `edge-control`, `chart` 3:1  | `#F5EEF2`     |
+| `--color-fold`          | A folded slip. Quieter than `slip`.                                                                                                                      | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1           | `#F3ECF0`     |
+| `--color-composer`      | The composer capsule.                                                                                                                                    | `ink`, `ink-muted` 4.5:1; `edge-control`, `action` 3:1 | `#F3ECF0`     |
+| `--color-raised`        | Outlined buttons, text fields, a file's icon tile, and an identifier chip on a slip.                                                                     | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1           | `#FFFFFF`     |
+| `--color-code`          | An identifier chip in prose.                                                                                                                             | `ink` 4.5:1                                            | `#EFE7EC`     |
+| `--color-ink`           | Text.                                                                                                                                                    | See each surface                                       | `#1D1A26`     |
+| `--color-ink-muted`     | Secondary text and icons: meta, captions, notes, and placeholders.                                                                                       | See each surface                                       | `#5E5766`     |
+| `--color-agent`         | The Agent's identity: list bullets, the quote mark, the streaming caret, the live-status dots, and the avatar's backing when the image does not fill it. | 3:1 on `column`                                        | `#3B32C4`     |
+| `--color-on-agent`      | A glyph or initial drawn on `agent`.                                                                                                                     | 4.5:1 on `agent`                                       | `#FFFFFF`     |
+| `--color-action`        | Primary buttons, the send button, links, and text actions.                                                                                               | 4.5:1 on every surface it sits on                      | `#3B32C4`     |
+| `--color-on-action`     | Text and icons on `action`.                                                                                                                              | 4.5:1 on `action`                                      | `#FFFFFF`     |
+| `--color-focus`         | The keyboard focus ring.                                                                                                                                 | 3:1 on every surface                                   | `#3B32C4`     |
+| `--color-chart`         | A chart's data line and its fill.                                                                                                                        | 3:1 on `media`                                         | `#3B32C4`     |
+| `--color-owner-pill`    | The owner's messages.                                                                                                                                    | None                                                   | `#E8E5FA`     |
+| `--color-on-owner-pill` | Text in the owner's messages.                                                                                                                            | 4.5:1 on `owner-pill`                                  | `#2A2380`     |
+| `--color-lamp`          | The disc behind a waiting slip's glyph.                                                                                                                  | 3:1 on `slip`                                          | `#1D1A26`     |
+| `--color-on-lamp`       | The glyph on the lamp.                                                                                                                                   | 3:1 on `lamp`                                          | `#FFFFFF`     |
+| `--color-edge-control`  | The edge of an outlined button, a text field, and the attach button.                                                                                     | 3:1 on every surface it sits on                        | `#776F7F`     |
+| `--color-control-off`   | A disabled button's fill.                                                                                                                                | `ink-muted` 4.5:1                                      | `#E6DEE3`     |
+| `--color-shadow`        | The base color that shadows mix from.                                                                                                                    | None                                                   | `#1D1A26`     |
+| `--color-sheet-glow`    | The tint of the reading sheet's large shadow at desktop width.                                                                                           | None                                                   | `#3B32C4`     |
 
-Some roles share a value today: `odin`, `action`, `focus`, `chart`, and `sheet-glow`, and also `fold` and `composer`. They are separate roles so that a theme can change one without the others.
+Some roles share a value today: `agent`, `action`, `focus`, `chart`, and `sheet-glow`, and also `fold` and `composer`. They are separate roles so that a theme can change one without the others.
 
 The step in tint from `column` to `slip` must be clearly larger than the step from `column` to `media` or `fold`, so that a slip waiting for the owner is the most prominent surface in the column.
 
@@ -66,18 +76,18 @@ An image the owner attaches, such as a screenshot of another tool, keeps its own
 | `--text-sm`         | 13.5px | Meta text, captions, notes, a slip's heading line, field labels, and identifier chips. |
 | `--text-base`       | 15px   | UI text: the owner's messages, buttons, a slip's detail, folds, and the composer.      |
 | `--text-lg`         | 17px   | A slip's question or request.                                                          |
-| `--text-xl`         | 18px   | Odin's prose on a phone.                                                               |
-| `--text-prose-wide` | 18.5px | Odin's prose and quotations at desktop width.                                          |
+| `--text-xl`         | 18px   | The Agent's prose on a phone.                                                          |
+| `--text-prose-wide` | 18.5px | The Agent's prose and quotations at desktop width.                                     |
 | `--text-title`      | 20px   | The Thread title on a phone.                                                           |
 | `--text-title-wide` | 24px   | The Thread title at desktop width.                                                     |
 
 | Token          | Family                                   | Use                                                   |
 | -------------- | ---------------------------------------- | ----------------------------------------------------- |
-| `--font-prose` | Newsreader, a variable serif with italic | Odin's prose, quotations, and the Thread title.       |
+| `--font-prose` | Newsreader, a variable serif with italic | The Agent's prose, quotations, and the Thread title.  |
 | `--font-ui`    | Geist                                    | Everything else that is text.                         |
 | `--font-mono`  | Geist Mono                               | Identifiers, code, and file names only. Never labels. |
 
-Odin's prose sets at a line height of 1.62. UI text sets at 1.45 to 1.5. Headings in slips weigh 600. The app ships its fonts; it never falls back to system fonts by design.
+The Agent's prose sets at a line height of 1.62. UI text sets at 1.45 to 1.5. Headings in slips weigh 600. The app ships its fonts; it never falls back to system fonts by design.
 
 ### Radius
 
@@ -101,35 +111,39 @@ Every control has a hit area of at least 44px by 44px. A quiet control, such as 
 
 ### Header
 
-Odin's mark sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600 and wraps when long. Under the title, Odin's live status appears in `--text-sm` and `ink-muted`. While a Run is running, it reads "Replying" after three `odin` dots that pulse.
+The Agent's avatar sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600 and wraps when long. Under the title, the Agent's live status appears in `--text-sm` and `ink-muted`. While a Run is running, it reads "Replying" after three `agent` dots that pulse.
 
 ### The owner's messages
 
 An owner message is a pill on the right, at most 84% of the column's width on a phone and 70% at desktop width. Its text is `--text-base` Geist on `owner-pill`. An attached image sits above the pill, right-aligned, 232px wide on a phone and 300px at desktop width, with `--radius-md` corners and a soft shadow.
 
-### Odin's replies
+### The Agent's avatar
 
-A reply starts with a byline: Odin's mark at 22px and the name "Odin". For a finished reply, the byline continues with a "Replied in 14s" fold, which opens the reply's details. The reply's text follows, unboxed, in `--font-prose`.
+The avatar appears at two sizes: 36px in the Thread header and 22px in each reply's byline. It is round. How it shows the Agent's state is not settled yet.
 
-- **Lists** use a 6px `odin` dot as the bullet.
+### The Agent's replies
+
+A reply starts with a byline: the Agent's avatar at 22px and its name. For a finished reply, the byline continues with a "Replied in 14s" fold, which opens the reply's details. The reply's text follows, unboxed, in `--font-prose`.
+
+- **Lists** use a 6px `agent` dot as the bullet.
 - **Identifiers** sit in a chip: `--font-mono` at `--text-sm` on `code`, or on `raised` inside a slip. A chip wraps at any character, so a long identifier never overflows.
 - **Emphasis** uses weight 600.
 
-A reply that is still streaming ends with a block caret in `odin`. The caret blinks, and it stops blinking when the user prefers reduced motion.
+A reply that is still streaming ends with a block caret in `agent`. The caret blinks, and it stops blinking when the user prefers reduced motion.
 
 ### Media
 
-Media is set as in an article, within Odin's reply.
+Media is set as in an article, within the Agent's reply.
 
 - **An image or chart** sits on a `media` panel with `--radius-md` corners, with its caption under it in `--text-sm` `ink-muted`.
 - **A file** is a `media` row: a 42px icon tile on `raised` with an `ink-muted` glyph, the file name in `--font-mono` (it wraps when long), its kind and size in `ink-muted`, and an outlined "Open" button.
-- **A link** is a pull quote: a large `odin` quote mark, the excerpt in italic `--font-prose`, then the linked title in `action` with an underline, then its source in `ink-muted`.
+- **A link** is a pull quote: a large `agent` quote mark, the excerpt in italic `--font-prose`, then the linked title in `action` with an underline, then its source in `ink-muted`.
 
 ### Slips
 
 A slip asks the owner for something and waits for the answer. Every slip has the same anatomy, on a `slip` surface with `--radius-lg` corners and 18px padding (22px by 24px at desktop width):
 
-1. A heading line: a 24px `lamp` disc holding the kind's glyph, and a sentence that names what Odin needs, in `--text-sm` at weight 600.
+1. A heading line: a 24px `lamp` disc holding the kind's glyph, and a sentence that names what the Agent needs, in `--text-sm` at weight 600.
 2. The question or request, in `--text-lg` at weight 600.
 3. Detail, in `--text-base` `ink-muted`.
 4. The controls, 16px below.
@@ -142,7 +156,7 @@ A slip asks the owner for something and waits for the answer. Every slip has the
 
 A slip has exactly one solid button at most.
 
-The secret slip promises that the value never appears in the Thread. Its note says so: "The token goes straight to the server's secret store. It never appears in this Thread, and Odin can't read it back to you." Its folded line never shows the value.
+The secret slip promises that the value never appears in the Thread. Its note says so: "The token goes straight to the server's secret store. It never appears in this Thread, and {name} can't read it back to you." Its folded line never shows the value.
 
 ### Folds
 
@@ -155,7 +169,7 @@ A fold is a Collapsible trigger that shows one line in place of something longer
 
 The composer is a `composer` capsule with `--radius-xl` corners at the bottom of the Thread. It holds a round attach button (on `raised`, with an `edge-control` ring), the message field, and a round send button in `action`.
 
-While a Run is running, the composer is locked: the send button turns to `control-off`, and the field reads "Odin is replying. You can send when the reply finishes." The sentence carries the locked state; the disabled fill does not need to stand out from the composer.
+While a Run is running, the composer is locked: the send button turns to `control-off`, and the field reads "{name} is replying. You can send when the reply finishes." The sentence carries the locked state; the disabled fill does not need to stand out from the composer.
 
 ## Components
 

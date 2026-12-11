@@ -157,7 +157,7 @@ async function drain(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<v
 }
 
 /**
- * Opens the Thread store as the server starts, which recovers the Runs a
+ * Opens the Thread store as the server entry loads, which recovers the Runs a
  * stopped process left `running`. A failure is logged and the server keeps
  * running; the next request that needs the store tries again.
  */

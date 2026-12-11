@@ -41,7 +41,8 @@ export interface RunRecord {
 /**
  * The records a command is decided against. The store loads the ones the
  * command names; for Start Run, `runs` also holds the Thread's running Run, and
- * for Recover Run, every Run of the recovered Run's Input.
+ * for Recover Run, every Run of the recovered Run's Input and any Run that
+ * already has the retry's id.
  */
 export interface DecisionState {
   readonly agents: ReadonlyMap<string, AgentRecord>;

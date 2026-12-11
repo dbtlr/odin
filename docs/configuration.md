@@ -65,7 +65,7 @@ The variable named by `apiKeyEnv` must be set, and not empty, in the server's en
 
 ## Errors
 
-The server reads the file when it opens the Thread store for [recovery at boot](thread-store.md#recovery-at-boot), which under a build is when the server process starts, or else the first time a request needs it. It keeps that configuration until the server restarts. A file that cannot be read at start is logged, and the server keeps running. When the first requests overlap, the first successful read is the one kept. A change to the file takes effect at the next restart, so a bad edit never stops a running Agent. The server reads the key variable when each Run starts.
+The server reads the file when it opens the Thread store for [recovery at boot](thread-store.md#recovery-at-boot), as its server entry loads, or else the first time a request needs it. Under the development server and under `vp preview`, the entry loads at the first request of any kind. The server keeps that configuration until it restarts. A file that cannot be read when the entry loads is logged, and the server keeps running. When the first requests overlap, the first successful read is the one kept. A change to the file takes effect at the next restart, so a bad edit never stops a running Agent. The server reads the key variable when each Run starts.
 
 A request that cannot read the configuration fails, and its error says what to fix; a Run does not start. Until the server has read the file successfully, each request reads it again, so fixing one of these takes effect at the next request:
 

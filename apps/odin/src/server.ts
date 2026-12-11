@@ -5,10 +5,10 @@ import {
 } from '@tanstack/react-start/server';
 import { openThreadStoreAtBoot } from './server/chat.ts';
 
-// Recovery at boot (docs/thread-store.md): this entry loads when a built
-// server process starts, and at the first request under the development
-// server. Opening the Thread store then settles the Runs that a stopped
-// process left running.
+// Recovery at boot (docs/thread-store.md): opening the Thread store as this
+// entry loads settles the Runs that a stopped process left running. Under the
+// development server and under `vp preview`, the entry loads at the first
+// request of any kind.
 void openThreadStoreAtBoot();
 
 export default createServerEntry({ fetch: createStartHandler(defaultStreamHandler) });

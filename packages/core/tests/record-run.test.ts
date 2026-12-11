@@ -146,6 +146,7 @@ test('a Run whose outcome cannot be recorded is recorded as failed', async () =>
     thread: () => Effect.die('unused'),
     run: () => Effect.die('unused'),
     runningRun: () => Effect.die('unused'),
+    runningRuns: Effect.die('unused'),
     threadMessages: () => Effect.die('unused'),
     events: Effect.die('unused'),
     rebuildProjections: Effect.die('unused'),

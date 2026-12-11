@@ -55,6 +55,8 @@ export class ThreadStore extends Context.Service<
     readonly run: (id: string) => Effect.Effect<Option.Option<RunRecord>, StoreError>;
     /** The Thread's Run that is `running`, if it has one. */
     readonly runningRun: (threadId: string) => Effect.Effect<Option.Option<RunRecord>, StoreError>;
+    /** Every Run that is `running`, on any Thread. */
+    readonly runningRuns: Effect.Effect<ReadonlyArray<RunRecord>, StoreError>;
     /** A Thread's messages in log order. */
     readonly threadMessages: (
       threadId: string,
@@ -172,6 +174,19 @@ export const makeThreadStore = Effect.gen(function* () {
       Option.map(toRunRecord),
     );
 
+  const runningRuns = Effect.map(
+    rows(RunRow, sql`SELECT id, thread_id, input_id, status FROM runs WHERE status = 'running'`),
+    (found) => found.map(toRunRecord),
+  );
+  const runsOfInput = (inputId: string) =>
+    Effect.map(
+      rows(
+        RunRow,
+        sql`SELECT id, thread_id, input_id, status FROM runs WHERE input_id = ${inputId}`,
+      ),
+      (found) => found.map(toRunRecord),
+    );
+
   /** Loads the records a command names into a decision state. */
   const loadState = (command: Command): Effect.Effect<DecisionState, StoreError> =>
     Effect.gen(function* () {
@@ -195,6 +210,18 @@ export const makeThreadStore = Effect.gen(function* () {
       const runs = new Map(keyed(runRecord, (record) => record.id));
       for (const record of Option.toArray(threadRunning)) {
         runs.set(record.id, record);
+      }
+      if (command._tag === 'RecoverRun') {
+        // Recover Run retries a Run only when its Input has no other Run, and
+        // the retry's id must be new.
+        const inputRuns = yield* Option.match(runRecord, {
+          onNone: () => Effect.succeed([]),
+          onSome: (record) => runsOfInput(record.inputId),
+        });
+        const retry = yield* run(command.retryRunId);
+        for (const record of [...inputRuns, ...Option.toArray(retry)]) {
+          runs.set(record.id, record);
+        }
       }
       return {
         agents: keyed(agentRecord, (record) => record.name),
@@ -364,6 +391,7 @@ export const makeThreadStore = Effect.gen(function* () {
     thread,
     run,
     runningRun,
+    runningRuns,
     threadMessages: (threadId) =>
       rows(
         MessageRow,

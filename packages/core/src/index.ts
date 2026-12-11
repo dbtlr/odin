@@ -26,6 +26,7 @@ export {
 } from './thread-store/decider.ts';
 export { type OdinEvent, type StoredEvent } from './thread-store/events.ts';
 export { recordRun } from './thread-store/record-run.ts';
+export { recoverRuns } from './thread-store/recovery.ts';
 export {
   StoreError,
   ThreadStore,

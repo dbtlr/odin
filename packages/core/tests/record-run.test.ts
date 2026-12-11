@@ -293,6 +293,47 @@ test('stopping a Run that has completed changes nothing and reports that it comp
   expect(result.read.at(-1)).toMatchObject({ type: EventType.RUN_FINISHED });
 });
 
+test('a stop that cannot be recorded fails the Run, and the stop reports why', async () => {
+  const executed: Array<ReadonlyArray<Command>> = [];
+  // A store that cannot write Run stopped, as when the database is locked.
+  const store = ThreadStore.of({
+    execute: (command) => store.executeAll([command]),
+    executeAll: (commands) =>
+      Effect.suspend(() => {
+        executed.push(commands);
+        return commands.some(({ _tag }) => _tag === 'StopRun')
+          ? Effect.fail(new StoreError({ message: 'database is locked' }))
+          : Effect.succeed([]);
+      }),
+    agent: () => Effect.die('unused'),
+    thread: () => Effect.die('unused'),
+    run: () => Effect.die('unused'),
+    runningRun: () => Effect.die('unused'),
+    runningRuns: Effect.die('unused'),
+    threadMessages: () => Effect.die('unused'),
+    events: Effect.die('unused'),
+    rebuildProjections: Effect.die('unused'),
+    subscribe: Effect.die('unused'),
+  });
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const stop = yield* makeRunStop;
+      const reader = yield* recordRun({
+        runId: 'r1',
+        chunks: Stream.concat(Stream.fromIterable(partialReply), Stream.never),
+        stop,
+      }).pipe(Stream.runDrain, Effect.forkChild);
+      const stopped = yield* Effect.flip(stop.stop(owner));
+      yield* Fiber.await(reader);
+      return stopped;
+    }).pipe(Effect.provideService(ThreadStore, store)),
+  );
+
+  expect(result).toMatchObject({ _tag: 'StoreError', message: 'database is locked' });
+  expect(executed.at(-1)).toEqual([{ _tag: 'FailRun', runId: 'r1', reason: 'database is locked' }]);
+});
+
 /** A Thread's messages as the model sees them: role and text, in order. */
 function conversation(messages: ReadonlyArray<ThreadMessage>) {
   return messages.map(({ role, text }) => ({ role, text }));

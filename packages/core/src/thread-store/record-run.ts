@@ -4,8 +4,7 @@ import type { AIError } from '@tanstack/ai-effect';
 import { Cause, Deferred, Effect, Exit, Ref, Stream } from 'effect';
 import type { Command, CommandRejected, RunStatus } from './decider.ts';
 import type { Principal } from './events.ts';
-import { ThreadStore } from './store.ts';
-import type { StoreError } from './store.ts';
+import { StoreError, ThreadStore } from './store.ts';
 
 // The edge between TanStack AI's stream chunks and Odin's events (ADR-0002):
 // chunks pass through to the client unchanged, and only the pieces that
@@ -27,17 +26,18 @@ interface Recording {
 export interface RunStop {
   /**
    * Asks the Run to stop on behalf of `principal`, then waits until the Run's
-   * outcome is recorded and answers its status. A Run that ended another way
-   * first keeps that status. `running` means no outcome could be recorded.
+   * outcome is recorded and answers its status: `stopped`, or how the Run
+   * ended when it ended another way first. It fails with the store's error
+   * when the stop, or any outcome, could not be recorded.
    */
-  readonly stop: (principal: Principal) => Effect.Effect<RunStatus>;
+  readonly stop: (principal: Principal) => Effect.Effect<RunStatus, StoreError | CommandRejected>;
   readonly requested: Deferred.Deferred<Principal>;
-  readonly outcome: Deferred.Deferred<RunStatus>;
+  readonly outcome: Deferred.Deferred<RunStatus, StoreError | CommandRejected>;
 }
 
 export const makeRunStop: Effect.Effect<RunStop> = Effect.gen(function* () {
   const requested = yield* Deferred.make<Principal>();
-  const outcome = yield* Deferred.make<RunStatus>();
+  const outcome = yield* Deferred.make<RunStatus, StoreError | CommandRejected>();
   return {
     requested,
     outcome,
@@ -128,7 +128,12 @@ export function recordRun({
           }
           if (yield* Deferred.isDone(control.requested)) {
             const principal = yield* Deferred.await(control.requested);
-            yield* stopped(principal).pipe(Effect.catch((error) => fail(error.message)));
+            // A stop that cannot be recorded fails the Run, and the stop reports why.
+            yield* stopped(principal).pipe(
+              Effect.catch((error) =>
+                Deferred.fail(control.outcome, error).pipe(Effect.andThen(fail(error.message))),
+              ),
+            );
             return;
           }
           const reason = Exit.isSuccess(exit)
@@ -142,13 +147,19 @@ export function recordRun({
             Effect.sync(() => console.error(`Could not record the end of Run ${runId}:`, error)),
           ),
           // A Run whose outcome could not be recorded is still `running`.
-          Effect.ensuring(Deferred.succeed(control.outcome, 'running')),
+          Effect.ensuring(
+            Deferred.fail(
+              control.outcome,
+              new StoreError({ message: `Could not record how Run ${runId} ended.` }),
+            ),
+          ),
         );
 
       // Tells every client that follows the Run who stopped it.
       const stoppedNotice = Stream.unwrap(
         Effect.gen(function* () {
-          if ((yield* Deferred.await(control.outcome)) !== 'stopped') {
+          const outcome = yield* Effect.exit(Deferred.await(control.outcome));
+          if (Exit.isFailure(outcome) || outcome.value !== 'stopped') {
             return Stream.empty;
           }
           const principal = yield* Deferred.await(control.requested);

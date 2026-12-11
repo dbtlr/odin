@@ -88,6 +88,13 @@ describe('Configure Agent', () => {
       { _tag: 'AgentConfigured', ...changed },
     ]);
   });
+
+  test('records neither the avatar nor the color of a configured Agent', () => {
+    const configured = { ...agent, avatar: 'ravens.svg', color: '#0B6E4F' };
+    expect(events(emptyDecisionState, { _tag: 'ConfigureAgent', agent: configured })).toEqual([
+      { _tag: 'AgentConfigured', ...agent },
+    ]);
+  });
 });
 
 describe('Open Thread', () => {

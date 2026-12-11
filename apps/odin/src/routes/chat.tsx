@@ -1,11 +1,18 @@
 import { fetchServerSentEvents, useChat } from '@tanstack/ai-react';
 import { createFileRoute, redirect } from '@tanstack/react-router';
-import { Option, Schema } from 'effect';
+import { createServerFn } from '@tanstack/react-start';
+import { Effect, Option, Schema } from 'effect';
 import { useState } from 'react';
-import type { SubmitEvent } from 'react';
+import type { CSSProperties, SubmitEvent } from 'react';
+import { AgentAvatar } from '../components/agent-avatar.tsx';
+import { pageIdentity } from '../server/agent-identity.ts';
+import type { PageIdentity } from '../server/agent-identity.ts';
 
 const ChatSearch = Schema.Struct({ thread: Schema.optional(Schema.NonEmptyString) });
 const decodeChatSearch = Schema.decodeUnknownOption(ChatSearch);
+
+// The Agent's name, avatar, and color (docs/configuration.md, "The Agent's identity").
+const getAgentIdentity = createServerFn().handler(() => Effect.runPromise(pageIdentity));
 
 export const Route = createFileRoute('/chat')({
   // A search that does not name a Thread as text opens a new Thread.
@@ -18,8 +25,27 @@ export const Route = createFileRoute('/chat')({
       throw redirect({ to: '/chat', search: { thread: crypto.randomUUID() }, replace: true });
     }
   },
+  loader: () => getAgentIdentity(),
   component: Chat,
 });
+
+declare module 'react' {
+  // The chat UI's color tokens are CSS custom properties.
+  interface CSSProperties {
+    readonly '--color-agent'?: string;
+    readonly '--color-on-agent'?: string;
+  }
+}
+
+// The draft design's `on-agent` token: the initial drawn on the Agent's color.
+const onAgentColor = '#FFFFFF';
+
+/** The Agent's color tokens, from its configured identity. */
+function identityTokens(identity: PageIdentity | undefined): CSSProperties | undefined {
+  return identity === undefined
+    ? undefined
+    : { '--color-agent': identity.color, '--color-on-agent': onAgentColor };
+}
 
 // Stop posts the Run to the cancel route (docs/thread-store.md, "Stopping a Run").
 const connection = fetchServerSentEvents('/api/chat', { cancelUrl: '/api/chat/cancel' });
@@ -31,6 +57,7 @@ const connection = fetchServerSentEvents('/api/chat', { cancelUrl: '/api/chat/ca
  */
 function Chat() {
   const threadId = Route.useSearch().thread ?? '';
+  const identity = Route.useLoaderData();
   const { messages, sendMessage, stop, isLoading, error } = useChat({
     connection,
     threadId,
@@ -49,12 +76,18 @@ function Chat() {
   }
 
   return (
-    <main>
+    <main style={identityTokens(identity)}>
+      {identity === undefined ? null : (
+        <header style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <AgentAvatar identity={identity} size={36} />
+          <span>{identity.name}</span>
+        </header>
+      )}
       <h1>Chat</h1>
       <ol>
         {messages.map((message) => (
           <li key={message.id}>
-            <strong>{message.role}: </strong>
+            <strong>{speakerOf(message.role, identity)}: </strong>
             {message.parts.map((part) => (part.type === 'text' ? part.content : '')).join('')}
           </li>
         ))}
@@ -80,4 +113,9 @@ function Chat() {
       </form>
     </main>
   );
+}
+
+/** Who wrote a message: the Agent's name for its replies, else the message's role. */
+function speakerOf(role: string, identity: PageIdentity | undefined): string {
+  return role === 'assistant' && identity !== undefined ? identity.name : role;
 }

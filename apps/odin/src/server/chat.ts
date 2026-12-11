@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto';
 import {
   StoreError,
   ThreadStore,
-  configLoader,
-  configPath,
   makeRunStop,
   recordRun,
   recoverRuns,
@@ -23,9 +21,7 @@ import {
 import type { ModelMessage, UIMessage } from '@tanstack/ai';
 import type { Context } from 'effect';
 import { Data, Effect, Exit, Layer, Option, Schema, Scope, Stream } from 'effect';
-
-// The configuration is read once, by the boot-time store open or the first request that needs it, and kept until restart.
-const loadConfig = configLoader(configPath({ env: process.env, cwd: process.cwd() }));
+import { loadConfig } from './config.ts';
 
 // The Thread store stays open for the life of the server process.
 const serverScope = Scope.makeUnsafe();

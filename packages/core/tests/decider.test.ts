@@ -1,6 +1,11 @@
 import { Result } from 'effect';
 import { describe, expect, test } from 'vite-plus/test';
-import { decide, emptyDecisionState } from '../src/thread-store/decider.ts';
+import {
+  decide,
+  emptyDecisionState,
+  retryStoppedReason,
+  serverStoppedReason,
+} from '../src/thread-store/decider.ts';
 import type {
   AgentRecord,
   Command,
@@ -251,5 +256,53 @@ describe('a running Run', () => {
     for (const status of ['completed', 'failed'] as const) {
       expect(rejection(stateWith({ run: { ...running, status } }), command)).toBe('RunEnded');
     }
+  });
+});
+
+describe('Recover Run', () => {
+  const recover: Command = { _tag: 'RecoverRun', runId: 'r1', retryRunId: 'r2' };
+
+  test('fails the Run because the server stopped, then starts a retry for the same Input', () => {
+    expect(events(stateWith({ run: running }), recover)).toEqual([
+      { _tag: 'RunFailed', threadId: 't1', runId: 'r1', reason: serverStoppedReason },
+      { _tag: 'RunStarted', threadId: 't1', runId: 'r2', inputId: 'i1' },
+    ]);
+  });
+
+  test('only fails a Run that was itself a retry', () => {
+    const retry: RunRecord = { ...running, id: 'r2' };
+    const state: DecisionState = {
+      ...stateWith({ run: retry }),
+      runs: new Map([
+        ['r1', { ...running, status: 'failed' }],
+        ['r2', retry],
+      ]),
+    };
+
+    expect(events(state, { _tag: 'RecoverRun', runId: 'r2', retryRunId: 'r3' })).toEqual([
+      { _tag: 'RunFailed', threadId: 't1', runId: 'r2', reason: retryStoppedReason },
+    ]);
+  });
+
+  test('rejects an unknown Run', () => {
+    expect(rejection(stateWith(), recover)).toBe('RunNotFound');
+  });
+
+  test('rejects a Run that has ended', () => {
+    for (const status of ['completed', 'failed'] as const) {
+      expect(rejection(stateWith({ run: { ...running, status } }), recover)).toBe('RunEnded');
+    }
+  });
+
+  test('rejects a retry id that another Run has', () => {
+    const state: DecisionState = {
+      ...stateWith({ run: running }),
+      runs: new Map([
+        ['r1', running],
+        ['r2', { ...running, id: 'r2', inputId: 'i9', status: 'completed' }],
+      ]),
+    };
+
+    expect(rejection(state, recover)).toBe('RunExists');
   });
 });

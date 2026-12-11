@@ -40,7 +40,8 @@ export interface RunRecord {
 
 /**
  * The records a command is decided against. The store loads the ones the
- * command names; for Start Run, `runs` also holds the Thread's running Run.
+ * command names; for Start Run, `runs` also holds the Thread's running Run, and
+ * for Recover Run, every Run of the recovered Run's Input.
  */
 export interface DecisionState {
   readonly agents: ReadonlyMap<string, AgentRecord>;
@@ -79,7 +80,15 @@ export type Command =
       readonly text: string;
     }
   | { readonly _tag: 'CompleteRun'; readonly runId: string }
-  | { readonly _tag: 'FailRun'; readonly runId: string; readonly reason: string };
+  | { readonly _tag: 'FailRun'; readonly runId: string; readonly reason: string }
+  | { readonly _tag: 'RecoverRun'; readonly runId: string; readonly retryRunId: string };
+
+/** Why Recover Run fails a Run that it retries (docs/thread-store.md, Recovery at boot). */
+export const serverStoppedReason = 'The Odin server stopped before the Run was settled.';
+
+/** Why Recover Run fails a retry, which it does not retry again. */
+export const retryStoppedReason =
+  'The Odin server stopped before the Run was settled. The Run was already a retry of its Input, so it is not retried again.';
 
 /** The rule a rejected command broke. */
 export type RejectionRule =
@@ -200,6 +209,29 @@ export function decide(state: DecisionState, command: Command): Decision {
         return reject('RunEnded', `Run ${command.runId} has already ${run.status}.`);
       }
       return accept(runEvent(run, command));
+    }
+    case 'RecoverRun': {
+      const run = state.runs.get(command.runId);
+      if (run === undefined) {
+        return reject('RunNotFound', `No Run has the id ${command.runId}.`);
+      }
+      if (run.status !== 'running') {
+        return reject('RunEnded', `Run ${command.runId} has already ${run.status}.`);
+      }
+      if (state.runs.has(command.retryRunId)) {
+        return reject('RunExists', `A Run with the id ${command.retryRunId} already exists.`);
+      }
+      const { threadId, inputId } = run;
+      const wasRetry = [...state.runs.values()].some(
+        (other) => other.inputId === inputId && other.id !== run.id,
+      );
+      if (wasRetry) {
+        return accept({ _tag: 'RunFailed', threadId, runId: run.id, reason: retryStoppedReason });
+      }
+      return accept(
+        { _tag: 'RunFailed', threadId, runId: run.id, reason: serverStoppedReason },
+        { _tag: 'RunStarted', threadId, runId: command.retryRunId, inputId },
+      );
     }
     default: {
       const _exhaustive: never = command;

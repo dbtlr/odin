@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Schema } from 'effect';
+import { ThreadStore, threadStoreLayer } from '@odin/core';
+import { Effect, Schema } from 'effect';
 import { createServer } from 'vite-plus';
 import type { ViteDevServer } from 'vite-plus';
 import { afterAll, afterEach, beforeAll, expect, test } from 'vite-plus/test';
@@ -40,6 +41,7 @@ const modelRequests: Array<ModelRequest> = [];
 let model: Server;
 let app: ViteDevServer;
 let configDirectory: string;
+let modelPort: number;
 
 /** One Chat Completions stream chunk, framed as a Server-Sent Event. */
 function completionChunk(delta: ChunkDelta, finishReason: 'stop' | null): string {
@@ -53,8 +55,11 @@ function completionChunk(delta: ChunkDelta, finishReason: 'stop' | null): string
   return `data: ${JSON.stringify(chunk)}\n\n`;
 }
 
-/** Gates for the next model replies, in arrival order: a reply waits at its gate after its first part. */
-const replyGates: Array<Promise<void>> = [];
+/** Where a held reply waits: before it answers at all, or after its first part. */
+type HoldPoint = 'before answering' | 'after first part';
+
+/** Gates for the next model replies, in arrival order. */
+const replyGates: Array<{ readonly gate: Promise<void>; readonly at: HoldPoint }> = [];
 
 /** A held reply's release, set by its gate's Promise executor. */
 interface HeldReply {
@@ -62,16 +67,17 @@ interface HeldReply {
 }
 
 /**
- * Makes the next model reply stop after its first part until the returned
- * function is called, so a test can act while a Run is in progress.
+ * Makes the next model reply stop, by default after its first part, until the
+ * returned function is called, so a test can act while a Run is in progress.
  */
-function holdNextReply(): () => void {
+function holdNextReply(at: HoldPoint = 'after first part'): () => void {
   const held: HeldReply = {};
-  replyGates.push(
-    new Promise<void>((resolve) => {
+  replyGates.push({
+    gate: new Promise<void>((resolve) => {
       held.release = resolve;
     }),
-  );
+    at,
+  });
   const { release } = held;
   if (release === undefined) {
     throw new Error('A Promise executor runs before its constructor returns');
@@ -101,13 +107,16 @@ function startFakeModel(): Promise<{ server: Server; port: number }> {
         authorization: request.headers.authorization,
         body: decodeModelRequestBody(body),
       });
-      const gate = replyGates.shift();
+      const held = replyGates.shift();
+      if (held?.at === 'before answering') {
+        await held.gate;
+      }
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(completionChunk({ role: 'assistant', content: '' }, null));
       for (const [index, part] of replyParts.entries()) {
         response.write(completionChunk({ content: part }, null));
-        if (index === 0 && gate !== undefined) {
-          await gate;
+        if (index === 0 && held?.at === 'after first part') {
+          await held.gate;
         }
       }
       response.write(completionChunk({}, 'stop'));
@@ -137,6 +146,7 @@ beforeAll(async () => {
   const fake = await startFakeModel();
   model = fake.server;
   const { port } = fake;
+  modelPort = port;
   configDirectory = await mkdtemp(join(tmpdir(), 'odin-chat-route-'));
   const configFile = join(configDirectory, 'odin.config.json');
   await writeFile(
@@ -732,4 +742,118 @@ test('two Threads stream their Runs at the same time, and both replies are recor
     role: 'assistant',
     text: replyParts.join(''),
   });
+});
+
+/**
+ * Stops the app, records a chat turn on `threadId` whose Run `runId` is left
+ * `running`, as a server process that was killed mid-Run leaves it, and starts
+ * the app again.
+ */
+async function restartWithRunCutOff({
+  threadId,
+  runId,
+  text,
+}: {
+  readonly threadId: string;
+  readonly runId: string;
+  readonly text: string;
+}): Promise<void> {
+  await app.close();
+  const agent = {
+    name: 'Odin',
+    instructions,
+    model: {
+      provider: 'openai-compatible' as const,
+      baseURL: `http://127.0.0.1:${modelPort}/v1`,
+      model: 'test-model',
+      apiKeyEnv: 'ODIN_TEST_MODEL_KEY',
+    },
+  };
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.executeAll([
+        { _tag: 'OpenThread', threadId, agentName: agent.name },
+        {
+          _tag: 'ReceiveInput',
+          threadId,
+          inputId: `${runId}-input`,
+          principal: { kind: 'owner' },
+          input: { kind: 'chat', text },
+        },
+        { _tag: 'StartRun', threadId, runId, inputId: `${runId}-input` },
+      ]);
+    }).pipe(Effect.provide(threadStoreLayer({ file: join(configDirectory, 'odin.db') }))),
+  );
+  app = await startApp();
+}
+
+test('a Run cut off by a restart is retried at the next start, and its Thread takes new messages', async () => {
+  // The Thread loads, and the retry can be followed, before its model answers.
+  const release = holdNextReply('before answering');
+  await restartWithRunCutOff({
+    threadId: 'thread-cut',
+    runId: 'run-cut',
+    text: 'Were you cut off?',
+  });
+
+  const thread = await loadThread('thread-cut');
+  const retryId = thread.activeRun?.runId;
+  expect(retryId).toBeDefined();
+  expect(retryId).not.toBe('run-cut');
+  expect(textsOf(thread)).toEqual([{ role: 'user', text: 'Were you cut off?' }]);
+
+  const follower = sseReader(
+    await fetch(appUrl(`/api/chat?offset=-1&runId=${encodeURIComponent(retryId ?? '')}`)),
+  );
+  // Longer than the live output waits for a first chunk.
+  await sleep(300);
+  release();
+  const frames = await follower.rest();
+  expect(deltasOf(frames)).toEqual(replyParts);
+  expect(frames.at(-1)?.event.type).toBe('RUN_FINISHED');
+  expect(conversationOf(modelRequests.at(-1))).toEqual([
+    { role: 'user', content: 'Were you cut off?' },
+  ]);
+
+  const settled = await loadSettledThread('thread-cut');
+  expect(textsOf(settled)).toEqual([
+    { role: 'user', text: 'Were you cut off?' },
+    { role: 'assistant', text: replyParts.join('') },
+  ]);
+  const next = await postChat({
+    threadId: 'thread-cut',
+    runId: 'run-cut-next',
+    messages: [{ role: 'user', content: 'And now?' }],
+  });
+  await next.text();
+  expect(next.status).toBe(200);
+});
+
+test('a Run cut off by a restart is failed when its retry cannot start, and its Thread takes new messages', async () => {
+  const key = process.env['ODIN_TEST_MODEL_KEY'];
+  delete process.env['ODIN_TEST_MODEL_KEY'];
+  const requestsBefore = modelRequests.length;
+  try {
+    await restartWithRunCutOff({
+      threadId: 'thread-no-retry',
+      runId: 'run-no-retry',
+      text: 'Hello?',
+    });
+    const thread = await loadThread('thread-no-retry');
+    expect(thread.activeRun).toBeNull();
+    expect(textsOf(thread)).toEqual([{ role: 'user', text: 'Hello?' }]);
+    expect(modelRequests).toHaveLength(requestsBefore);
+  } finally {
+    process.env['ODIN_TEST_MODEL_KEY'] = key;
+  }
+
+  const next = await postChat({
+    threadId: 'thread-no-retry',
+    runId: 'run-no-retry-next',
+    messages: [{ role: 'user', content: 'Are you there now?' }],
+  });
+  await next.text();
+  expect(next.status).toBe(200);
 });

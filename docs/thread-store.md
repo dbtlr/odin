@@ -95,9 +95,9 @@ A Run that is `running` when the Odin server opens its Thread store has no live 
 1. The server opens its Thread store. Under a build, it does this when the server process starts. Under the development server, it does this at the first request. When the open fails, including when the configuration cannot be read, the failure is logged, the server keeps running, and the next request that needs the store tries again.
 2. In one transaction, the server records the configured Agent with Configure Agent, then sends Recover Run, with a new id for the retry, for each `running` Run. When the transaction fails, nothing is recorded and the open fails, so the next try recovers every Run again from the start.
 3. The server starts each retry as it starts a Run for a chat message, from step 5 of [A chat message](#a-chat-message), with no client attached. The configured Agent answers it, and the model receives the Thread's stored messages, which end with the Input. The retry's live output is kept, and its outcome is recorded as step 7 says. When the retry cannot start, because the model key is not set or the Thread belongs to an Agent other than the configured one, the server records Run failed for it with a reason that says what to fix.
-4. The server answers no request that uses the store until each retry has either sent its first chunk to its live output or been recorded as failed. A client that loads the Thread and then follows its `activeRun` therefore finds the retry's live output.
+4. The server answers no request that uses the store until each retry has either sent its first chunk to its live output or been recorded as failed. A Run's live output starts with a chunk that the server sends before the model answers, so this waits for no model. A client that loads the Thread and then follows its `activeRun` therefore finds the retry's live output.
 
-Recovery runs once in a server process, at its first successful opening of the store. A Run that this process started is never recovered by it.
+Recovery never settles a Run that the same server process started, its retries included. A second opening of the store in one process, such as after the development server reloads its modules, therefore leaves that process's live Runs alone.
 
 What a restart costs:
 

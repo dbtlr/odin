@@ -5,12 +5,14 @@ import {
   configLoader,
   configPath,
   recordRun,
+  recoverRuns,
   startRun,
   storeFilePath,
   textAdapterFor,
   threadStoreLayer,
 } from '@odin/core';
-import type { RunMessages } from '@odin/core';
+import type { AgentConfig, OdinConfig, RunMessages, RunRecord } from '@odin/core';
+import type { AnyTextAdapter } from '@tanstack/ai';
 import {
   chatParamsFromRequestBody,
   memoryStream,
@@ -19,25 +21,35 @@ import {
 } from '@tanstack/ai';
 import type { ModelMessage, UIMessage } from '@tanstack/ai';
 import type { Context } from 'effect';
-import { Data, Effect, Layer, Option, Scope, Stream } from 'effect';
+import { Data, Effect, Exit, Layer, Option, Scope, Stream } from 'effect';
 
-// The configuration is read once, by the first request that needs it, and kept until restart.
+// The configuration is read once, by the boot-time store open or the first request that needs it, and kept until restart.
 const loadConfig = configLoader(configPath({ env: process.env, cwd: process.cwd() }));
 
 // The Thread store stays open for the life of the server process.
 const serverScope = Scope.makeUnsafe();
 let openedStore: Promise<Context.Context<ThreadStore>> | undefined;
 
+// The Runs this server process started. Recovery at boot never settles them,
+// even when a module reload under the development server opens the store a
+// second time in the same process, so the set lives on globalThis.
+const ownRunsKey = Symbol.for('@odin/odin/own-runs');
+const processGlobal: typeof globalThis & { [ownRunsKey]?: Set<string> } = globalThis;
+const ownRuns = (processGlobal[ownRunsKey] ??= new Set<string>());
+
 /**
- * Opens the Thread store at `file` once and keeps it open. A failed open is
- * tried again by the next request.
+ * Opens the Thread store named by the configuration once, recovers the Runs a
+ * stopped server process left `running`, and keeps the store open
+ * (docs/thread-store.md, "Recovery at boot"). Requests wait for the recovery.
+ * A failed open is tried again by the next request.
  */
-function threadStoreAt(file: string): Effect.Effect<Context.Context<ThreadStore>, StoreError> {
+function threadStoreFor(
+  config: OdinConfig,
+): Effect.Effect<Context.Context<ThreadStore>, StoreError> {
+  const file = storeFilePath({ config, cwd: process.cwd() });
   return Effect.tryPromise({
     try: () => {
-      openedStore ??= Effect.runPromise(
-        Layer.buildWithScope(threadStoreLayer({ file }), serverScope),
-      ).catch((error: unknown) => {
+      openedStore ??= Effect.runPromise(openAndRecover(config, file)).catch((error: unknown) => {
         openedStore = undefined;
         throw error;
       });
@@ -48,6 +60,150 @@ function threadStoreAt(file: string): Effect.Effect<Context.Context<ThreadStore>
         message: `Could not open the Thread store at ${file}. Check that its directory exists and is writable, or set store.file in the Odin config. ${String(cause)}`,
       }),
   });
+}
+
+function openAndRecover(config: OdinConfig, file: string) {
+  return Effect.gen(function* () {
+    const scope = yield* Scope.fork(serverScope);
+    const storeContext = yield* Layer.buildWithScope(threadStoreLayer({ file }), scope);
+    const retries = yield* recoverRuns({
+      agent: config.agent,
+      newRunId: () => {
+        const runId = randomUUID();
+        ownRuns.add(runId);
+        return runId;
+      },
+      ownRuns,
+    }).pipe(
+      Effect.provideContext(storeContext),
+      // A failed recovery fails the open and closes the store it opened.
+      Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+    );
+    yield* Effect.forEach(retries, (retry) => startRetry({ config, retry, storeContext }), {
+      concurrency: 'unbounded',
+      discard: true,
+    });
+    return storeContext;
+  });
+}
+
+/**
+ * Starts a retry that recovery recorded, with no client attached, and waits
+ * until its first chunk is in its live output. A retry that cannot start is
+ * recorded as failed with what to fix.
+ */
+function startRetry({
+  config,
+  retry,
+  storeContext,
+}: {
+  readonly config: OdinConfig;
+  readonly retry: RunRecord;
+  readonly storeContext: Context.Context<ThreadStore>;
+}): Effect.Effect<void> {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const { agent } = config;
+    const thread = yield* store.thread(retry.threadId);
+    const owner = Option.getOrUndefined(thread)?.agentName;
+    if (owner !== agent.name) {
+      yield* store.execute({
+        _tag: 'FailRun',
+        runId: retry.id,
+        reason: `Thread ${retry.threadId} belongs to the Agent ${String(owner)}, but the configured Agent is ${agent.name}. Configure ${String(owner)} to answer it.`,
+      });
+      return;
+    }
+    const adapter = yield* textAdapterFor({ model: agent.model, env: process.env }).pipe(
+      Effect.catchTag('ConfigError', (error) =>
+        store
+          .execute({ _tag: 'FailRun', runId: retry.id, reason: error.message })
+          .pipe(Effect.as(undefined)),
+      ),
+    );
+    if (adapter === undefined) {
+      return;
+    }
+    const response = yield* streamRun({
+      agent,
+      adapter,
+      threadId: retry.threadId,
+      runId: retry.id,
+      storeContext,
+    });
+    // Reading the response is what pulls the Run, as a client would. Its first
+    // chunk is in the live output once the first read returns.
+    const reader = response.body?.getReader();
+    if (reader !== undefined) {
+      yield* Effect.promise(() => reader.read());
+      void drain(reader);
+    }
+  }).pipe(
+    Effect.provideContext(storeContext),
+    Effect.catch((error) =>
+      Effect.sync(() => console.error(`Could not start the retry ${retry.id}:`, error)),
+    ),
+  );
+}
+
+async function drain(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+  try {
+    while (!(await reader.read()).done) {
+      // The chunks go to the Run's live output; nobody reads them here.
+    }
+  } catch (error) {
+    console.error('A retry stopped streaming:', error);
+  }
+}
+
+/**
+ * Opens the Thread store as the server starts, which recovers the Runs a
+ * stopped process left `running`. A failure is logged and the server keeps
+ * running; the next request that needs the store tries again.
+ */
+export function openThreadStoreAtBoot(): Promise<void> {
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const config = yield* loadConfig;
+      yield* threadStoreFor(config);
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => console.error(`Odin could not open its Thread store: ${error.message}`)),
+      ),
+    ),
+  );
+}
+
+/**
+ * Starts the model on a Thread's stored messages for a recorded Run, records
+ * the Run as it streams, and answers with its live output (ADR-0006): a client
+ * that disconnects detaches, and the Run keeps going until the model finishes.
+ */
+function streamRun({
+  agent,
+  adapter,
+  threadId,
+  runId,
+  storeContext,
+}: {
+  readonly agent: AgentConfig;
+  readonly adapter: AnyTextAdapter;
+  readonly threadId: string;
+  readonly runId: string;
+  readonly storeContext: Context.Context<ThreadStore>;
+}): Effect.Effect<Response, StoreError> {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const history = yield* store.threadMessages(threadId);
+    const messages: RunMessages = history.map(({ role, text: content }) => ({ role, content }));
+    const run = recordRun({
+      runId,
+      chunks: startRun({ agent, adapter, messages, threadId, runId }),
+    }).pipe(Stream.provideContext(storeContext));
+    return toServerSentEventsResponse(Stream.toAsyncIterable(run), {
+      durability: { adapter: memoryStream({ runId }) },
+    });
+  }).pipe(Effect.provideContext(storeContext));
 }
 
 /** A request body that is not JSON, not an AG-UI run input, or has no user message. */
@@ -75,13 +231,16 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
     }
     const config = yield* loadConfig;
     const adapter = yield* textAdapterFor({ model: config.agent.model, env: process.env });
-    const storeContext = yield* threadStoreAt(storeFilePath({ config, cwd: process.cwd() }));
+    const storeContext = yield* threadStoreFor(config);
 
     return yield* Effect.gen(function* () {
       const store = yield* ThreadStore;
       const { agent } = config;
       const { threadId, runId } = params;
       const inputId = randomUUID();
+      // Recorded before Start Run, so that recovery never takes this live Run
+      // for one that a stopped process left behind.
+      ownRuns.add(runId);
       yield* store.execute({ _tag: 'ConfigureAgent', agent });
       yield* store.executeAll([
         { _tag: 'OpenThread', threadId, agentName: agent.name },
@@ -94,17 +253,7 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
         },
         { _tag: 'StartRun', threadId, runId, inputId },
       ]);
-      const history = yield* store.threadMessages(threadId);
-      const messages: RunMessages = history.map(({ role, text: content }) => ({ role, content }));
-      const run = recordRun({
-        runId,
-        chunks: startRun({ agent, adapter, messages, threadId, runId }),
-      }).pipe(Stream.provideContext(storeContext));
-      // The Run's live output (ADR-0006): a client that disconnects detaches,
-      // and the Run keeps going until the model finishes.
-      return toServerSentEventsResponse(Stream.toAsyncIterable(run), {
-        durability: { adapter: memoryStream({ runId }) },
-      });
+      return yield* streamRun({ agent, adapter, threadId, runId, storeContext });
     }).pipe(Effect.provideContext(storeContext));
   }).pipe(
     Effect.catchTags({
@@ -135,7 +284,7 @@ export function respondToChatQuery(request: Request): Effect.Effect<Response> {
       return Response.json({ error: 'Name a threadId to load a Thread.' }, { status: 400 });
     }
     const config = yield* loadConfig;
-    const storeContext = yield* threadStoreAt(storeFilePath({ config, cwd: process.cwd() }));
+    const storeContext = yield* threadStoreFor(config);
     return yield* Effect.gen(function* () {
       const store = yield* ThreadStore;
       const messages = yield* store.threadMessages(threadId);

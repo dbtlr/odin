@@ -20,7 +20,7 @@ Odin has one owner and a small number of Threads. Agents act while nobody is wat
 The Thread store keeps every event it records. The log is the source of truth, and every projection can be rebuilt from it.
 
 - An event's type and its schema version are stored with it. A schema never changes in place: a change adds the next version, together with a step that upgrades the previous version when it is read. Every event in the log stays decodable.
-- Model text deltas are not events. They go only to a Run's live output in the server's memory ([ADR-0006](0006-live-output-in-memory.md)), which clients read. Each assistant message of a Run that completes is recorded as one event, in the same transaction as Run completed. A Run that fails records none of its messages, so a message cut off by an error never enters a Thread's history.
+- Model text deltas are not events. They go only to a Run's live output in the server's memory ([ADR-0006](0006-live-output-in-memory.md)), which clients read. Each assistant message of a Run that completes is recorded as one event, in the same transaction as Run completed. A Run that the owner stops records the text of each message received before the stop took hold, in the same transaction as Run stopped, so that the reply the owner chose to end stays in the Thread. A Run that fails records none of its messages, so a message cut off by an error never enters a Thread's history.
 - The store does not prune the log.
 
 ## Considered options
@@ -39,3 +39,4 @@ The Thread store keeps every event it records. The log is the source of truth, a
 - 2026-12-10: A Run's assistant messages are recorded with Run completed, not as each message ends. The adapter marks a message ended before it reports that the stream broke, so recording at the message's end stored text that was cut off.
 - 2026-12-10: A client that disconnects no longer ends a Run (ADR-0006), so only a crash, a restart, or a failure loses a Run's messages.
 - 2026-12-11: Recovery at boot retries a Run that a restart cut off, so recording parts of a Run while it is still going waits for Runs that call tools.
+- 2026-12-11: The owner can stop a Run. A stopped Run records its messages so far with Run stopped, so the reply the owner saw stays in the Thread.

@@ -23,13 +23,19 @@ const ModelRequestBody = Schema.fromJsonString(
 const decodeModelRequestBody = Schema.decodeUnknownSync(ModelRequestBody);
 
 const SseEvent = Schema.fromJsonString(
-  Schema.Struct({ type: Schema.String, delta: Schema.optional(Schema.String) }),
+  Schema.Struct({
+    type: Schema.String,
+    delta: Schema.optional(Schema.String),
+    message: Schema.optional(Schema.String),
+  }),
 );
 const decodeSseEvent = Schema.decodeUnknownSync(SseEvent);
 
 interface ModelRequest {
   readonly authorization: string | undefined;
   readonly body: typeof ModelRequestBody.Type;
+  /** Whether Odin closed the request before the model finished its reply. */
+  aborted: boolean;
 }
 
 interface ChunkDelta {
@@ -103,9 +109,14 @@ afterEach(() => {
 function startFakeModel(): Promise<{ server: Server; port: number }> {
   const server = createHttpServer((request, response) => {
     void readBody(request).then(async (body) => {
-      modelRequests.push({
+      const received: ModelRequest = {
         authorization: request.headers.authorization,
         body: decodeModelRequestBody(body),
+        aborted: false,
+      };
+      modelRequests.push(received);
+      response.on('close', () => {
+        received.aborted = !response.writableFinished;
       });
       const held = replyGates.shift();
       if (held?.at === 'before answering') {
@@ -749,7 +760,21 @@ test('two Threads stream their Runs at the same time, and both replies are recor
  * `running`, as a server process that was killed mid-Run leaves it, and starts
  * the app again.
  */
-async function restartWithRunCutOff({
+async function restartWithRunCutOff(turn: {
+  readonly threadId: string;
+  readonly runId: string;
+  readonly text: string;
+}): Promise<void> {
+  await app.close();
+  await recordRunningTurn(turn);
+  app = await startApp();
+}
+
+/**
+ * Records a chat turn on `threadId` whose Run `runId` is `running`, straight
+ * into the store file, so that no server process is running that Run.
+ */
+async function recordRunningTurn({
   threadId,
   runId,
   text,
@@ -758,7 +783,6 @@ async function restartWithRunCutOff({
   readonly runId: string;
   readonly text: string;
 }): Promise<void> {
-  await app.close();
   const agent = {
     name: 'Odin',
     instructions,
@@ -786,7 +810,6 @@ async function restartWithRunCutOff({
       ]);
     }).pipe(Effect.provide(threadStoreLayer({ file: join(configDirectory, 'odin.db') }))),
   );
-  app = await startApp();
 }
 
 test('a Run cut off by a restart is retried at the next start, and its Thread takes new messages', async () => {
@@ -857,3 +880,154 @@ test('a Run cut off by a restart is failed when its retry cannot start, and its 
   await next.text();
   expect(next.status).toBe(200);
 });
+
+/** Asks the server to stop a Run, as the chat client's Stop does; a string body is sent as is. */
+function postStop(body: unknown): Promise<Response> {
+  return fetch(appUrl('/api/chat/cancel'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+}
+
+/** Polls `condition` every 25 ms for up to five seconds, and answers its last result. */
+async function eventually(condition: () => boolean): Promise<boolean> {
+  const deadline = Date.now() + 5000;
+  while (!condition() && Date.now() < deadline) {
+    await sleep(25);
+  }
+  return condition();
+}
+
+test('stopping a Run mid-reply aborts its model request and keeps the reply so far', async () => {
+  holdNextReply();
+  const client = sseReader(
+    await postChat({
+      threadId: 'thread-stop',
+      runId: 'run-stop',
+      messages: [{ role: 'user', content: 'Tell me a long story.' }],
+    }),
+  );
+  await client.until('TEXT_MESSAGE_CONTENT');
+  const modelRequest = modelRequests.at(-1);
+
+  const stop = await postStop({ runId: 'run-stop', threadId: 'thread-stop' });
+
+  expect(stop.status).toBe(204);
+  expect(await eventually(() => modelRequest?.aborted === true)).toBe(true);
+  expect((await client.rest()).at(-1)?.event).toMatchObject({
+    type: 'RUN_ERROR',
+    message: 'The owner stopped the Run.',
+  });
+  const thread = await loadThread('thread-stop');
+  expect(thread.activeRun).toBeNull();
+  expect(textsOf(thread)).toEqual([
+    { role: 'user', text: 'Tell me a long story.' },
+    { role: 'assistant', text: replyParts[0] },
+  ]);
+
+  const next = await postChat({
+    threadId: 'thread-stop',
+    runId: 'run-stop-2',
+    messages: [{ role: 'user', content: 'Go on.' }],
+  });
+  await next.text();
+  expect(conversationOf(modelRequests.at(-1))).toEqual([
+    { role: 'user', content: 'Tell me a long story.' },
+    { role: 'assistant', content: replyParts[0] },
+    { role: 'user', content: 'Go on.' },
+  ]);
+});
+
+test('stopping a Run before the model answers aborts its model request and records no reply', async () => {
+  holdNextReply('before answering');
+  const before = modelRequests.length;
+  const client = sseReader(
+    await postChat({
+      threadId: 'thread-stop-early',
+      runId: 'run-stop-early',
+      messages: [{ role: 'user', content: 'Are you there?' }],
+    }),
+  );
+  expect(await eventually(() => modelRequests.length > before)).toBe(true);
+  const modelRequest = modelRequests.at(-1);
+
+  const stop = await postStop({ runId: 'run-stop-early', threadId: 'thread-stop-early' });
+
+  expect(stop.status).toBe(204);
+  expect(await eventually(() => modelRequest?.aborted === true)).toBe(true);
+  expect((await client.rest()).at(-1)?.event).toMatchObject({ type: 'RUN_ERROR' });
+  const thread = await loadThread('thread-stop-early');
+  expect(thread.activeRun).toBeNull();
+  expect(textsOf(thread)).toEqual([{ role: 'user', text: 'Are you there?' }]);
+});
+
+test('stopping a Run that has ended is answered with 409, and a Run the Thread does not have with 404', async () => {
+  const done = await postChat({
+    threadId: 'thread-stop-ended',
+    runId: 'run-stop-ended',
+    messages: [{ role: 'user', content: 'Hi.' }],
+  });
+  await done.text();
+
+  const ended = await postStop({ runId: 'run-stop-ended', threadId: 'thread-stop-ended' });
+  expect(ended.status).toBe(409);
+  expect(await ended.json()).toMatchObject({ error: expect.stringContaining('completed') });
+
+  const unknown = await postStop({ runId: 'run-never-started', threadId: 'thread-stop-ended' });
+  expect(unknown.status).toBe(404);
+  const elsewhere = await postStop({ runId: 'run-stop-ended', threadId: 'thread-stop-other' });
+  expect(elsewhere.status).toBe(404);
+
+  expect(textsOf(await loadThread('thread-stop-ended')).at(-1)).toEqual({
+    role: 'assistant',
+    text: replyParts.join(''),
+  });
+});
+
+test.each([
+  ['a body that is not JSON', 'stop it'],
+  ['no runId', { threadId: 'thread-stop-bad' }],
+  ['a threadId that is not text', { runId: 'run-stop-bad', threadId: 7 }],
+  ['an empty runId', { runId: '', threadId: 'thread-stop-bad' }],
+  ['a runId with a line feed', { runId: 'run\nstop', threadId: 'thread-stop-bad' }],
+])('a stop request with %s is rejected with 400', async (_case, body) => {
+  const response = await postStop(body);
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ error: expect.any(String) });
+});
+
+test('stopping a Run that no server process is running frees its Thread', async () => {
+  // Opens the store first, so that recovery at boot does not settle the Run
+  // this test records as one a stopped process left behind.
+  await loadThread('thread-orphan-warm');
+  await recordRunningTurn({ threadId: 'thread-orphan', runId: 'run-orphan', text: 'Anyone?' });
+  expect((await loadThread('thread-orphan')).activeRun).toEqual({ runId: 'run-orphan' });
+
+  const stop = await postStop({ runId: 'run-orphan', threadId: 'thread-orphan' });
+
+  expect(stop.status).toBe(204);
+  const thread = await loadThread('thread-orphan');
+  expect(thread.activeRun).toBeNull();
+  expect(textsOf(thread)).toEqual([{ role: 'user', text: 'Anyone?' }]);
+});
+
+test.each(['', 'run\r\nsplit'])(
+  'a chat message whose runId is %j is rejected with 400, calls no model, and records nothing',
+  async (runId) => {
+    const before = modelRequests.length;
+    const threadId = `thread-bad-run-${runId.length}`;
+
+    const response = await postChat({
+      threadId,
+      runId,
+      messages: [{ role: 'user', content: 'Hello?' }],
+    });
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: expect.stringContaining('runId') });
+    expect(modelRequests).toHaveLength(before);
+    expect(await loadThread(threadId)).toEqual({ messages: [], activeRun: null, interrupts: null });
+  },
+);

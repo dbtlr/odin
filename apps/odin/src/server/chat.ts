@@ -4,6 +4,7 @@ import {
   ThreadStore,
   configLoader,
   configPath,
+  makeRunStop,
   recordRun,
   recoverRuns,
   startRun,
@@ -11,7 +12,7 @@ import {
   textAdapterFor,
   threadStoreLayer,
 } from '@odin/core';
-import type { AgentConfig, OdinConfig, RunMessages, RunRecord } from '@odin/core';
+import type { AgentConfig, OdinConfig, RunMessages, RunRecord, RunStop } from '@odin/core';
 import type { AnyTextAdapter } from '@tanstack/ai';
 import {
   chatParamsFromRequestBody,
@@ -21,7 +22,7 @@ import {
 } from '@tanstack/ai';
 import type { ModelMessage, UIMessage } from '@tanstack/ai';
 import type { Context } from 'effect';
-import { Data, Effect, Exit, Layer, Option, Scope, Stream } from 'effect';
+import { Data, Effect, Exit, Layer, Option, Schema, Scope, Stream } from 'effect';
 
 // The configuration is read once, by the boot-time store open or the first request that needs it, and kept until restart.
 const loadConfig = configLoader(configPath({ env: process.env, cwd: process.cwd() }));
@@ -34,8 +35,28 @@ let openedStore: Promise<Context.Context<ThreadStore>> | undefined;
 // even when a module reload under the development server opens the store a
 // second time in the same process, so the set lives on globalThis.
 const ownRunsKey = Symbol.for('@odin/odin/own-runs');
-const processGlobal: typeof globalThis & { [ownRunsKey]?: Set<string> } = globalThis;
+// The stop handle of each Run this server process is running, by Run id
+// (docs/thread-store.md, "Stopping a Run"). It survives a module reload for
+// the same reason.
+const liveRunsKey = Symbol.for('@odin/odin/live-runs');
+const processGlobal: typeof globalThis & {
+  [ownRunsKey]?: Set<string>;
+  [liveRunsKey]?: Map<string, RunStop>;
+} = globalThis;
 const ownRuns = (processGlobal[ownRunsKey] ??= new Set<string>());
+const liveRuns = (processGlobal[liveRunsKey] ??= new Map<string, RunStop>());
+
+/** Drops a Run's stop handle, unless another Run with the same id has replaced it. */
+function forgetLiveRun(runId: string, stop: RunStop): Effect.Effect<void> {
+  return Effect.sync(() => {
+    if (liveRuns.get(runId) === stop) {
+      liveRuns.delete(runId);
+    }
+  });
+}
+
+/** The owner, who is behind every chat Input and every stop so far. */
+const owner = { kind: 'owner' } as const;
 
 /**
  * Opens the Thread store named by the configuration once, recovers the Runs a
@@ -124,13 +145,16 @@ function startRetry({
     if (adapter === undefined) {
       return;
     }
+    const stop = yield* makeRunStop;
+    liveRuns.set(retry.id, stop);
     const response = yield* streamRun({
       agent,
       adapter,
       threadId: retry.threadId,
       runId: retry.id,
+      stop,
       storeContext,
-    });
+    }).pipe(Effect.onError(() => forgetLiveRun(retry.id, stop)));
     // Reading the response is what pulls the Run, as a client would. Its first
     // chunk is in the live output once the first read returns.
     const reader = response.body?.getReader();
@@ -177,19 +201,22 @@ export function openThreadStoreAtBoot(): Promise<void> {
 /**
  * Starts the model on a Thread's stored messages for a recorded Run, records
  * the Run as it streams, and answers with its live output (ADR-0006): a client
- * that disconnects detaches, and the Run keeps going until the model finishes.
+ * that disconnects detaches, and the Run keeps going until the model finishes
+ * or `stop` stops it. The Run's stop handle is dropped when its stream ends.
  */
 function streamRun({
   agent,
   adapter,
   threadId,
   runId,
+  stop,
   storeContext,
 }: {
   readonly agent: AgentConfig;
   readonly adapter: AnyTextAdapter;
   readonly threadId: string;
   readonly runId: string;
+  readonly stop: RunStop;
   readonly storeContext: Context.Context<ThreadStore>;
 }): Effect.Effect<Response, StoreError> {
   return Effect.gen(function* () {
@@ -199,14 +226,19 @@ function streamRun({
     const run = recordRun({
       runId,
       chunks: startRun({ agent, adapter, messages, threadId, runId }),
-    }).pipe(Stream.provideContext(storeContext));
+      stop,
+    }).pipe(Stream.provideContext(storeContext), Stream.ensuring(forgetLiveRun(runId, stop)));
     return toServerSentEventsResponse(Stream.toAsyncIterable(run), {
       durability: { adapter: memoryStream({ runId }) },
     });
   }).pipe(Effect.provideContext(storeContext));
 }
 
-/** A request body that is not JSON, not an AG-UI run input, or has no user message. */
+/**
+ * A chat or stop request that cannot be answered: a body that is not JSON or
+ * not the expected shape, a chat request with no user message, or a runId
+ * that is empty or contains a carriage return or a line feed.
+ */
 class BadChatRequest extends Data.TaggedError('BadChatRequest')<{ readonly message: string }> {}
 
 /**
@@ -229,6 +261,7 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
     if (text === undefined) {
       return yield* new BadChatRequest({ message: 'The request has no user message.' });
     }
+    yield* checkRunId(params.runId);
     const config = yield* loadConfig;
     const adapter = yield* textAdapterFor({ model: config.agent.model, env: process.env });
     const storeContext = yield* threadStoreFor(config);
@@ -241,19 +274,28 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
       // Recorded before Start Run, so that recovery never takes this live Run
       // for one that a stopped process left behind.
       ownRuns.add(runId);
-      yield* store.execute({ _tag: 'ConfigureAgent', agent });
-      yield* store.executeAll([
-        { _tag: 'OpenThread', threadId, agentName: agent.name },
-        {
-          _tag: 'ReceiveInput',
-          threadId,
-          inputId,
-          principal: { kind: 'owner' },
-          input: { kind: 'chat', text },
-        },
-        { _tag: 'StartRun', threadId, runId, inputId },
-      ]);
-      return yield* streamRun({ agent, adapter, threadId, runId, storeContext });
+      // Registered before Start Run, so that a stop that arrives as soon as
+      // the Run is `running` finds the Run's handle. A repeated Run id keeps
+      // the handle of the Run that already has it, and Start Run rejects it.
+      const stop = yield* makeRunStop;
+      if (!liveRuns.has(runId)) {
+        liveRuns.set(runId, stop);
+      }
+      return yield* Effect.gen(function* () {
+        yield* store.execute({ _tag: 'ConfigureAgent', agent });
+        yield* store.executeAll([
+          { _tag: 'OpenThread', threadId, agentName: agent.name },
+          {
+            _tag: 'ReceiveInput',
+            threadId,
+            inputId,
+            principal: owner,
+            input: { kind: 'chat', text },
+          },
+          { _tag: 'StartRun', threadId, runId, inputId },
+        ]);
+        return yield* streamRun({ agent, adapter, threadId, runId, stop, storeContext });
+      }).pipe(Effect.onError(() => forgetLiveRun(runId, stop)));
     }).pipe(Effect.provideContext(storeContext));
   }).pipe(
     Effect.catchTags({
@@ -265,6 +307,79 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
       StoreError: (error) => serverError(error.message),
     }),
   );
+}
+
+const StopRequest = Schema.Struct({ runId: Schema.String, threadId: Schema.String });
+const decodeStopRequest = Schema.decodeUnknownEffect(Schema.fromJsonString(StopRequest));
+
+/**
+ * Answers a stop request (docs/thread-store.md, "Stopping a Run"): stops the
+ * named Run of the named Thread on the owner's behalf and answers 204 once Run
+ * stopped is recorded, or says why the Run was not stopped.
+ */
+export function respondToStop(request: Request): Effect.Effect<Response> {
+  return Effect.gen(function* () {
+    const notAStopRequest = new BadChatRequest({
+      message: 'A stop request is JSON that names the runId and the threadId of the Run, as text.',
+    });
+    const body = yield* Effect.tryPromise({
+      try: () => request.text(),
+      catch: () => notAStopRequest,
+    });
+    const { runId, threadId } = yield* decodeStopRequest(body).pipe(
+      Effect.mapError(() => notAStopRequest),
+    );
+    yield* checkRunId(runId);
+    const config = yield* loadConfig;
+    const storeContext = yield* threadStoreFor(config);
+    return yield* Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const run = Option.getOrUndefined(yield* store.run(runId));
+      if (run?.threadId !== threadId) {
+        return Response.json({ error: `Thread ${threadId} has no Run ${runId}.` }, { status: 404 });
+      }
+      if (run.status !== 'running') {
+        return runEnded(runId, run.status);
+      }
+      const live = liveRuns.get(runId);
+      // A Run that no server process is running has nothing to abort.
+      const { tookHold, status } =
+        live === undefined
+          ? yield* store
+              .execute({ _tag: 'StopRun', runId, principal: owner })
+              .pipe(Effect.as({ tookHold: true, status: 'stopped' } as const))
+          : yield* live.stop(owner);
+      return tookHold ? new Response(null, { status: 204 }) : runEnded(runId, status);
+    }).pipe(Effect.provideContext(storeContext));
+  }).pipe(
+    Effect.catchTags({
+      BadChatRequest: (error) =>
+        Effect.succeed(Response.json({ error: error.message }, { status: 400 })),
+      CommandRejected: (error) =>
+        Effect.succeed(Response.json({ error: error.message }, { status: 409 })),
+      ConfigError: (error) => serverError(error.message),
+      StoreError: (error) => serverError(error.message),
+    }),
+  );
+}
+
+/** The answer to a stop for a Run that has already ended. */
+function runEnded(runId: string, status: string): Response {
+  return Response.json({ error: `Run ${runId} has already ${status}.` }, { status: 409 });
+}
+
+/**
+ * Checks a runId before anything is recorded. An empty runId, or one with a
+ * carriage return or a line feed, cannot name a Run's live output.
+ */
+function checkRunId(runId: string): Effect.Effect<void, BadChatRequest> {
+  return runId === '' || /[\r\n]/.test(runId)
+    ? Effect.fail(
+        new BadChatRequest({
+          message: 'The runId must not be empty or contain a carriage return or a line feed.',
+        }),
+      )
+    : Effect.void;
 }
 
 /**

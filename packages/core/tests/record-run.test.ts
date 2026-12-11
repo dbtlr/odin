@@ -4,11 +4,11 @@ import { fakeText } from '@tanstack/ai/testing';
 import { Deferred, Effect, Fiber, Stream } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import { startRun } from '../src/run.ts';
-import { recordRun } from '../src/thread-store/record-run.ts';
+import { makeRunStop, recordRun } from '../src/thread-store/record-run.ts';
 import type { Command } from '../src/thread-store/decider.ts';
 import { StoreError, ThreadStore } from '../src/thread-store/store.ts';
 import type { ThreadMessage } from '../src/thread-store/store.ts';
-import { agent, openTurn, tempStoreRunner } from './fixtures.ts';
+import { agent, openTurn, owner, tempStoreRunner } from './fixtures.ts';
 
 const withStore = tempStoreRunner();
 
@@ -190,6 +190,163 @@ test('a stream that ends before the model finishes fails the Run with that reaso
     _tag: 'RunFailed',
     reason: "The model's stream ended before the Run finished.",
   });
+});
+
+/**
+ * Records Run r1 from `chunks` followed by a model that never answers again,
+ * and stops it `stopCount` times at once once `stopAfter` chunks have passed
+ * through. Reports what each stop answered, what the store holds, what a
+ * client read, and whether the model stream was interrupted.
+ */
+function stopReply({
+  chunks,
+  stopAfter,
+  stopCount = 1,
+}: {
+  readonly chunks: ReadonlyArray<StreamChunk>;
+  readonly stopAfter: number;
+  readonly stopCount?: number;
+}) {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    yield* store.execute({ _tag: 'ConfigureAgent', agent });
+    yield* store.executeAll(openTurn);
+    let modelInterrupted = false;
+    const model = Stream.fromIterable(chunks).pipe(
+      Stream.concat(Stream.never),
+      Stream.onExit(() =>
+        Effect.sync(() => {
+          modelInterrupted = true;
+        }),
+      ),
+    );
+    const stop = yield* makeRunStop;
+    const seen = yield* Deferred.make<void>();
+    let count = 0;
+    const reader = yield* recordRun({ runId: 'r1', chunks: model, stop }).pipe(
+      Stream.tap(() => {
+        count += 1;
+        return count >= stopAfter ? Deferred.succeed(seen, undefined) : Effect.void;
+      }),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
+    if (stopAfter > 0) {
+      yield* Deferred.await(seen);
+    }
+    const stops = yield* Effect.all(
+      Array.from({ length: stopCount }, () => stop.stop(owner)),
+      { concurrency: 'unbounded' },
+    );
+    const read = yield* Fiber.join(reader);
+    return {
+      stops,
+      modelInterrupted,
+      read: [...read],
+      run: yield* store.run('r1'),
+      messages: conversation(yield* store.threadMessages('t1')),
+      log: (yield* store.events).map(({ event }) => event),
+    };
+  });
+}
+
+const partialReply: ReadonlyArray<StreamChunk> = truncatedReply.slice(0, 3);
+
+test('a stopped Run records its reply so far and who stopped it', async () => {
+  const result = await withStore(stopReply({ chunks: partialReply, stopAfter: 3 }));
+
+  expect(result.stops).toEqual([{ tookHold: true, status: 'stopped' }]);
+  expect(result.modelInterrupted).toBe(true);
+  expect(result.run).toMatchObject({ value: { status: 'stopped' } });
+  expect(result.messages).toEqual([
+    { role: 'user', text: 'Hello?' },
+    { role: 'assistant', text: 'An unfinished' },
+  ]);
+  expect(result.log.at(-1)).toEqual({
+    _tag: 'RunStopped',
+    threadId: 't1',
+    runId: 'r1',
+    principal: owner,
+  });
+  expect(result.read.at(-1)).toMatchObject({
+    type: EventType.RUN_ERROR,
+    message: 'The owner stopped the Run.',
+  });
+});
+
+test('a Run stopped before the model answers records Run stopped alone', async () => {
+  const result = await withStore(stopReply({ chunks: [], stopAfter: 0 }));
+
+  expect(result.stops).toEqual([{ tookHold: true, status: 'stopped' }]);
+  expect(result.modelInterrupted).toBe(true);
+  expect(result.messages).toEqual([{ role: 'user', text: 'Hello?' }]);
+  expect(result.log.at(-1)).toMatchObject({ _tag: 'RunStopped', runId: 'r1' });
+});
+
+test('of two stops at once, only one takes hold, and the other learns the Run had stopped', async () => {
+  const result = await withStore(stopReply({ chunks: partialReply, stopAfter: 3, stopCount: 2 }));
+
+  expect(result.stops).toEqual([
+    { tookHold: true, status: 'stopped' },
+    { tookHold: false, status: 'stopped' },
+  ]);
+  expect(result.log.filter(({ _tag }) => _tag === 'RunStopped')).toHaveLength(1);
+});
+
+test('stopping a Run that has completed changes nothing and reports that it completed', async () => {
+  const finished: ReadonlyArray<StreamChunk> = [
+    ...partialReply,
+    { type: EventType.TEXT_MESSAGE_END, messageId: 'm1', timestamp: 0 },
+    { type: EventType.RUN_FINISHED, threadId: 't1', runId: 'r1', timestamp: 0 },
+  ];
+
+  const result = await withStore(stopReply({ chunks: finished, stopAfter: finished.length }));
+
+  expect(result.stops).toEqual([{ tookHold: false, status: 'completed' }]);
+  expect(result.log.at(-1)).toMatchObject({ _tag: 'RunCompleted', runId: 'r1' });
+  expect(result.messages.at(-1)).toEqual({ role: 'assistant', text: 'An unfinished' });
+  expect(result.read.at(-1)).toMatchObject({ type: EventType.RUN_FINISHED });
+});
+
+test('a stop that cannot be recorded fails the Run, and the stop reports why', async () => {
+  const executed: Array<ReadonlyArray<Command>> = [];
+  // A store that cannot write Run stopped, as when the database is locked.
+  const store = ThreadStore.of({
+    execute: (command) => store.executeAll([command]),
+    executeAll: (commands) =>
+      Effect.suspend(() => {
+        executed.push(commands);
+        return commands.some(({ _tag }) => _tag === 'StopRun')
+          ? Effect.fail(new StoreError({ message: 'database is locked' }))
+          : Effect.succeed([]);
+      }),
+    agent: () => Effect.die('unused'),
+    thread: () => Effect.die('unused'),
+    run: () => Effect.die('unused'),
+    runningRun: () => Effect.die('unused'),
+    runningRuns: Effect.die('unused'),
+    threadMessages: () => Effect.die('unused'),
+    events: Effect.die('unused'),
+    rebuildProjections: Effect.die('unused'),
+    subscribe: Effect.die('unused'),
+  });
+
+  const result = await Effect.runPromise(
+    Effect.gen(function* () {
+      const stop = yield* makeRunStop;
+      const reader = yield* recordRun({
+        runId: 'r1',
+        chunks: Stream.concat(Stream.fromIterable(partialReply), Stream.never),
+        stop,
+      }).pipe(Stream.runDrain, Effect.forkChild);
+      const stopped = yield* Effect.flip(stop.stop(owner));
+      yield* Fiber.await(reader);
+      return stopped;
+    }).pipe(Effect.provideService(ThreadStore, store)),
+  );
+
+  expect(result).toMatchObject({ _tag: 'StoreError', message: 'database is locked' });
+  expect(executed.at(-1)).toEqual([{ _tag: 'FailRun', runId: 'r1', reason: 'database is locked' }]);
 });
 
 /** A Thread's messages as the model sees them: role and text, in order. */

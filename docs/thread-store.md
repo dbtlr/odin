@@ -26,10 +26,11 @@ A rejection is an ordinary result, not a crash. It says which rule the command b
 | Start Run                | Run started                                                     | The Thread or the Input does not exist, the Input belongs to another Thread, the Input already started a Run, a Run with the same id exists, or the Thread already has a Run that is `running`. |
 | Record assistant message | Assistant message recorded                                      | The Run does not exist, or it has ended.                                                                                                                                                        |
 | Complete Run             | Run completed                                                   | The Run does not exist, or it has ended.                                                                                                                                                        |
+| Stop Run                 | Run stopped                                                     | The Run does not exist, or it has ended.                                                                                                                                                        |
 | Fail Run                 | Run failed                                                      | The Run does not exist, or it has ended.                                                                                                                                                        |
 | Recover Run              | Run failed, then Run started for the retry, or Run failed alone | The Run does not exist, it has ended, or a Run with the retry's id exists.                                                                                                                      |
 
-Record assistant message, Complete Run, Fail Run, and Recover Run name only the Run, and their events go to the Run's own Thread. Recover Run also names the id for a retry. It fails the Run because the Odin server stopped before the Run was settled, then starts the retry, a new Run for the same Input. When the Run was itself a retry, which means its Input already has another Run, Recover Run records Run failed alone and starts no retry. [Recovery at boot](#recovery-at-boot) is the only sender of Recover Run. An Agent's key is its configured name. A Run is `running` from Run started until Run completed or Run failed ends it. A Thread has at most one `running` Run; a queue for Inputs that arrive while a Run is `running` is later work.
+Record assistant message, Complete Run, Stop Run, Fail Run, and Recover Run name only the Run, and their events go to the Run's own Thread. Recover Run also names the id for a retry. It fails the Run because the Odin server stopped before the Run was settled, then starts the retry, a new Run for the same Input. When the Run was itself a retry, which means its Input already has another Run, Recover Run records Run failed alone and starts no retry. [Recovery at boot](#recovery-at-boot) is the only sender of Recover Run. An Agent's key is its configured name. Stop Run also names the Principal who stopped the Run. A Run is `running` from Run started until Run completed, Run stopped, or Run failed ends it, and its status is then `completed`, `stopped`, or `failed`. A Thread has at most one `running` Run; a queue for Inputs that arrive while a Run is `running` is later work.
 
 ## Events
 
@@ -43,6 +44,7 @@ Each event belongs to one stream: an Agent's events to `agent:<name>`, and a Thr
 | `RunStarted`, 1               | Thread | The Thread's id, the Run's id, and the id of the Input that started it.                    |
 | `AssistantMessageRecorded`, 1 | Thread | The Thread's id, the Run's id, the message's id, and its text.                             |
 | `RunCompleted`, 1             | Thread | The Thread's id and the Run's id.                                                          |
+| `RunStopped`, 1               | Thread | The Thread's id, the Run's id, and the Principal who stopped it (`owner`).                 |
 | `RunFailed`, 1                | Thread | The Thread's id, the Run's id, and a message that says why it failed.                      |
 
 The store adds an envelope to each event: a global sequence number that orders the whole log, the event's version within its stream, a unique event id, and the time it was recorded. Two writes of the same stream version fail on a unique index, so a conflicting write rolls back.
@@ -62,18 +64,18 @@ Every projection can be rebuilt by clearing it and applying the whole log in seq
 `POST /api/chat` takes an AG-UI run input. Its `threadId` names the Thread and its `runId` names the Run. The store, not the client, holds the Thread's history:
 
 1. A request with a `Last-Event-ID` header is a reconnect, not a new message: see [Following a Run](#following-a-run). It records nothing.
-2. The request is checked before anything is recorded. A request with no user message is answered with 400. A configuration problem, including a missing model key, is answered with 500 and the message that says what to fix (see [configuration.md](configuration.md)).
+2. The request is checked before anything is recorded. A request with no user message, or whose `runId` is empty or contains a carriage return or a line feed, is answered with 400. A configuration problem, including a missing model key, is answered with 500 and the message that says what to fix (see [configuration.md](configuration.md)).
 3. The configured Agent is recorded with Configure Agent.
 4. One transaction runs three commands: Open Thread opens the Thread for that Agent the first time its id is seen, Receive Input records the newest user message in the request as a chat Input from the owner, and Start Run starts the Run. The other messages in the request are ignored. When any of the three is rejected, none of them is recorded, and the request is answered with 409 and a body that says which rule was broken. A Thread that already has a `running` Run rejects Start Run this way.
 5. The model receives the Thread's stored messages, which now end with the new Input.
 6. The Run's stream chunks, text deltas included, go to the Run's live output and from there to the client as Server-Sent Events. Each event carries the chunk's offset in its `id` field. Deltas are not stored.
-7. When the model finishes the Run, one transaction runs Record assistant message for each of the Run's messages that has text, with its whole text, and then Complete Run. A Run that ends any other way records Run failed and none of its messages: when the model reports an error, the stream fails or ends before the model finishes, the Run is interrupted, or the Run's outcome cannot be recorded. When Run failed cannot be recorded either, the failure is logged and the Run stays `running` until [recovery at boot](#recovery-at-boot) settles it at the next start.
+7. When the model finishes the Run, one transaction runs Record assistant message for each of the Run's messages that has text, with its whole text, and then Complete Run. A Run that the owner stops is recorded as [Stopping a Run](#stopping-a-run) says. A Run that ends any other way records Run failed and none of its messages: when the model reports an error, the stream fails or ends before the model finishes, the Run is interrupted, or the Run's outcome cannot be recorded. When Run failed cannot be recorded either, the failure is logged and the Run stays `running` until the owner stops it ([Stopping a Run](#stopping-a-run)) or [recovery at boot](#recovery-at-boot) settles it at the next start.
 
 The Run does not depend on its client. When the client disconnects, the Run continues, its live output keeps growing, and its outcome is recorded as step 7 says. Several Threads can each have a `running` Run at the same time.
 
 ## A Run's live output
 
-The live output is the sequence of a Run's stream chunks, kept in the Odin server's memory so that a client can follow the Run. Each chunk has an offset, an opaque string that the client sends back to continue after that chunk. The live output is not part of the Thread store and is not an event log: the store records only the complete pieces that step 7 names. The decision is [ADR-0006](decisions/0006-live-output-in-memory.md).
+The live output is the sequence of a Run's stream chunks, kept in the Odin server's memory so that a client can follow the Run. Each chunk has an offset, an opaque string that the client sends back to continue after that chunk. The live output is not part of the Thread store and is not an event log: the store records only the messages that step 7 and [Stopping a Run](#stopping-a-run) name: a completed Run's whole messages, and a stopped Run's text so far. The decision is [ADR-0006](decisions/0006-live-output-in-memory.md).
 
 - The live output starts with the Run and ends with the Run's last chunk.
 - The server drops ended live outputs only when it creates a new one, for a new Run or for a follow from the first chunk of an unknown Run. Then it drops each live output that ended more than five minutes ago, and, while it holds more than 1024 live outputs, running or ended, the oldest ended ones. After its live output is dropped, a Run's result is read from the Thread's stored messages.
@@ -88,6 +90,24 @@ A client follows a Run that is in progress, or whose live output is still kept, 
 
 Both answer with Server-Sent Events, as a chat message does, and keep streaming until the Run's last chunk. They record nothing, and they never start the model. A request for an unknown Run, or with an offset whose live output was dropped, ends the stream with an error. A `GET` with a `runId` and no offset is answered with 400.
 
+## Stopping a Run
+
+The owner stops a Run that is `running`, for example to end a reply they no longer need. The Thread keeps what the Run said before the stop took hold, so the reply the owner chose to end stays in the Thread.
+
+`POST /api/chat/cancel` takes the JSON body `{ "runId": <run id>, "threadId": <thread id> }`. The chat client sends it when the owner presses Stop.
+
+1. The request is checked before anything happens. A body that is not JSON, a `runId` or `threadId` that is missing or not text, and a `runId` that is empty or contains a carriage return or a line feed are answered with 400. A configuration problem is answered with 500 and the message that says what to fix.
+2. When the Thread has no Run with that id, the request is answered with 404. When the Run has ended, it is answered with 409 and a body that says how the Run ended.
+3. The server stops the Run. It aborts the model request at once, whether or not the model has sent any text yet.
+4. One transaction runs Record assistant message for each of the Run's messages that has text so far, with the text so far, and then Stop Run with the owner as its Principal.
+5. After the transaction commits, the Run's live output ends with an error event that says who stopped the Run, so every client that follows the Run sees it end and then finds the Thread settled. The request is answered with 204.
+
+When the Run ends before the stop takes hold, for example because the model finishes or another stop is recorded first, the Run keeps that outcome and the request is answered with 409 and a body that says how the Run ended. When the stop cannot be recorded, the Run is recorded as failed, as step 7 of [A chat message](#a-chat-message) says, and the request is answered with 500.
+
+A Run that is `running` in the store but that this server process is not running has nothing to abort: either its stream never started, or step 7 could not record how it ended. Stopping it records Stop Run alone, which frees its Thread without waiting for [recovery at boot](#recovery-at-boot).
+
+A stopped Run is not retried. Its Input counts as answered by the messages the Run recorded before it stopped.
+
 ## Recovery at boot
 
 A Run that is `running` when the Odin server opens its Thread store has no live process left to settle it. The server process that ran it stopped, by a crash or a restart, either before the Run ended or after it failed to record how the Run ended (step 7 of [A chat message](#a-chat-message)). One server process uses a database file ([ADR-0004](decisions/0004-one-host-no-remote-runners.md), [ADR-0006](decisions/0006-live-output-in-memory.md)). Recovery settles each such Run, so that its Thread is not left blocked and its Input is answered:
@@ -101,7 +121,7 @@ Recovery never settles a Run that the same server process started, its retries i
 
 What a restart costs:
 
-- The interrupted Run's partial reply is lost: it was in the lost live output, and a Run records its messages only when it completes. The retry calls the model again, so its reply can differ from the one that was cut off.
+- The interrupted Run's partial reply is lost: it was in the lost live output, and a Run records its messages only when it completes or the owner stops it. The retry calls the model again, so its reply can differ from the one that was cut off.
 - A client that was following the interrupted Run reconnects to the old Run's id. That live output is gone, so the stream ends with an error. Loading the Thread reports the retry as `activeRun`, and the client follows it from its first chunk.
 - A retry that a second restart interrupts is failed and not retried again. This bounds a Run that stops the server every time it runs to two attempts. A retry that cannot start uses up the Input's retry too, so the Input is not answered after the cause is fixed.
 

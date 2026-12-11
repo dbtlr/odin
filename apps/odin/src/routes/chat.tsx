@@ -21,16 +21,17 @@ export const Route = createFileRoute('/chat')({
   component: Chat,
 });
 
-const connection = fetchServerSentEvents('/api/chat');
+// Stop posts the Run to the cancel route (docs/thread-store.md, "Stopping a Run").
+const connection = fetchServerSentEvents('/api/chat', { cancelUrl: '/api/chat/cancel' });
 
 /**
  * A bare page for the Thread its URL names. It loads the Thread's stored
- * messages, follows a Run still in progress, sends one message at a time, and
- * shows the streamed reply.
+ * messages, follows a Run still in progress, sends one message at a time,
+ * shows the streamed reply, and stops a Run while it is still going.
  */
 function Chat() {
   const threadId = Route.useSearch().thread ?? '';
-  const { messages, sendMessage, isLoading, error } = useChat({
+  const { messages, sendMessage, stop, isLoading, error } = useChat({
     connection,
     threadId,
     persistence: true,
@@ -65,9 +66,13 @@ function Chat() {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
         />
-        <button type="submit" disabled={isLoading}>
-          Send
-        </button>
+        {isLoading ? (
+          <button type="button" onClick={stop}>
+            Stop
+          </button>
+        ) : (
+          <button type="submit">Send</button>
+        )}
       </form>
     </main>
   );

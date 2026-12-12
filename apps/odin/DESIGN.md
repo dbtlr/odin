@@ -1,0 +1,389 @@
+# Odin chat UI design
+
+This is the design contract for the Odin web app. Read it before you design, build, or review any part of the UI. It uses the terms in [the glossary](../../docs/glossary.md).
+
+The contract covers the window's layout, the inside of one Thread (its header, its transcript, and its composer), the list of Threads on desktop and on a phone, and the Agent's settings. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
+
+## The Agent's identity
+
+The Agent's name, its avatar, and its identity color are configuration, not design. A fork of Odin changes them without touching a component. The UI never hard-codes them:
+
+- Copy uses the Agent's configured name. In this document, `{name}` stands for it.
+- The avatar is a slot that shows the configured image.
+- The `agent` color token takes the configured identity color.
+
+The examples in this document show an Agent named Odin.
+
+## Character
+
+The Agent writes, and the owner speaks briefly. The Agent's replies are unboxed serif prose at reading size, like a note from a chief of staff. The owner's messages are short pills on the right. Anything that asks the owner for something sits in a tinted slip inset into the column, led by a glyph that names its kind, and folds to a quiet line once answered. One identity hue marks everything that is the Agent's. Around the Thread, the window is flat: a list of Threads as plain rows beside the Thread as a plain page.
+
+Keep these properties when you change the design:
+
+- **One flat window.** The list and the Thread page are two flat tones side by side, and the change of tone is the only edge between them. No backdrop, sheet, card, or panel frames a region.
+- **No bordered panels.** Surfaces are set apart by tint and corner radius, never by hairline borders. Two things have a visible edge: an outlined control, and a popover that floats over the page.
+- **No shadows.** Nothing casts a drop shadow. A popover is set apart by its tint and one crisp edge, and a bottom sheet by the dim behind it. The header halo is a glow that marks the Agent at work, not depth.
+- **Messaging-sized type.** Body text is 15px or larger, and the Agent's prose is 18px or larger.
+- **Color means identity, not status.** The `agent` color marks the Agent. State reads through a glyph's shape and a plain sentence, never through color alone. The halo is the one exception in form, not in rule: its presence marks that the Agent is thinking or replying, and its hue only names the Agent.
+- **Buttons name the action.** A slip's buttons say what happens, such as "Restart it" and "Not now", not "OK" and "Cancel".
+
+## Tokens
+
+The app styles everything through the tokens below. They are Tailwind v4 theme variables, declared in the global stylesheet's `@theme` block, so each one is both a CSS custom property and a utility class (`--color-slip` gives `bg-slip`). Components use tokens only, never raw values. A theme changes token values, never component styles.
+
+### Color
+
+Color tokens name a role, not a hue. The current values are a provisional light theme: replace them freely, but keep the contrast each role requires.
+
+| Token                     | Role                                                                                                                                                                                                                                                                                                 | Contrast it must keep                                          | Current value    |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ---------------- |
+| `--color-column`          | The Thread page, and the open Thread's row in the list.                                                                                                                                                                                                                                              | `ink` 4.5:1 or more, and `ink-muted` 4.5:1 or more             | `#FDFAF9`        |
+| `--color-list`            | The list: its region at desktop width, and home on a phone. One flat step deeper than `column`.                                                                                                                                                                                                      | `ink`, `ink-muted`, `action` 4.5:1; `lamp`, `agent` 3:1        | `#F8F3F6`        |
+| `--color-slip`            | A slip that waits for the owner, the "Needs you" band, and the popover or bottom sheet that holds a slip opened from a row. It is the strongest tint in the window.                                                                                                                                  | `ink`, `ink-muted` 4.5:1; `edge-control`, `focus` 3:1          | `#EBE0E8`        |
+| `--color-media`           | Media panels: an image, a chart, or a file row. Quieter than `slip`.                                                                                                                                                                                                                                 | `ink`, `ink-muted` 4.5:1; `edge-control`, `chart` 3:1          | `#F5EEF2`        |
+| `--color-fold`            | A folded slip, an opened fold's body, and a reply's details. Quieter than `slip`.                                                                                                                                                                                                                    | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1                   | `#F3ECF0`        |
+| `--color-composer`        | The composer capsule.                                                                                                                                                                                                                                                                                | `ink`, `ink-muted` 4.5:1; `edge-control`, `action` 3:1         | `#F3ECF0`        |
+| `--color-raised`          | Outlined buttons, row actions, text fields, a file's icon tile, and an identifier chip on a slip or in an opened fold.                                                                                                                                                                               | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1                   | `#FFFFFF`        |
+| `--color-code`            | An identifier chip in prose.                                                                                                                                                                                                                                                                         | `ink` 4.5:1                                                    | `#EFE7EC`        |
+| `--color-ink`             | Text, the outcome glyph in an idle status line and in a row, a pressed row action's edge, and the edge of a field whose save was refused.                                                                                                                                                            | See each surface                                               | `#1D1A26`        |
+| `--color-ink-muted`       | Secondary text and icons: meta, captions, notes, and placeholders.                                                                                                                                                                                                                                   | See each surface                                               | `#5E5766`        |
+| `--color-agent`           | The Agent's identity: list bullets, the quote mark, the streaming caret, the thinking and replying glyphs in the status line, and the avatar's backing when no image is configured.                                                                                                                  | 3:1 on `column` and `list`                                     | `#3B32C4`        |
+| `--color-on-agent`        | A glyph or initial drawn on `agent`.                                                                                                                                                                                                                                                                 | 4.5:1 on `agent`                                               | `#FFFFFF`        |
+| `--color-action`          | Primary buttons, the send and Stop buttons, links, and text actions such as New Thread and Undo.                                                                                                                                                                                                     | 4.5:1 on every surface it sits on                              | `#3B32C4`        |
+| `--color-on-action`       | Text and icons on `action`.                                                                                                                                                                                                                                                                          | 4.5:1 on `action`                                              | `#FFFFFF`        |
+| `--color-focus`           | The keyboard focus ring.                                                                                                                                                                                                                                                                             | 3:1 on every surface                                           | `#3B32C4`        |
+| `--color-chart`           | A chart's data line and its fill.                                                                                                                                                                                                                                                                    | 3:1 on `media`                                                 | `#3B32C4`        |
+| `--color-owner-pill`      | The owner's messages.                                                                                                                                                                                                                                                                                | None                                                           | `#E8E5FA`        |
+| `--color-on-owner-pill`   | Text in the owner's messages.                                                                                                                                                                                                                                                                        | 4.5:1 on `owner-pill`                                          | `#2A2380`        |
+| `--color-lamp`            | The disc behind a slip kind's glyph: on a waiting slip, in a waiting row, and in the status line and byline while the Agent waits.                                                                                                                                                                   | 3:1 on `slip`, `list` and `column`                             | `#1D1A26`        |
+| `--color-on-lamp`         | The glyph on the lamp.                                                                                                                                                                                                                                                                               | 3:1 on `lamp`                                                  | `#FFFFFF`        |
+| `--color-count`           | The disc behind a count of Threads that need the owner: beside the way back in a Thread on a phone, where it counts the other Threads in Needs you, and in the Settled and settings top bars, where it counts every Thread in Needs you. It is a separate role from `lamp`, which marks a slip kind. | 3:1 on `column` and `list`                                     | `#1D1A26`        |
+| `--color-on-count`        | The number on the count disc.                                                                                                                                                                                                                                                                        | 4.5:1 on `count`                                               | `#FFFFFF`        |
+| `--color-edge-control`    | The edge of an outlined button, a row action, a text field, and the attach button; the 1px edge and pointer of a popover; and a bottom sheet's grabber.                                                                                                                                              | 3:1 on every surface it sits on                                | `#776F7F`        |
+| `--color-control-off`     | A disabled button's fill.                                                                                                                                                                                                                                                                            | `ink-muted` 4.5:1                                              | `#E6DEE3`        |
+| `--color-control-pressed` | A pressed row action's fill, while the slip it opened is showing.                                                                                                                                                                                                                                    | `ink` 4.5:1                                                    | `#D2C8D1`        |
+| `--color-scrim`           | The dim laid over home on a phone while a bottom sheet is open.                                                                                                                                                                                                                                      | None                                                           | `#1D1A26` at 38% |
+| `--color-halo`            | The soft glow behind the header avatar and the pinned avatar while the Agent is thinking or replying. It is derived from `agent`, so a theme sets it through `agent`.                                                                                                                                | None: it is decorative and always comes with a glyph and words | `agent` at 42%   |
+| `--color-focus-halo`      | The soft halo around the keyboard focus ring. It is derived from `focus`, so a theme sets it through `focus`.                                                                                                                                                                                        | None: it always comes with the 2px `focus` ring                | `focus` at 22%   |
+
+Some roles share a value today: `agent`, `action`, `focus`, and `chart`, and also `fold` and `composer`. They are separate roles so that a theme can change one without the others.
+
+The step in tint from `column` or `list` to `slip` must be clearly larger than the step from `column` to `media` or `fold`, so that whatever waits for the owner is the most prominent surface in the window. The step from `list` to `column` stays slight: it marks the two regions and the open row, and nothing more.
+
+An image the owner attaches, such as a screenshot of another tool, keeps its own colors. Tokens never restyle it.
+
+### Type
+
+| Token               | Size   | Use                                                                                                                                                                                                                                               |
+| ------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--text-xs`         | 12px   | Chart labels and axes, and the number on the count disc, with tabular figures.                                                                                                                                                                    |
+| `--text-sm`         | 13.5px | Meta text, captions, notes, a slip's heading line, field labels, identifier chips, the status line, the byline's fold, file names, and in the list: group headings, a row's state and time, row actions, the settled note, and the Settled entry. |
+| `--text-base`       | 15px   | UI text: the owner's messages, buttons, a slip's detail, a slip fold's line and body, the composer, the byline's name, the Agent's name in the list's top bar, and a row's label at desktop width.                                                |
+| `--text-lg`         | 17px   | A slip's question or request, and on a phone: a row's label, the Settled and Settings titles, and the text in a settings field.                                                                                                                   |
+| `--text-xl`         | 18px   | The Agent's prose and quotations on a phone.                                                                                                                                                                                                      |
+| `--text-prose-wide` | 18.5px | The Agent's prose and quotations at desktop width.                                                                                                                                                                                                |
+| `--text-title-bar`  | 16px   | The Thread title in the pinned bar on a phone and in the pinned area at desktop width.                                                                                                                                                            |
+| `--text-title`      | 20px   | The Thread title and a settings page's title on a phone.                                                                                                                                                                                          |
+| `--text-title-wide` | 24px   | The Thread title and a settings page's title at desktop width.                                                                                                                                                                                    |
+
+| Token          | Family                                   | Use                                                                           |
+| -------------- | ---------------------------------------- | ----------------------------------------------------------------------------- |
+| `--font-prose` | Newsreader, a variable serif with italic | The Agent's prose, quotations, the Thread title, and a settings page's title. |
+| `--font-ui`    | Geist                                    | Everything else that is text.                                                 |
+| `--font-mono`  | Geist Mono                               | Identifiers, code, and file names only. Never labels.                         |
+
+The Agent's prose sets at a line height of 1.62. UI text sets at 1.45 to 1.5. Headings in slips weigh 600. The app ships its fonts; it never falls back to system fonts by design.
+
+### Radius
+
+| Token           | Value  | Use                                                                        |
+| --------------- | ------ | -------------------------------------------------------------------------- |
+| `--radius-sm`   | 12px   | Text fields, a file's icon tile, and identifier chips.                     |
+| `--radius-md`   | 20px   | Media panels, the owner's messages, attached images, and the slip popover. |
+| `--radius-lg`   | 24px   | Slips, an opened fold's body, and a reply's details.                       |
+| `--radius-xl`   | 30px   | The composer, and a bottom sheet's top corners.                            |
+| `--radius-pill` | 9999px | Buttons, row actions, folds, the lamp, and other round controls.           |
+
+The Needs you band and the open row have square corners: they span the list's full width.
+
+## Layout
+
+At desktop width (1024px and wider), the window is one flat surface in two regions. The list is 340px wide at the left, on `list`, and starts 10px below the window's top, so its top bar's avatar centers 38px down. The Thread fills the rest as a plain page on `column`, with a 600px reading column centered in it, about 72 characters of prose a line. The change of tone is the only edge between the regions: no divider, backdrop, or sheet. The list is always there, so the Thread page has no back control.
+
+A Thread opens scrolled to its newest message, on desktop as on a phone. The Thread page pins a 102px area at its top on `column`, with no edge. It holds the middle of the phone's pinned bar as is (see [Inside a Thread on a phone](#inside-a-thread-on-a-phone)), centered on the reading column, with no side columns: the 22px avatar, the title, and the status line, stacked from 27px below the top so the avatar's center lines up with the avatar in the list's top bar. A 24px fade from `column` to transparent runs under it across the page's full width. Until the header's title at the start of the transcript has passed under it, the area is empty and the fade is off.
+
+On a phone, home is the list and fills the screen on `list`. Opening a Thread replaces home, and the Thread fills the screen on `column` with 22px side margins.
+
+Every block inset in the transcript (a slip, a media panel, a link preview) spans the full reading column, so the column has one right edge.
+
+The transcript stacks its entries with a 30px gap on a phone and 34px at desktop width. Within an entry, parts stack 18px apart.
+
+Every control has a hit area of at least 44px by 44px. A quiet control, such as a fold, keeps its look and grows its hit area through padding.
+
+## The Thread
+
+This contract designs Threads that a chat Input started: the owner's own message. Rules that rest on that message (the title and label taken from it, the owner's pill, and Send again) apply to chat Threads only. A Thread that a Schedule firing, a Caller's Request, or a Trigger event started has no such message; how it shows where it came from, what it is called, and how it is retried are designed before those Inputs reach the UI.
+
+### Header
+
+The Agent's avatar sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600. It wraps when long and is clamped to three lines with an ellipsis; the full first message stays visible as the first message below. Under the title, the status line shows the Agent's state on one line of fixed height, so the header never shifts when the state changes. See [The Agent's avatar and status](#the-agents-avatar-and-status). The header opens the transcript and scrolls with it; on both layouts, a pinned bar repeats it in compact form once its title scrolls away (see [Layout](#layout) and [Inside a Thread on a phone](#inside-a-thread-on-a-phone)).
+
+### The owner's messages
+
+An owner message is a pill on the right, at most 84% of the column's width on a phone and 70% at desktop width. Its text is `--text-base` Geist on `owner-pill`. An attached image sits above the pill, right-aligned, 232px wide on a phone and 300px at desktop width, with `--radius-md` corners and no shadow.
+
+### The Agent's avatar and status
+
+The avatar is a slot for the configured image. It is round, 36px in the Thread header and 22px in each reply's byline. When no image is configured, it shows the Agent's initial in `on-agent` on `agent`.
+
+The image and its edge never change with state: nothing is drawn on or around the image. The Agent's state lives in the status line under the title, as a small leading glyph and a phrase, and in the byline as the same glyph and a fixed word while the Agent thinks or waits.
+
+| State    | When                                               | Header status line                                                                                                                                                                                                                                       | Byline                                                                                                                                                     | Halo     |
+| -------- | -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| Idle     | No Run is running and nothing waits for the owner. | After a finished reply: "Last reply at 07:14" at weight 400, with no glyph. After a Run that did not finish: its outcome glyph and "Last reply failed at 11:31", "Last reply cut off at 11:39" or "Last reply stopped at 11:42", in `ink` at weight 500. | The "Replied in" fold after a finished reply, or the "Stopped by you" fold after a stopped one. A failed or cut-off Run shows a slip fold, with no byline. | None     |
+| Thinking | A Run has started and no text has streamed yet.    | A rising trail of three `agent` dots, small to large (4, 5 and 6.5px), and a `thinking` phrase.                                                                                                                                                          | The trail and "Thinking".                                                                                                                                  | Breathes |
+| Replying | Text is streaming.                                 | Three equal `agent` dots on a baseline, and a `replying` phrase.                                                                                                                                                                                         | The name only: the caret marks the live reply.                                                                                                             | Breathes |
+| Waiting  | A slip waits for the owner.                        | An 18px `lamp` disc with the slip kind's 12px glyph, and a phrase for that kind, in `ink`.                                                                                                                                                               | The lamp and "Waiting for you".                                                                                                                            | None     |
+
+The halo shows only behind the 36px header avatar and the 22px avatar in the pinned bar or area, while the Agent is thinking or replying, never in the byline or the list. The thinking and replying glyphs differ in shape, so the two states stay distinct with motion stopped.
+
+#### Status phrases
+
+The header's phrase is picked at random from a configured list for the current state: `thinking`, `replying`, and `waiting.approval`, `waiting.question` or `waiting.secret`. Each waiting list falls back to a general `waiting` list, so the phrase can name what the Agent needs and match the lamp's glyph. A phrase is picked once when the Agent enters a state, and the header and the pinned bar show the same one until the state changes. When the `thinking`, `replying`, or general `waiting` list has no usable phrase, the app uses a built-in one ("Thinking…", "Replying…", "Waiting for you"), and settings warns about the empty list. The UI never truncates a phrase: a phrase is at most 30 characters, so it fits the pinned bar on a 360px phone with its glyph, and a longer configured phrase is dropped with a warning when the configuration loads. The byline's words are fixed.
+
+### The Agent's replies
+
+A reply starts with a byline: the Agent's avatar at 22px and its name. For a finished reply, the byline continues with a "Replied in 14s" fold, which opens the reply's details. The reply's text follows, unboxed, in `--font-prose`.
+
+- **Lists** use a 6px `agent` dot as the bullet.
+- **Identifiers** sit in a chip: `--font-mono` at `--text-sm` on `code`, or on `raised` inside a slip or an opened fold. A chip wraps at any character, so a long identifier never overflows.
+- **Emphasis** uses weight 600.
+
+A reply that is still streaming ends with a block caret in `agent`. The caret blinks, and it stops blinking when the user prefers reduced motion.
+
+### Media
+
+Media is set as in an article, within the Agent's reply.
+
+- **An image or chart** sits on a `media` panel with `--radius-md` corners, with its caption under it in `--text-sm` `ink-muted`.
+- **A file** is a `media` row: a 42px icon tile on `raised` with an `ink-muted` glyph, the file name in `--font-mono` (it wraps when long), its kind and size in `ink-muted`, and an outlined "Open" button.
+- **A link** is a pull quote: a large `agent` quote mark, the excerpt in italic `--font-prose`, then the linked title in `action` with an underline, then its source in `ink-muted`.
+
+### Slips
+
+A slip asks the owner for something and waits for the answer. Every slip has the same anatomy, on a `slip` surface with `--radius-lg` corners and 18px padding (22px by 24px at desktop width):
+
+1. A heading line: a 24px `lamp` disc holding the kind's glyph, and a sentence that names what the Agent needs, in `--text-sm` at weight 600.
+2. The question or request, in `--text-lg` at weight 600.
+3. Detail, in `--text-base` `ink-muted`.
+4. The controls, 16px below.
+
+| Kind     | Glyph           | Heading line          | Controls                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------- | --------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Approval | A diamond       | "Needs your approval" | One solid primary button and one outlined button, each named for its action.                                                                                                                                                                                                                                                                                                                                                |
+| Question | A speech bubble | "Needs your answer"   | One outlined button per choice. A choice submits when tapped. A last "Something else…" button, in `action` with a pen glyph, opens a text field for a free answer, with an outlined "Send" button after it; a free answer that fails to send stays in its field. On a phone, the choices stack one per row at full width. At desktop width, they wrap in a row, and "Something else…" always starts its own row below them. |
+| Secret   | A key           | "Needs a secret"      | A labelled password field with a reveal toggle, a note on where the secret goes, and a solid "Send securely" button with a lock icon.                                                                                                                                                                                                                                                                                       |
+
+A slip has at most one solid button.
+
+The secret slip promises that the value never appears in the Thread. Its note says so: "The token goes straight to the server's secret store. It never appears in this Thread, and {name} can't read it back to you." Its folded line never shows the value.
+
+### Folds
+
+A fold is a Collapsible trigger that shows one line in place of something longer. It comes in two variants, and no third one exists:
+
+- **The slip fold.** Once the owner answers, the slip folds to a `fold` pill: the kind's glyph, outlined and in `ink-muted`, a sentence that states the outcome ("You approved the restart at 07:03", "You chose Saturday at 09:00", "Token stored at 07:12"), and a chevron that reopens it. A fold sentence has no trailing period. The kind glyphs share one stroke weight.
+- **The byline fold.** "Replied in 14s", or "Stopped by you after 14s" for a reply the owner stopped, sits in a reply's byline as quiet `ink-muted` text with a chevron, with no pill. It opens the reply's details on a `fold` panel with `--radius-lg` corners: a timed list in `--text-sm` `ink-muted` with 12px by 18px padding, quieter than an opened slip fold on purpose, because it is metadata about a reply that has ended.
+
+An opened slip fold is the same fold, not a third variant: the trigger line stays, and its body opens below it on `fold` with `--radius-lg` corners and 18px padding (22px by 24px at desktop width). The body is set in `--text-base` `ink`, because it is the content the owner opened it to read.
+
+### Reply outcomes
+
+A Run ends in one of four ways: finished, failed, cut off, or stopped; a finished reply can also show that it followed a restart. Recovery at boot starts a new Run for the same Input, and Send again sends a new Input. A finished reply is stored, and so is the text of a stopped reply up to the stop. A failed or cut-off Run keeps no reply text after a reload.
+
+| Outcome                  | Shown as                                                                                                              | Glyph                         | Opened                                                                                                                          |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Finished                 | The reply, with a "Replied in 14s" byline fold.                                                                       | A ringed check                | The reply's details.                                                                                                            |
+| Finished after a restart | The reply, with its byline fold reading "Replied in 14s, after a restart".                                            | A ringed check                | A timed list: the restart, the retry, and when the retry finished.                                                              |
+| Failed                   | A slip fold: "Reply failed at 11:31".                                                                                 | A ringed exclamation mark     | The reason, then "Send again".                                                                                                  |
+| Cut off twice            | A slip fold: "Reply cut off by two restarts at 11:39".                                                                | A restart arc, struck through | Both restart times, the sentence "{name} won't try a third time. Send your message again to get the reply.", then "Send again". |
+| Stopped                  | The reply's text up to the stop, with its byline fold reading "Stopped by you after 14s", then "Send again" under it. | A ringed square               | The reply's details, ending with when the owner stopped it.                                                                     |
+
+A failed or cut-off Run sits where its reply would have been, under the owner's message. Its fold renders opened while it is the Thread's latest Run, so "Send again" is in view, and closed once anything newer follows it. A stopped reply keeps its text where it stopped, with no caret; a Run stopped before any text arrived shows its byline and "Stopped by you" fold alone. "Send again" shows only while its Run is the Thread's latest, and goes once anything newer follows it, so a reopened older fold has none. It is one outlined button with the send arrow, 14px below the fold's body, the stopped text, or the byline. It sends a new copy of the owner's message, which starts a new Run.
+
+A Run cut off by one restart is retried once with the same Input. An Input shows one outcome, that of its latest Run: once the retry has started, the cut-off Run shows no fold of its own. While the retry runs, the Thread shows it thinking or replying. When the retry finishes, only the finished reply shows, with "after a restart" in its byline fold. A retry that fails or cannot start shows as failed, with its reason; a stopped retry shows as stopped; and a retry cut off again shows as cut off twice.
+
+### Composer
+
+The composer is a `composer` capsule with `--radius-xl` corners at the bottom of the Thread. As a message grows onto more lines, the attach and send buttons stay pinned to the capsule's bottom edge, 8px in, so send stays under the thumb. It holds a round attach button (on `raised`, with an `edge-control` ring), the message field, and a round send button in `action`. At rest, its field reads "Message {name}". At desktop width, an 18px fade from transparent to `column` sits above it, so the transcript reads as passing under it.
+
+While a Run is running, the composer is locked, and the sentence in the field carries the locked state:
+
+- **Thinking:** "{name} is thinking. You can send when the reply finishes."
+- **Streaming:** "{name} is replying. You can send when the reply finishes."
+- **A slip waits:** "{name} is waiting for your answer above. You can send when the reply finishes."
+
+When the server does not accept a message, for example because the model key is not set or another device already started a Run, no Run starts: the message stays in the field, unsent, with the server's sentence under the composer, led by the ringed exclamation mark, and no owner pill or fold appears.
+
+In each, the attach button is disabled with the field, and the send button becomes a Stop button: a 44px-high pill in `action` with a 16px square glyph and the label "Stop" in `on-action`. Stop ends the Run, which then shows as a stopped reply; a Run that ends before the stop takes hold keeps its own outcome, and one whose stop cannot be recorded shows as failed. A slip still waiting when the owner stops the Run is retired unanswered: it folds to "You stopped before answering" with its kind's glyph, above the stopped reply.
+
+The owner may have the app open on more than one device. When a slip is answered on one, it folds on every other, and a popover or bottom sheet holding it closes.
+
+## The list
+
+The list shows the Agent's Threads, grouped by what each needs from the owner. At desktop width it is the window's left region, always beside the open Thread. On a phone it is home, the first screen, above a composer that starts a new Thread. Both are one list, with the same top bar, groups, rows, and row actions. Only the surface that opens from a row action differs: a popover at desktop width, a bottom sheet on a phone.
+
+### Top bar
+
+The top bar is 56px tall. It holds the Agent's avatar at 24px, with no halo, and its name in `--text-base` at weight 600. At desktop width, a "New Thread" text action in `action` at weight 500 follows. A gear button in `ink-muted` ends the bar and opens the Agent's settings. A phone's top bar has no New Thread action, because the composer on home starts a Thread.
+
+### Groups
+
+| Group     | Holds                                                                                        | Surface                                                                                                                          | Heading     |
+| --------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Needs you | Threads with a waiting slip, and Threads whose last Run failed, was cut off, or was stopped. | One band on `slip` across the list's full width: flat, with no radius, shadow, or edge. It is the only tinted block in the list. | "Needs you" |
+| Working   | Threads that are thinking or replying.                                                       | `list`                                                                                                                           | "Working"   |
+| Earlier   | Every other Thread that has not settled.                                                     | `list`                                                                                                                           | "Earlier"   |
+
+Group headings are quiet: `--text-sm` at weight 500 in `ink-muted`, with no count, 26px below the group above (24px on a phone). A group with no Threads is not shown, so the Needs you band disappears with its last Thread. Within a group, Threads sort by latest activity, newest first.
+
+### Rows
+
+A row links to its Thread, in two lines, with 10px by 24px padding (10px by 22px on a phone). A row action is a separate button beside the link, never inside it. It has no card, tint, or divider of its own.
+
+1. The Thread's label, its first message, on one line with an ellipsis: `--text-base` at weight 500 at desktop width, `--text-lg` on a phone. The time of its latest activity sits at the right in `--text-sm` `ink-muted` with tabular figures: a clock time today, then "Yesterday", then a weekday within the past week, then a day and short month.
+2. The state: the contract's glyph in a fixed 18px slot, and a short fixed phrase in `--text-sm` `ink-muted`. Waiting rows use the slip's heading for the kind ("Needs your approval", "Needs your answer", "Needs a secret") with the `lamp` disc. Outcome rows say "Reply failed", "Reply cut off", or "Reply stopped" with the outcome glyph in `ink`. Live rows say what the Agent is doing and for how long ("Thinking, 40s", "Replying, 2m") with the status line's dots. Finished rows say "Replied" with the ringed check. A Thread with a waiting slip shows the waiting phrase, even if an earlier Run in it failed.
+
+Rows never use the random status phrases, and their glyphs never move: only the open Thread's status line is animated. A row that needs the owner stands out by its band and its glyph, never by color.
+
+At desktop width, the open Thread's row takes the `column` tone across the list's full width, so it reads as part of the page, and its label weighs 600, because the tone alone is a slight step.
+
+### Row actions
+
+A row in Needs you carries one action, named for what it does: "Answer" for a waiting slip, and "Send again" for a failed, cut-off, or stopped reply. Later kinds of action follow the same pattern: one verb per row.
+
+The action is a small outlined pill: 30px tall, on `raised`, with a 1.5px `edge-control` edge and its label in `--text-sm` at weight 600 in `ink`. It sits at the end of the row's second line, inset as far as the row's padding, and has a 44px by 44px hit area of its own there, clear of the label line, so it never catches a tap meant for the row. The state phrase stops short of it.
+
+- **Send again** sends a new copy of the owner's message at once, as "Send again" under a failed, cut-off, or stopped reply does. Once the server accepts it, the row moves to Working. When the server refuses it and no Run starts, the row stays in Needs you, and its second line shows the server's sentence, led by the ringed exclamation mark, in place of its state.
+- **Answer** opens the waiting slip without leaving the open Thread: in a popover at desktop width, in a bottom sheet on a phone. While the slip is showing, the pill stays pressed: `control-pressed` fill, a 1.5px `ink` edge, and the same label. Clicking or tapping outside the slip, or pressing Escape, closes it and releases the pill. Focus moves into the slip when it opens and returns to the pill when it closes.
+
+The slip inside the popover or sheet is the same slip as in the Thread, with the same anatomy, controls, and copy. Answering it closes the popover or sheet, and the Thread's transcript shows the answer as a fold.
+
+#### The popover
+
+At desktop width, the slip opens as a popover 344px wide, to the right of its row, over the Thread page's left edge. It sits on `slip` with `--radius-md` corners and 18px by 20px padding. It has one 1px `edge-control` edge and a pointer at its left that points at the pressed pill, drawn with the same edge. It casts no shadow. The open Thread stays open behind it and keeps running.
+
+#### The bottom sheet
+
+On a phone, the slip rises from the bottom of home in a bottom sheet on `slip`, with `--radius-xl` top corners and 22px side padding. Home stays in place behind it, dimmed by `scrim`. A grabber leads the sheet: a 40px by 5px pill in `edge-control`, centered in a 30px strip. The sheet's buttons stack at full width, 50px tall and 10px apart. Dragging the sheet down, or tapping the scrim, closes it.
+
+### Settling
+
+A Thread that surfaced something for the owner settles itself once the owner answers it and the Agent finishes: it leaves the list and stays reachable under Settled. Threads that surfaced nothing stay in the list. The exact rule is settled in the task that builds settling.
+
+When a Thread settles, a note at the foot of the list says "{label} settled." in `--text-sm` `ink`, followed by an "Undo" text action in `action` at weight 600 with a 44px hit area. Undo puts the Thread back in its group. A newer note replaces an older one.
+
+Below the note, the Settled entry ends the list: "Settled" in `--text-sm` at weight 500 in `ink-muted`, then the number of settled Threads at weight 400 with tabular figures, and a chevron. The entry is 44px tall and opens the Settled view.
+
+#### The Settled view
+
+The Settled view replaces the list's content in the same place: the list's region at desktop width, home's screen on a phone. It adds no surface, tint, or edge. The open Thread stays open beside it on desktop, and on a phone home's composer stays and still starts a new Thread.
+
+- **The top bar** begins with "‹ Threads", a text action in `action` at weight 500 whose chevron lines up with the rows' text, back to the list. When Threads need the owner, a `count` disc follows the label 7px after it, counting the Threads in Needs you, because the view hides the Needs you band. At desktop width, New Thread follows; the gear ends the bar.
+- **The title** "Settled" sits under the bar at weight 600, `--text-base` at desktop width and `--text-lg` on a phone, with the number of settled Threads after it in `--text-sm` `ink-muted` at weight 400 with tabular figures.
+- **Groups** sort settled Threads by when they settled, newest first, under the list's quiet headings: "Today", "Yesterday", "Earlier this week", and "Older". A group with no Threads is not shown.
+- **Rows** are the list's rows. The second line is the Thread's last slip fold: the kind's glyph, outlined in `ink-muted`, and its outcome sentence ("You approved the restart at 07:03"). The time at the right is when the Thread settled: a clock time in Today and Yesterday, a weekday in Earlier this week, and a day and short month in Older. Settled rows carry no row action.
+
+A settled Thread opens like any Thread, at its newest message, and its row in the Settled view becomes the open row. Its status line reads "Settled at 07:04" in the idle style. On a phone, its way back returns to the Settled view. How a settled Thread returns to the list, and what writing in one does, are settled in the task that builds settling.
+
+### Starting a Thread
+
+At desktop width, New Thread opens an empty Thread page with its composer focused. Sending opens the new Thread, titled by the message, with the Agent thinking, and its row joins Working.
+
+On a phone, the composer pinned at the bottom of home starts a new Thread: its placeholder reads "Message {name} to start a Thread", and while the owner writes, a hint above it reads "Sending starts a new Thread", led by a pen-on-square glyph. Sending opens the new Thread. The list scrolls under the composer, which sits on `list` with no fade, shadow, or hairline. The composer's focus ring is the same on home and in a Thread.
+
+With no Threads yet, home shows "Start your first Thread" at `--text-title` in `--font-prose`, the note "Write a message below, or tap a sample to draft it.", and a few outlined sample messages. A sample fills and focuses the composer; it does not send.
+
+### Inside a Thread on a phone
+
+A Thread opens scrolled to its newest message, so the owner reads its bottom, and the header at the start of the transcript is seen only by scrolling all the way up. A bar pinned at the top keeps the Thread and the Agent's state in view. It is a compact echo of the header, on `column`, 84px tall, below the phone's top safe area, with `column` filling the status bar's area above it. It has no edge or shadow: an 18px fade from `column` to transparent lies under it, so the transcript reads as passing beneath the bar.
+
+The bar has three columns: 56px, the middle, and 56px, inside 6px of padding on each side, so the middle is centered on the screen. The right column stays empty.
+
+- **The middle** stacks, centered: the Agent's avatar at 22px, with the halo while the Agent is thinking or replying; the title on one line in `--font-prose` at `--text-title-bar` and weight 600, ending in an ellipsis, with 12px kept clear on each side; and the status line, which uses the middle's full width so the longest phrase never truncates. The status line is the header's own, with the same glyphs, phrases, and weights.
+- **The way back** is a bare chevron in `ink` at the start of the left column, 7px in, in one button at least 44px by 44px. When other Threads need the owner, a `count` disc sits 1px after the chevron inside the same button: 18px tall, widening into a pill for more digits, with the number in `on-count` at `--text-xs` weight 600 and tabular figures. It counts the other Threads in Needs you, never the open one, and above nine it reads "9+". With none, the chevron stands alone, in the same place. The button's label names the count ("Threads, 2 need you").
+
+Until the header's title at the start of the transcript has passed under the bar, the bar's middle is empty and the fade is off: only the way back shows, at the same place and height. The middle appears once the title has passed under the bar, and nothing in the bar changes size when it does.
+
+A phone's Thread has no New Thread control: the composer on home starts a Thread.
+
+## Agent settings
+
+The gear opens the Agent's settings, an editor for its configuration. It follows the Settled view: it replaces the list's content with a settings index, and each section of the configuration opens alone as a plain page.
+
+### The index
+
+The index has the Settled view's top bar ("‹ Threads" with its `count` disc, New Thread at desktop width, and the gear) and its title style, reading "Settings". While settings is open, the gear is in `ink` with nothing behind it. Four rows follow, in the list's row style: Identity, Instructions, Model, and Status phrases. Each row's second line sums up its section's current value in `ink-muted` ("Odin, the two ravens, #3B32C4", "claude-sonnet-5-5 on gateway.example", "8 phrases for thinking, replying and waiting"), or the opening of the instructions, cut with an ellipsis.
+
+When a section has an unsaved edit, its row's second line becomes a marker in `ink` at weight 500, led by a glyph: a pen and "Edited, not saved", or the ringed exclamation mark and "Not saved, the gateway refused it". The marker is `ink`, not a row state's `ink-muted`, because it is work the owner has left undone.
+
+At desktop width, the chosen section opens as a page in the Thread's region, and its row becomes the open row; opening settings opens Identity. On a phone, the index is its own screen on `list`, with no composer, and each section is a screen on `column` led by "‹ Settings".
+
+### A section page
+
+A section page sits in the reading column. Its title is the section's name in `--font-prose` at weight 600, at `--text-title-wide` on desktop and `--text-title` on a phone, followed by one line in `--text-sm` `ink-muted` that says what the section is for. Each field has a label in `--text-sm` at weight 600 above it and, where it helps, a hint in `--text-sm` `ink-muted` below it.
+
+Fields use the contract's field language: `raised`, a 1.5px `edge-control` edge, `--radius-sm` corners, 50px tall, with text at `--text-base` on desktop and `--text-lg` on a phone. A value that is an identifier, such as a URL, a model name, or a variable name, is set in `--font-mono` at the same size. A field is as wide as what it holds; the instructions use the column's full width and grow with their text.
+
+| Section        | Holds                                                                                                                                                                                                                                                                                                                                                            |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity       | The avatar at 56px with an outlined "Change image" button; the name, with the hint "Threads are stored under this name. A new name starts a new Agent with no Threads."; and the identity color, a swatch and its hex value in one field.                                                                                                                        |
+| Instructions   | The instructions, as one field that grows with its text. The section's line says the Agent reads them at the start of every Run.                                                                                                                                                                                                                                 |
+| Model          | The endpoint, the model, and the key variable, each mono. The key variable's hint says it is the name of the environment variable on the server that holds the key, and that the key never appears. Under the fields, the last check as a plain sentence led by the ringed check ("Reached claude-sonnet-5-5 at 11:40.").                                        |
+| Status phrases | One row per list: `thinking`, `replying`, `waiting.approval`, `waiting.question`, `waiting.secret`, and the general `waiting` list, each labelled in words ("Thinking", "Waiting for a secret", "Waiting, in general"). At rest, a list shows its phrases drawn as the status line draws them, with its glyph, and a pen button that opens the list for editing. |
+
+### Saving
+
+Each section saves on its own. Leaving a section with unsaved changes keeps them as a draft, with no prompt: its row in the index keeps its marker ("Edited, not saved", or the refused marker after a refused save) until the owner saves or discards them. A section with unsaved changes shows, at its foot, a solid "Save" button and a "Discard" text action in `action`; with no changes, neither shows. A section has one solid button at most.
+
+When a save is refused, the edit stays in its field, the field's edge becomes 2px `ink`, and a sentence led by the ringed exclamation mark under it says what is wrong, what to do, and what stays live: "The gateway doesn't serve claude-sonnet-9. Choose a model this key can use at this endpoint. Odin keeps using claude-sonnet-5-5." Saving the Model section checks the endpoint and the key variable first, and the last good model stays live until a check passes.
+
+The app shows no toast for a save. How a successful save shows, and what shows while the check runs, are settled when the screen is built.
+
+### Status phrases
+
+A list open for editing shows one field per phrase, 44px tall to keep a long list compact, each with a 44px remove button, then an "Add a phrase" text action, then a preview line: "Preview" in `ink-muted`, then the focused phrase drawn as the status line draws it. A phrase longer than 30 characters cannot be saved: its field takes the 2px `ink` edge, and a sentence under it gives its length and the limit ("32 characters. Shorten it to 30 or fewer."). While any phrase is too long, Save is disabled on `control-off`, with a note beside it ("Shorten the long phrase to save."), and Discard stays live.
+
+The three waiting lists show the slip kind's lamp. A waiting list with no phrases reads "None, so it uses the general waiting phrases". The general waiting list serves every kind, so its phrases show as plain text, with no kind's glyph. A `thinking`, `replying`, or general `waiting` list with no phrases reads "None, so it uses the built-in phrase" with the ringed exclamation mark, as a warning; it can still be saved.
+
+## Components
+
+The app builds these parts from ui-sdk components.
+
+| Part                                                                                        | ui-sdk component                                                                            |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Slip buttons, choices, Open, Send again, attach, send, and Stop                             | Button                                                                                      |
+| "Something else…" and its free-answer field                                                 | Collapsible, with a Field and an Input                                                      |
+| The secret field                                                                            | Field, with a Password Input; its note is the Field's description                           |
+| The reveal toggle                                                                           | Toggle, with a visible pressed state                                                        |
+| The slip fold and the byline fold                                                           | Collapsible trigger, in two variants                                                        |
+| The way back in a Thread on a phone, and settings                                           | Button                                                                                      |
+| Row actions, New Thread in the top bar, and Undo                                            | Button; a row action shows its pressed state through `aria-expanded`                        |
+| The slip popover at desktop width                                                           | Popover, with the row action as its trigger                                                 |
+| The bottom sheet on a phone                                                                 | Drawer from the bottom edge                                                                 |
+| A row in the list, the Settled entry, and the Settled view's way back                       | A plain link; no ui-sdk component                                                           |
+| The composer's message field                                                                | Field, with a Textarea                                                                      |
+| Settings fields: the name, the color, the instructions, the model's fields, and each phrase | Field, with an Input, or a Textarea for the instructions; a hint is the Field's description |
+| Save, Discard, Change image, a phrase list's pen, remove, and Add a phrase                  | Button                                                                                      |
+| A row in the settings index                                                                 | A plain link; no ui-sdk component                                                           |
+
+The app does not use toasts. An outcome shows in the transcript, as a fold or a reply, and settling shows as the note at the foot of the list.
+
+## Accessibility
+
+- Text meets 4.5:1 against its surface. Whatever carries a control's meaning or state meets 3:1: control edges, glyphs, focus rings, and a state's edge or fill when the state rests on it alone. A quiet tone may add to a state that another cue carries: the pressed row action's fill adds to its `ink` edge, and the open row's `column` tone adds to its label's weight 600.
+- Keyboard focus shows a 2px `focus` ring with a soft `focus-halo` around it.
+- Motion (the status glyphs, the halo, and the caret) stops when the user prefers reduced motion. Each state still reads in a still frame.
+- A popover or bottom sheet takes focus when it opens, closes on Escape, and returns focus to the control that opened it.
+- When a control the owner used disappears, focus moves to the nearest survivor: after answering from a row, to that Thread's row if it stays in the list, otherwise to the next row, otherwise to the group's heading.
+- Meaning never rests on color alone: a slip's kind is its glyph and heading, and its state is its shape (open slip or fold) and its sentence.

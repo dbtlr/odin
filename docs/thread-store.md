@@ -129,13 +129,13 @@ Recovery is a step of the Odin server's own opening of the store, not of opening
 
 ## Loading a Thread
 
-`GET /api/chat?threadId=<thread id>` answers with JSON that the chat client uses to restore a Thread, for example after a reload:
+`GET /api/chat?threadId=<thread id>` returns a JSON snapshot for API clients. The chat page itself restores a Thread through [the live Thread list and transcript](#the-live-thread-list-and-transcript). The snapshot contains the following fields.
 
 - `messages`: the Thread's stored messages in log order, as chat messages with one text part each. A message's id is the sequence number of the event that recorded it, as a string.
 - `activeRun`: `{ "runId": <id> }` for the Thread's `running` Run, or `null`. The client follows that Run as [Following a Run](#following-a-run) says.
 - `interrupts`: always `null`. Odin has no Approvals yet.
 
-A Thread that does not exist answers with no messages and no `activeRun`, because a new chat page names its Thread before its first message. Loading a Thread reads the configuration to find the database file, but it starts no Run of its own, so it does not need the model key. When the load is the request that opens the store, recovery at boot may start retries first. A configuration file that is missing or not valid is answered with 500 and the message that says what to fix.
+A Thread that does not exist answers with no messages and no `activeRun`, because the first accepted message opens a Thread. Loading a Thread reads the configuration to find the database file, but it starts no Run of its own, so it does not need the model key. When the load is the request that opens the store, recovery at boot may start retries first. A configuration file that is missing or not valid is answered with 500 and the message that says what to fix.
 
 ## The live Thread list and transcript
 

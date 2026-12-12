@@ -4,7 +4,7 @@
 
 This is the design contract for the Odin web app. Read it before you design, build, or review any part of the UI. It uses the terms in [the glossary](../../docs/glossary.md).
 
-The contract covers the window's layout, the inside of one Thread (its header, its transcript, and its composer), and the list of Threads on desktop and on a phone. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
+The contract covers the window's layout, the inside of one Thread (its header, its transcript, and its composer), the list of Threads on desktop and on a phone, and the Agent's settings. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
 
 ## The Agent's identity
 
@@ -311,23 +311,65 @@ While the header at the start of the transcript is on screen, the bar's middle i
 
 A phone's Thread has no New Thread control: the composer on home starts a Thread.
 
+## Agent settings
+
+The gear opens the Agent's settings, an editor for its configuration. It follows the Settled view: it replaces the list's content with a settings index, and each section of the configuration opens alone as a plain page.
+
+### The index
+
+The index has the Settled view's top bar ("‹ Threads" with its `count` disc, New Thread at desktop width, and the gear) and its title style, reading "Settings". While settings is open, the gear is in `ink` with nothing behind it. Four rows follow, in the list's row style: Identity, Instructions, Model, and Status phrases. Each row's second line sums up its section's current value in `ink-muted` ("Odin, the two ravens, #3B32C4", "claude-sonnet-5-5 on gateway.example", "8 phrases for thinking, replying and waiting"), or the opening of the instructions, cut with an ellipsis.
+
+When a section has an unsaved edit, its row's second line becomes a marker in `ink` at weight 500, led by a glyph: a pen and "Edited, not saved", or the ringed exclamation mark and "Not saved, the gateway refused it". The marker is `ink`, not a row state's `ink-muted`, because it is work the owner has left undone.
+
+At desktop width, the chosen section opens as a page in the Thread's region, and its row becomes the open row; opening settings opens Identity. On a phone, the index is its own screen on `list`, with no composer, and each section is a screen on `column` led by "‹ Settings".
+
+### A section page
+
+A section page sits in the reading column. Its title is the section's name in `--font-prose` at weight 600, at `--text-title-wide` on desktop and `--text-title` on a phone, followed by one line in `--text-sm` `ink-muted` that says what the section is for. Each field has a label in `--text-sm` at weight 600 above it and, where it helps, a hint in `--text-sm` `ink-muted` below it.
+
+Fields use the contract's field language: `raised`, a 1.5px `edge-control` edge, `--radius-sm` corners, 50px tall, with text at `--text-base` on desktop and `--text-lg` on a phone. A value that is an identifier, such as a URL, a model name, or a variable name, is set in `--font-mono` at the same size. A field is as wide as what it holds; the instructions use the column's full width and grow with their text.
+
+| Section        | Holds                                                                                                                                                                                                                                                                                                                                                            |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Identity       | The avatar with an outlined "Change image" button; the name, with the hint "Threads are stored under this name. A new name starts a new Agent with no Threads."; and the identity color, a swatch and its hex value in one field.                                                                                                                                |
+| Instructions   | The instructions, as one field that grows with its text. The section's line says the Agent reads them at the start of every Run.                                                                                                                                                                                                                                 |
+| Model          | The endpoint, the model, and the key variable, each mono. The key variable's hint says it is the name of the environment variable on the server that holds the key, and that the key never appears. Under the fields, the last check as a plain sentence led by the ringed check ("Reached claude-sonnet-5-5 at 11:40.").                                        |
+| Status phrases | One row per list: `thinking`, `replying`, `waiting.approval`, `waiting.question`, `waiting.secret`, and the general `waiting` list, each labelled in words ("Thinking", "Waiting for a secret", "Waiting, in general"). At rest, a list shows its phrases drawn as the status line draws them, with its glyph, and a pen button that opens the list for editing. |
+
+### Saving
+
+Each section saves on its own. A section with unsaved changes shows, at its foot, a solid "Save" button and a "Discard" text action in `action`; with no changes, neither shows. A section has one solid button at most.
+
+When a save is refused, the edit stays in its field, the field's edge becomes 2px `ink`, and a sentence led by the ringed exclamation mark under it says what is wrong, what to do, and what stays live: "The gateway doesn't serve claude-sonnet-9. Choose a model this key can use at this endpoint. Odin keeps using claude-sonnet-5-5." Saving the Model section checks the endpoint and the key variable first, and the last good model stays live until a check passes.
+
+The app shows no toast for a save. How a successful save shows, and what shows while the check runs, are settled when the screen is built.
+
+### Status phrases
+
+A list open for editing shows one field per phrase, 44px tall to keep a long list compact, each with a 44px remove button, then an "Add a phrase" text action, then a preview line: "Preview" in `ink-muted`, then the focused phrase drawn as the status line draws it. A phrase longer than 34 characters cannot be saved: its field takes the 2px `ink` edge, and a sentence under it gives its length and the limit ("36 characters. Shorten it to 34 or fewer."). While any phrase is too long, Save is disabled on `control-off`, with a note beside it ("Shorten the long phrase to save."), and Discard stays live.
+
+The three waiting lists show the slip kind's lamp. A waiting list with no phrases reads "None, so it uses the general waiting phrases". The general waiting list serves every kind, so its phrases show as plain text, with no kind's glyph.
+
 ## Components
 
 The app builds these parts from ui-sdk components.
 
-| Part                                                                  | ui-sdk component                                                     |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------- |
-| Slip buttons, choices, Open, Send again, attach, send, and Stop       | Button                                                               |
-| "Something else…" and its free-answer field                           | Collapsible, with a Field and an Input                               |
-| The secret field                                                      | Field, with a Password Input; its note is the Field's description    |
-| The reveal toggle                                                     | Toggle, with a visible pressed state                                 |
-| The slip fold and the byline fold                                     | Collapsible trigger, in two variants                                 |
-| The way back in a Thread on a phone, and settings                     | Button                                                               |
-| Row actions, New Thread in the top bar, and Undo                      | Button; a row action shows its pressed state through `aria-expanded` |
-| The slip popover at desktop width                                     | Popover, with the row action as its trigger                          |
-| The bottom sheet on a phone                                           | Drawer from the bottom edge                                          |
-| A row in the list, the Settled entry, and the Settled view's way back | A plain link; no ui-sdk component                                    |
-| The composer's message field                                          | Field, with a Textarea                                               |
+| Part                                                                                        | ui-sdk component                                                                            |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| Slip buttons, choices, Open, Send again, attach, send, and Stop                             | Button                                                                                      |
+| "Something else…" and its free-answer field                                                 | Collapsible, with a Field and an Input                                                      |
+| The secret field                                                                            | Field, with a Password Input; its note is the Field's description                           |
+| The reveal toggle                                                                           | Toggle, with a visible pressed state                                                        |
+| The slip fold and the byline fold                                                           | Collapsible trigger, in two variants                                                        |
+| The way back in a Thread on a phone, and settings                                           | Button                                                                                      |
+| Row actions, New Thread in the top bar, and Undo                                            | Button; a row action shows its pressed state through `aria-expanded`                        |
+| The slip popover at desktop width                                                           | Popover, with the row action as its trigger                                                 |
+| The bottom sheet on a phone                                                                 | Drawer from the bottom edge                                                                 |
+| A row in the list, the Settled entry, and the Settled view's way back                       | A plain link; no ui-sdk component                                                           |
+| The composer's message field                                                                | Field, with a Textarea                                                                      |
+| Settings fields: the name, the color, the instructions, the model's fields, and each phrase | Field, with an Input, or a Textarea for the instructions; a hint is the Field's description |
+| Save, Discard, Change image, a phrase list's pen, remove, and Add a phrase                  | Button                                                                                      |
+| A row in the settings index                                                                 | A plain link; no ui-sdk component                                                           |
 
 The app does not use toasts. An outcome shows in the transcript, as a fold or a reply, and settling shows as the note at the foot of the list.
 

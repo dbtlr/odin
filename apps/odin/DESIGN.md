@@ -4,6 +4,8 @@ This is the design contract for the Odin web app. Read it before you design, bui
 
 The contract covers the window's layout, the inside of one Thread (its header, its transcript, and its composer), the list of Threads on desktop and on a phone, and the Agent's settings. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
 
+The first working list and Thread view cover text chat. Controls appear with their features. Until attachments and settings ship, omit the attach button and the gear. Use the built-in status phrases until configurable phrases ship. The text field starts 22px inside the capsule without the attach button.
+
 ## The Agent's identity
 
 The Agent's name, its avatar, and its identity color are configuration, not design. A fork of Odin changes them without touching a component. The UI never hard-codes them:
@@ -217,6 +219,8 @@ A Run cut off by one restart is retried once with the same Input. An Input shows
 
 The composer is a `composer` capsule with `--radius-xl` corners at the bottom of the Thread. As a message grows onto more lines, the attach and send buttons stay pinned to the capsule's bottom edge, 8px in, so send stays under the thumb. It holds a round attach button (on `raised`, with an `edge-control` ring), the message field, and a round send button in `action`. At rest, its field reads "Message {name}". At desktop width, an 18px fade from transparent to `column` sits above it, so the transcript reads as passing under it.
 
+Send is disabled until the page can handle a submission and the draft contains more than whitespace. Disabled Send keeps its 44px circle, with an `ink-muted` arrow on `control-off`. Enter sends and Shift+Enter inserts a line break. Choosing a sample fills and focuses the field without sending. Switching Threads keeps each draft on the page until sent. A draft belongs only to this tab and can be lost on reload.
+
 While a Run is running, the composer is locked, and the sentence in the field carries the locked state:
 
 - **Thinking:** "{name} is thinking. You can send when the reply finishes."
@@ -298,7 +302,11 @@ A settled Thread opens like any Thread, at its newest message, and its row in th
 
 ### Starting a Thread
 
-At desktop width, New Thread opens an empty Thread page with its composer focused. Sending opens the new Thread, titled by the message, with the Agent thinking, and its row joins Working.
+At desktop width with no Threads, the list says "Your Threads will appear here." under the top bar. Center a welcome in the space above the bottom composer. Stack the 36px avatar, "Start your first Thread" in the Thread title style, the muted note "Write a message below, or choose a sample to draft it.", then three outlined buttons on separate lines with 10px gaps. The samples on both layouts are "Help me plan my week", "Draft a project update", and "Talk through a decision".
+
+With existing Threads, the empty desktop page shows just the usual header with the avatar and "New Thread", an empty status line, and the bottom composer. The list stays visible, with no open row. No sample appears here.
+
+At desktop width, New Thread opens an empty Thread page with its composer focused. When already there, it just focuses the field. Sending opens the new Thread, titled by the message, with the Agent thinking, and its row joins Working.
 
 On a phone, the composer pinned at the bottom of home starts a new Thread: its placeholder reads "Message {name} to start a Thread", and while the owner writes, a hint above it reads "Sending starts a new Thread", led by a pen-on-square glyph. Sending opens the new Thread. The list scrolls under the composer, which sits on `list` with no fade, shadow, or hairline. The composer's focus ring is the same on home and in a Thread.
 

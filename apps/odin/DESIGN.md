@@ -1,7 +1,5 @@
 # Odin chat UI design
 
-> **Draft.** This contract is still being designed and does not bind any work yet. Do not build against it.
-
 This is the design contract for the Odin web app. Read it before you design, build, or review any part of the UI. It uses the terms in [the glossary](../../docs/glossary.md).
 
 The contract covers the window's layout, the inside of one Thread (its header, its transcript, and its composer), the list of Threads on desktop and on a phone, and the Agent's settings. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.

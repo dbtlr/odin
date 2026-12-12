@@ -124,6 +124,8 @@ Every control has a hit area of at least 44px by 44px. A quiet control, such as 
 
 ## The Thread
 
+This contract designs Threads that a chat Input started: the owner's own message. Rules that rest on that message (the title and label taken from it, the owner's pill, and Send again) apply to chat Threads only. A Thread that a Schedule or a Caller's Request started has no such message; how it shows where it came from, what it is called, and how it is retried are designed before those Inputs reach the UI.
+
 ### Header
 
 The Agent's avatar sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600. It wraps when long and is clamped to three lines with an ellipsis; the full first message stays visible as the first message below. Under the title, the status line shows the Agent's state on one line of fixed height, so the header never shifts when the state changes. See [The Agent's avatar and status](#the-agents-avatar-and-status). The header opens the transcript and scrolls with it; on both layouts, a pinned bar repeats it in compact form once its title scrolls away (see [Layout](#layout) and [Inside a Thread on a phone](#inside-a-thread-on-a-phone)).
@@ -149,7 +151,7 @@ The halo shows only behind the 36px header avatar and the 22px avatar in the pin
 
 #### Status phrases
 
-The header's phrase is picked at random from a configured list for the current state: `thinking`, `replying`, and `waiting.approval`, `waiting.question` or `waiting.secret`. Each waiting list falls back to a general `waiting` list, so the phrase can name what the Agent needs and match the lamp's glyph. A phrase is picked once when the Agent enters a state, and the header and the pinned bar show the same one until the state changes. The UI never truncates a phrase: a phrase is at most 34 characters, and a longer configured phrase is dropped with a warning when the configuration loads. The byline's words are fixed.
+The header's phrase is picked at random from a configured list for the current state: `thinking`, `replying`, and `waiting.approval`, `waiting.question` or `waiting.secret`. Each waiting list falls back to a general `waiting` list, so the phrase can name what the Agent needs and match the lamp's glyph. A phrase is picked once when the Agent enters a state, and the header and the pinned bar show the same one until the state changes. When the `thinking`, `replying`, or general `waiting` list has no usable phrase, the app uses a built-in one ("Thinking…", "Replying…", "Waiting for you"), and settings warns about the empty list. The UI never truncates a phrase: a phrase is at most 30 characters, so it fits the pinned bar on a 360px phone with its glyph, and a longer configured phrase is dropped with a warning when the configuration loads. The byline's words are fixed.
 
 ### The Agent's replies
 
@@ -178,11 +180,11 @@ A slip asks the owner for something and waits for the answer. Every slip has the
 3. Detail, in `--text-base` `ink-muted`.
 4. The controls, 16px below.
 
-| Kind     | Glyph           | Heading line          | Controls                                                                                                                                                                                                                                                                                                                      |
-| -------- | --------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Approval | A diamond       | "Needs your approval" | One solid primary button and one outlined button, each named for its action.                                                                                                                                                                                                                                                  |
-| Question | A speech bubble | "Needs your answer"   | One outlined button per choice. A choice submits when tapped. A last "Something else…" button, in `action` with a pen glyph, opens a text field for a free answer. On a phone, the choices stack one per row at full width. At desktop width, they wrap in a row, and "Something else…" always starts its own row below them. |
-| Secret   | A key           | "Needs a secret"      | A labelled password field with a reveal toggle, a note on where the secret goes, and a solid "Send securely" button with a lock icon.                                                                                                                                                                                         |
+| Kind     | Glyph           | Heading line          | Controls                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------- | --------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Approval | A diamond       | "Needs your approval" | One solid primary button and one outlined button, each named for its action.                                                                                                                                                                                                                                                                                                                                                |
+| Question | A speech bubble | "Needs your answer"   | One outlined button per choice. A choice submits when tapped. A last "Something else…" button, in `action` with a pen glyph, opens a text field for a free answer, with an outlined "Send" button after it; a free answer that fails to send stays in its field. On a phone, the choices stack one per row at full width. At desktop width, they wrap in a row, and "Something else…" always starts its own row below them. |
+| Secret   | A key           | "Needs a secret"      | A labelled password field with a reveal toggle, a note on where the secret goes, and a solid "Send securely" button with a lock icon.                                                                                                                                                                                                                                                                                       |
 
 A slip has at most one solid button.
 
@@ -219,10 +221,13 @@ The composer is a `composer` capsule with `--radius-xl` corners at the bottom of
 
 While a Run is running, the composer is locked, and the sentence in the field carries the locked state:
 
+- **Thinking:** "{name} is thinking. You can send when the reply finishes."
 - **Streaming:** "{name} is replying. You can send when the reply finishes."
 - **A slip waits:** "{name} is waiting for your answer above. You can send when the reply finishes."
 
-In both, the attach button is disabled with the field, and the send button becomes a Stop button: a 44px-high pill in `action` with a 16px square glyph and the label "Stop" in `on-action`. Stop ends the Run, which then shows as a stopped reply.
+In each, the attach button is disabled with the field, and the send button becomes a Stop button: a 44px-high pill in `action` with a 16px square glyph and the label "Stop" in `on-action`. Stop ends the Run, which then shows as a stopped reply. A slip still waiting when the owner stops the Run is retired unanswered: it folds to "You stopped before answering" with its kind's glyph, above the stopped reply's fold.
+
+The owner may have the app open on more than one device. When a slip is answered on one, it folds on every other, and a popover or bottom sheet holding it closes.
 
 ## The list
 
@@ -339,7 +344,7 @@ Fields use the contract's field language: `raised`, a 1.5px `edge-control` edge,
 
 ### Saving
 
-Each section saves on its own. A section with unsaved changes shows, at its foot, a solid "Save" button and a "Discard" text action in `action`; with no changes, neither shows. A section has one solid button at most.
+Each section saves on its own. Leaving a section with unsaved changes keeps them as a draft, with no prompt: its row in the index reads "Edited, not saved" until the owner saves or discards them. A section with unsaved changes shows, at its foot, a solid "Save" button and a "Discard" text action in `action`; with no changes, neither shows. A section has one solid button at most.
 
 When a save is refused, the edit stays in its field, the field's edge becomes 2px `ink`, and a sentence led by the ringed exclamation mark under it says what is wrong, what to do, and what stays live: "The gateway doesn't serve claude-sonnet-9. Choose a model this key can use at this endpoint. Odin keeps using claude-sonnet-5-5." Saving the Model section checks the endpoint and the key variable first, and the last good model stays live until a check passes.
 
@@ -347,9 +352,9 @@ The app shows no toast for a save. How a successful save shows, and what shows w
 
 ### Status phrases
 
-A list open for editing shows one field per phrase, 44px tall to keep a long list compact, each with a 44px remove button, then an "Add a phrase" text action, then a preview line: "Preview" in `ink-muted`, then the focused phrase drawn as the status line draws it. A phrase longer than 34 characters cannot be saved: its field takes the 2px `ink` edge, and a sentence under it gives its length and the limit ("36 characters. Shorten it to 34 or fewer."). While any phrase is too long, Save is disabled on `control-off`, with a note beside it ("Shorten the long phrase to save."), and Discard stays live.
+A list open for editing shows one field per phrase, 44px tall to keep a long list compact, each with a 44px remove button, then an "Add a phrase" text action, then a preview line: "Preview" in `ink-muted`, then the focused phrase drawn as the status line draws it. A phrase longer than 30 characters cannot be saved: its field takes the 2px `ink` edge, and a sentence under it gives its length and the limit ("32 characters. Shorten it to 30 or fewer."). While any phrase is too long, Save is disabled on `control-off`, with a note beside it ("Shorten the long phrase to save."), and Discard stays live.
 
-The three waiting lists show the slip kind's lamp. A waiting list with no phrases reads "None, so it uses the general waiting phrases". The general waiting list serves every kind, so its phrases show as plain text, with no kind's glyph.
+The three waiting lists show the slip kind's lamp. A waiting list with no phrases reads "None, so it uses the general waiting phrases". The general waiting list serves every kind, so its phrases show as plain text, with no kind's glyph. A `thinking`, `replying`, or general `waiting` list with no phrases reads "None, so it uses the built-in phrase" with the ringed exclamation mark, as a warning; it can still be saved.
 
 ## Components
 
@@ -376,8 +381,9 @@ The app does not use toasts. An outcome shows in the transcript, as a fold or a 
 
 ## Accessibility
 
-- Text meets 4.5:1 against its surface. Control edges, focus rings, and state fills meet 3:1.
+- Text meets 4.5:1 against its surface. Whatever carries a control's meaning or state meets 3:1: control edges, glyphs, focus rings, and a state's edge or fill when the state rests on it alone. A quiet tone may add to a state that another cue carries: the pressed row action's fill adds to its `ink` edge, and the open row's `column` tone adds to its label's weight 600.
 - Keyboard focus shows a 2px `focus` ring with a soft `focus-halo` around it.
 - Motion (the status glyphs, the halo, and the caret) stops when the user prefers reduced motion. Each state still reads in a still frame.
 - A popover or bottom sheet takes focus when it opens, closes on Escape, and returns focus to the control that opened it.
+- When a control the owner used disappears, focus moves to the nearest survivor: after answering from a row, to that Thread's row if it stays in the list, otherwise to the next row, otherwise to the group's heading.
 - Meaning never rests on color alone: a slip's kind is its glyph and heading, and its state is its shape (open slip or fold) and its sentence.

@@ -264,7 +264,7 @@ A row in Needs you carries one action, named for what it does: "Answer" for a wa
 
 The action is a small outlined pill: 30px tall, on `raised`, with a 1.5px `edge-control` edge and its label in `--text-sm` at weight 600 in `ink`. It sits at the end of the row's second line, inset as far as the row's padding, and has a 44px by 44px hit area of its own there, clear of the label line, so it never catches a tap meant for the row. The state phrase stops short of it.
 
-- **Send again** sends a new copy of the owner's message at once, as "Send again" under a failed, cut-off, or stopped reply does, and the row moves to Working.
+- **Send again** sends a new copy of the owner's message at once, as "Send again" under a failed, cut-off, or stopped reply does. Once the server accepts it, the row moves to Working. When the server refuses it and no Run starts, the row stays in Needs you, and its second line shows the server's sentence, led by the ringed exclamation mark, in place of its state.
 - **Answer** opens the waiting slip without leaving the open Thread: in a popover at desktop width, in a bottom sheet on a phone. While the slip is showing, the pill stays pressed: `control-pressed` fill, a 1.5px `ink` edge, and the same label. Clicking or tapping outside the slip, or pressing Escape, closes it and releases the pill. Focus moves into the slip when it opens and returns to the pill when it closes.
 
 The slip inside the popover or sheet is the same slip as in the Thread, with the same anatomy, controls, and copy. Answering it closes the popover or sheet, and the Thread's transcript shows the answer as a fold.

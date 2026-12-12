@@ -1031,3 +1031,67 @@ test.each(['', 'run\r\nsplit'])(
     expect(await loadThread(threadId)).toEqual({ messages: [], activeRun: null, interrupts: null });
   },
 );
+
+test('the list follows concurrent replies and restores the selected transcript alone', async () => {
+  const first = holdNextReply();
+  const a = sseReader(
+    await postChat({
+      threadId: 'view-a',
+      runId: 'view-a1',
+      messages: [{ role: 'user', content: 'First' }],
+    }),
+  );
+  await a.until('TEXT_MESSAGE_CONTENT');
+  const second = holdNextReply('before answering');
+  const b = sseReader(
+    await postChat({
+      threadId: 'view-b',
+      runId: 'view-b1',
+      messages: [{ role: 'user', content: 'Second' }],
+    }),
+  );
+  const url = appUrl('/api/threads?threadId=view-a');
+  expect(await (await fetch(url)).json()).toMatchObject({
+    threads: expect.arrayContaining([
+      expect.objectContaining({
+        threadId: 'view-a',
+        latest: expect.objectContaining({ status: 'replying' }),
+      }),
+      expect.objectContaining({
+        threadId: 'view-b',
+        latest: expect.objectContaining({ status: 'thinking' }),
+      }),
+    ]),
+    transcript: [{ text: 'First', status: 'replying', replies: [] }],
+  });
+  first();
+  await a.rest();
+  expect(await (await fetch(url)).json()).toMatchObject({
+    transcript: [{ text: 'First', status: 'completed', replies: [replyParts.join('')] }],
+  });
+  second();
+  await b.rest();
+});
+
+test('unchanged chat reads skip the transcript until the view changes', async () => {
+  const release = holdNextReply('before answering');
+  const reader = sseReader(
+    await postChat({
+      threadId: 'view-cache',
+      runId: 'view-cache-1',
+      messages: [{ role: 'user', content: 'Wait' }],
+    }),
+  );
+  const url = appUrl('/api/threads?threadId=view-cache');
+  const thinking = await fetch(url);
+  const etag = thinking.headers.get('etag');
+  expect(etag).toBeTruthy();
+  const headers = { 'If-None-Match': etag ?? '' };
+  expect((await fetch(url, { headers })).status).toBe(304);
+  expect((await fetch(appUrl('/api/threads'), { headers })).status).toBe(200);
+  release();
+  await reader.rest();
+  const done = await fetch(url, { headers });
+  expect(done.status).toBe(200);
+  expect(await done.json()).toMatchObject({ transcript: [{ status: 'completed' }] });
+});

@@ -4,6 +4,8 @@ import { Clock, Context, Data, Effect, Layer, Option, PubSub, Result, Schema } f
 import type { Scope } from 'effect';
 import { SqlClient } from 'effect/sql';
 import type { SqlError } from 'effect/sql/SqlError';
+import { chatViewOf } from './chat-view.ts';
+import type { ChatView } from './chat-view.ts';
 import { decide } from './decider.ts';
 import type {
   AgentRecord,
@@ -61,6 +63,12 @@ export class ThreadStore extends Context.Service<
     readonly threadMessages: (
       threadId: string,
     ) => Effect.Effect<ReadonlyArray<ThreadMessage>, StoreError>;
+    readonly chatView: (
+      agentName: string,
+      selected?: string,
+    ) => Effect.Effect<ChatView, StoreError>;
+    /** Last committed event id, for cheap revalidation of an unchanged view. */
+    readonly revision: Effect.Effect<string, StoreError>;
     /** The whole log in sequence order. */
     readonly events: Effect.Effect<ReadonlyArray<StoredEvent>, StoreError>;
     /** Clears every projection and applies the whole log again. */
@@ -343,28 +351,44 @@ export const makeThreadStore = Effect.gen(function* () {
       )
       .pipe(Effect.catchTag('SqlError', (error) => Effect.fail(toStoreError(error))));
 
-  const events: Effect.Effect<ReadonlyArray<StoredEvent>, StoreError> = Effect.gen(function* () {
-    const stored = yield* rows(
-      EventRow,
-      sql`
-        SELECT sequence, event_id, stream_id, stream_version, type, version, recorded_at, payload
-        FROM events ORDER BY sequence
-      `,
+  const readEvents = (query: Effect.Effect<ReadonlyArray<unknown>, SqlError>) =>
+    Effect.gen(function* () {
+      const stored = yield* rows(EventRow, query);
+      return yield* Effect.forEach(stored, (row) =>
+        decodeStoredEvent(row).pipe(
+          Effect.map((event): StoredEvent => ({
+            sequence: row.sequence,
+            eventId: row.event_id,
+            streamId: row.stream_id,
+            streamVersion: row.stream_version,
+            recordedAt: row.recorded_at,
+            event,
+          })),
+          Effect.mapError(toStoreError),
+        ),
+      );
+    });
+
+  const events = readEvents(sql`SELECT * FROM events ORDER BY sequence`);
+
+  // A single SQLite snapshot. For other Threads, only the title and
+  // latest exchange are needed. Never load their assistant text.
+  const chatView = (name: string, selected?: string) =>
+    Effect.map(
+      readEvents(sql`
+    WITH visible AS (
+      SELECT id, 'thread:' || id AS stream,
+        (SELECT MIN(sequence) FROM messages WHERE thread_id = threads.id AND role = 'user') AS first_input,
+        (SELECT MAX(sequence) FROM messages WHERE thread_id = threads.id AND role = 'user') AS last_input
+      FROM threads WHERE agent_name = ${name}
+    )
+    SELECT e.* FROM visible v JOIN events e ON e.stream_id = v.stream
+    WHERE v.id = ${selected ?? null} OR e.sequence = v.first_input
+      OR (e.sequence >= v.last_input AND e.type != 'AssistantMessageRecorded')
+    ORDER BY e.sequence
+  `),
+      (log) => chatViewOf(log, selected),
     );
-    return yield* Effect.forEach(stored, (row) =>
-      decodeStoredEvent(row).pipe(
-        Effect.map((event): StoredEvent => ({
-          sequence: row.sequence,
-          eventId: row.event_id,
-          streamId: row.stream_id,
-          streamVersion: row.stream_version,
-          recordedAt: row.recorded_at,
-          event,
-        })),
-        Effect.mapError(toStoreError),
-      ),
-    );
-  });
 
   const rebuildProjections: Effect.Effect<void, StoreError> = sql
     .withTransaction(
@@ -401,6 +425,14 @@ export const makeThreadStore = Effect.gen(function* () {
         MessageRow,
         sql`SELECT sequence, role, text FROM messages WHERE thread_id = ${threadId} ORDER BY sequence`,
       ),
+    chatView,
+    revision: Effect.map(
+      first(
+        Schema.Struct({ event_id: Schema.String }),
+        sql`SELECT event_id FROM events ORDER BY sequence DESC LIMIT 1`,
+      ),
+      (last) => Option.getOrUndefined(last)?.event_id ?? '',
+    ),
     events,
     rebuildProjections,
     subscribe: PubSub.subscribe(committed),

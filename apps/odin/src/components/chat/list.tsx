@@ -60,19 +60,18 @@ export function ThreadList({ rows, selected, retry, busy, errors }: ListProps) {
                         <span>{row.title}</span>
                         <time dateTime={row.activityAt}>{activity(row.activityAt)}</time>
                       </span>
-                      <span className="row-status" data-action={action}>
-                        {error && action ? (
-                          <span role="alert">
-                            <Glyph entry={{ ...latest, status: 'failed' }} />
-                            {error}
-                          </span>
-                        ) : (
-                          <>
-                            <Glyph entry={latest} />
-                            {outcome(latest)}
-                          </>
-                        )}
-                      </span>
+                      {(!error || !action) && (
+                        <span className="row-status" data-action={action}>
+                          <Glyph entry={latest} />
+                          {outcome(latest)}
+                        </span>
+                      )}
+                      {error && (
+                        <span className="row-status" data-action={action} role="alert">
+                          <Glyph entry={{ ...latest, status: 'failed' }} />
+                          {error}
+                        </span>
+                      )}
                     </Link>
                     {action && (
                       <Button

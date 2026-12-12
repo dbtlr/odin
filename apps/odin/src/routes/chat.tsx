@@ -5,6 +5,7 @@ import { ThreadList } from '../components/chat/list.tsx';
 import { activeState, needsOwner, Status } from '../components/chat/status.tsx';
 import { Reply } from '../components/chat/transcript.tsx';
 import {
+  chatId,
   startMessage,
   stopReply,
   useThreads,
@@ -78,7 +79,7 @@ function Chat() {
   const latest = view?.transcript.at(-1);
   const active = activeState(latest);
   const live = useLiveReply(active ? latest?.runId : undefined, refresh);
-  const open = view?.threads.find((row) => row.threadId === selected);
+  const open = rows?.find((row) => row.threadId === selected);
   const home = selected === undefined;
   const [phone, setPhone] = useState(false);
   useEffect(() => {
@@ -148,7 +149,7 @@ function Chat() {
           await stopReply(selected, latest.runId);
         }
       } else {
-        const target = id || crypto.randomUUID();
+        const target = id || chatId();
         await startMessage(target, row?.latest.text ?? draft.trim());
         if (action === 'send') {
           setDrafts((old) => {
@@ -179,7 +180,7 @@ function Chat() {
     '--color-agent': identity.color,
     '--color-on-agent': '#FFFFFF',
   };
-  const title = open?.title ?? 'New Thread';
+  const title = open?.title ?? (home || ready ? 'New Thread' : 'Loading Thread…');
   const state = live && active === 'thinking' ? 'replying' : active;
   const status =
     state === 'replying' && latest ? { ...latest, status: 'replying' as const } : latest;
@@ -187,7 +188,7 @@ function Chat() {
     <>
       <AgentAvatar identity={identity} size={22} />
       <strong>{title}</strong>
-      <Status entry={status} />
+      <Status entry={status ?? open?.latest} />
     </>
   );
   return (
@@ -217,7 +218,7 @@ function Chat() {
       </aside>
       <div className="page" data-live={!!state}>
         {error && <Notice text={error} />}
-        {identity && view && (
+        {identity && (
           <>
             {(!home || first) && (
               <div
@@ -248,9 +249,9 @@ function Chat() {
                     <header>
                       <AgentAvatar identity={identity} size={36} />
                       <h1 ref={heading}>{title}</h1>
-                      <Status entry={status} />
+                      <Status entry={status ?? open?.latest} />
                     </header>
-                    {view.transcript.map((entry) => (
+                    {view?.transcript.map((entry) => (
                       <div className="exchange" key={entry.inputId}>
                         <p className="owner">{entry.text}</p>
                         <Reply
@@ -297,7 +298,7 @@ function Chat() {
               onDraft={updateDraft}
               onSend={() => void act('send')}
               onStop={() => void act('stop')}
-              pending={busy.has(key)}
+              pending={!ready || busy.has(key)}
               active={state}
               error={errors.get(key) || rowErrors.get(key)}
               home={home && phone}

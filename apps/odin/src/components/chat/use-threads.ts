@@ -39,6 +39,13 @@ async function checked(response: Response) {
   return response;
 }
 
+// Non-loopback HTTP pages have getRandomValues but no randomUUID.
+export function chatId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
 export async function startMessage(threadId: string, text: string) {
   const response = await checked(
     await fetch('/api/chat', {
@@ -46,8 +53,8 @@ export async function startMessage(threadId: string, text: string) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         threadId,
-        runId: crypto.randomUUID(),
-        messages: [{ id: crypto.randomUUID(), role: 'user', content: text }],
+        runId: chatId(),
+        messages: [{ id: chatId(), role: 'user', content: text }],
         tools: [],
         context: [],
         state: {},

@@ -83,7 +83,7 @@ An image the owner attaches, such as a screenshot of another tool, keeps its own
 | `--text-lg`         | 17px   | A slip's question or request, and a row's label on a phone.                                                                                                                                       |
 | `--text-xl`         | 18px   | The Agent's prose on a phone.                                                                                                                                                                     |
 | `--text-prose-wide` | 18.5px | The Agent's prose and quotations at desktop width.                                                                                                                                                |
-| `--text-title-bar`  | 16px   | The Thread title in the pinned bar on a phone.                                                                                                                                                    |
+| `--text-title-bar`  | 16px   | The Thread title in the pinned bar on a phone and in the pinned area at desktop width.                                                                                                            |
 | `--text-title`      | 20px   | The Thread title on a phone.                                                                                                                                                                      |
 | `--text-title-wide` | 24px   | The Thread title at desktop width.                                                                                                                                                                |
 
@@ -110,6 +110,8 @@ The Needs you band and the open row have square corners: they span the list's fu
 ## Layout
 
 At desktop width (1024px and wider), the window is one flat surface in two regions. The list is 340px wide at the left, on `list`. The Thread fills the rest as a plain page on `column`, with a 600px reading column centered in it, about 72 characters of prose a line. The change of tone is the only edge between the regions: no divider, backdrop, or sheet. The list is always there, so the Thread page has no back control.
+
+A Thread opens scrolled to its newest message, on desktop as on a phone. The Thread page pins a 102px area at its top on `column`, with no edge. It holds the middle of the phone's pinned bar as is (see [Inside a Thread on a phone](#inside-a-thread-on-a-phone)), centered on the reading column, with no side columns: the 22px avatar, the title, and the status line, stacked from 27px below the top so the avatar's center lines up with the avatar in the list's top bar. A 24px fade from `column` to transparent runs under it across the page's full width. While the header at the start of the transcript is on screen, the area is empty and the fade is off.
 
 On a phone, home is the list and fills the screen on `list`. Opening a Thread replaces home, and the Thread fills the screen on `column` with 22px side margins.
 

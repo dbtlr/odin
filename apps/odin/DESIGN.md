@@ -59,7 +59,7 @@ Color tokens name a role, not a hue. The current values are a provisional light 
 | `--color-on-owner-pill`   | Text in the owner's messages.                                                                                                                                                       | 4.5:1 on `owner-pill`                                          | `#2A2380`        |
 | `--color-lamp`            | The disc behind a slip kind's glyph: on a waiting slip, in a waiting row, and in the status line and byline while the Agent waits.                                                  | 3:1 on `slip`, `list` and `column`                             | `#1D1A26`        |
 | `--color-on-lamp`         | The glyph on the lamp.                                                                                                                                                              | 3:1 on `lamp`                                                  | `#FFFFFF`        |
-| `--color-count`           | The disc behind a count of Threads that need the owner.                                                                                                                             | 3:1 on `fold`                                                  | `#1D1A26`        |
+| `--color-count`           | The disc behind a count of other Threads that need the owner, beside the way back in a Thread on a phone. It is a separate role from `lamp`, which marks a slip kind.               | 3:1 on `column`                                                | `#1D1A26`        |
 | `--color-on-count`        | The number on the count disc.                                                                                                                                                       | 4.5:1 on `count`                                               | `#FFFFFF`        |
 | `--color-edge-control`    | The edge of an outlined button, a row action, a text field, and the attach button; the 1px edge and pointer of a popover; and a bottom sheet's grabber.                             | 3:1 on every surface it sits on                                | `#776F7F`        |
 | `--color-control-off`     | A disabled button's fill.                                                                                                                                                           | `ink-muted` 4.5:1                                              | `#E6DEE3`        |
@@ -77,12 +77,13 @@ An image the owner attaches, such as a screenshot of another tool, keeps its own
 
 | Token               | Size   | Use                                                                                                                                                                                               |
 | ------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--text-xs`         | 12px   | Chart labels and axes.                                                                                                                                                                            |
+| `--text-xs`         | 12px   | Chart labels and axes, and the number on the count disc, with tabular figures.                                                                                                                    |
 | `--text-sm`         | 13.5px | Meta text, captions, notes, a slip's heading line, field labels, identifier chips, and in the list: group headings, a row's state and time, row actions, the settled note, and the Settled entry. |
 | `--text-base`       | 15px   | UI text: the owner's messages, buttons, a slip's detail, folds, the composer, the Agent's name in the list's top bar, and a row's label at desktop width.                                         |
 | `--text-lg`         | 17px   | A slip's question or request, and a row's label on a phone.                                                                                                                                       |
 | `--text-xl`         | 18px   | The Agent's prose on a phone.                                                                                                                                                                     |
 | `--text-prose-wide` | 18.5px | The Agent's prose and quotations at desktop width.                                                                                                                                                |
+| `--text-title-bar`  | 16px   | The Thread title in the pinned bar on a phone.                                                                                                                                                    |
 | `--text-title`      | 20px   | The Thread title on a phone.                                                                                                                                                                      |
 | `--text-title-wide` | 24px   | The Thread title at desktop width.                                                                                                                                                                |
 
@@ -122,7 +123,7 @@ Every control has a hit area of at least 44px by 44px. A quiet control, such as 
 
 ### Header
 
-The Agent's avatar sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600. It wraps when long and is clamped to three lines with an ellipsis; the full first message stays visible as the first message below. Under the title, the status line shows the Agent's state on one line of fixed height, so the header never shifts when the state changes. See [The Agent's avatar and status](#the-agents-avatar-and-status).
+The Agent's avatar sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600. It wraps when long and is clamped to three lines with an ellipsis; the full first message stays visible as the first message below. Under the title, the status line shows the Agent's state on one line of fixed height, so the header never shifts when the state changes. See [The Agent's avatar and status](#the-agents-avatar-and-status). The header opens the transcript and scrolls with it; on a phone, a pinned bar repeats it in compact form (see [Inside a Thread on a phone](#inside-a-thread-on-a-phone)).
 
 ### The owner's messages
 
@@ -141,7 +142,7 @@ The image and its edge never change with state: nothing is drawn on or around th
 | Replying | Text is streaming.                                 | Three equal `agent` dots on a baseline, and a `replying` phrase.                                                                                                                                                                                                | The name only: the caret marks the live reply. | Breathes |
 | Waiting  | A slip waits for the owner.                        | An 18px `lamp` disc with the slip kind's 12px glyph, and a phrase for that kind, in `ink`.                                                                                                                                                                      | The lamp and "Waiting for you".                | None     |
 
-The halo shows only behind the 36px header avatar, never in the byline. The thinking and replying glyphs differ in shape, so the two states stay distinct with motion stopped.
+The halo shows only behind the 36px header avatar and the 22px avatar in a phone's pinned bar, never in the byline. The thinking and replying glyphs differ in shape, so the two states stay distinct with motion stopped.
 
 #### Status phrases
 
@@ -280,16 +281,22 @@ Below the note, the Settled entry ends the list: "Settled" in `--text-sm` at wei
 
 At desktop width, New Thread opens an empty Thread page with its composer focused. Sending opens the new Thread, titled by the message, with the Agent thinking, and its row joins Working.
 
-On a phone, the composer pinned at the bottom of home starts a new Thread: its placeholder reads "Message {name} to start a Thread", and while the owner writes, a hint above it reads "Sending starts a new Thread", led by the same pen-on-square glyph as the New Thread pill. Sending opens the new Thread. The list scrolls under the composer, which sits on `list` with no fade, shadow, or hairline. The composer's focus ring is the same on home and in a Thread.
+On a phone, the composer pinned at the bottom of home starts a new Thread: its placeholder reads "Message {name} to start a Thread", and while the owner writes, a hint above it reads "Sending starts a new Thread", led by a pen-on-square glyph. Sending opens the new Thread. The list scrolls under the composer, which sits on `list` with no fade, shadow, or hairline. The composer's focus ring is the same on home and in a Thread.
 
 With no Threads yet, home shows "Start your first Thread" at `--text-title` in `--font-prose`, the note "Write a message below, or tap a sample to draft it.", and a few outlined sample messages. A sample fills and focuses the composer; it does not send.
 
 ### Inside a Thread on a phone
 
-Above a Thread's header, on their own 44px row, sit two pills on `fold` in `ink`, with labels at weight 600: Back at the start and New Thread at the end. The settled header (avatar, title and status line, centered) follows below that row.
+A Thread opens scrolled to its newest message, so the owner reads its bottom, and the header at the start of the transcript is seen only by scrolling all the way up. A bar pinned at the top keeps the Thread and the Agent's state in view. It is a compact echo of the header, on `column`, 84px tall, below the phone's top safe area, with `column` filling the status bar's area above it. It has no edge or shadow: an 18px fade from `column` to transparent lies under it, so the transcript reads as passing beneath the bar.
 
-- **Back:** a chevron, "Threads" at `--text-base`, and a `count` disc, 22px tall and widening for more digits, with the number of Threads that need the owner. With none, it reads "Threads" alone.
-- **New Thread:** a pen-on-square glyph and "New Thread". It goes home with the composer focused and its hint showing, so starting a Thread has one path.
+The bar has three columns: 56px, the middle, and 56px, inside 6px of padding on each side, so the middle is centered on the screen. The right column stays empty.
+
+- **The middle** stacks, centered: the Agent's avatar at 22px, with the halo while a Run is live; the title on one line in `--font-prose` at `--text-title-bar` and weight 600, ending in an ellipsis, with 12px kept clear on each side; and the status line, which uses the middle's full width so the longest phrase never truncates. The status line is the header's own, with the same glyphs, phrases, and weights.
+- **The way back** is a bare chevron in `ink` at the start of the left column, 7px in, in one button at least 44px by 44px. When other Threads need the owner, a `count` disc sits 1px after the chevron inside the same button: 18px tall, widening into a pill for more digits, with the number in `on-count` at `--text-xs` weight 600 and tabular figures. It counts the other Threads in Needs you, never the open one, and above nine it reads "9+". With none, the chevron stands alone, in the same place. The button's label names the count ("Threads, 2 need you").
+
+While the header at the start of the transcript is on screen, the bar's middle is empty and the fade is off: only the way back shows, at the same place and height. The middle appears once the header's title has passed under the bar, and nothing in the bar changes size when it does.
+
+A phone's Thread has no New Thread control: the composer on home starts a Thread.
 
 ## Components
 
@@ -302,7 +309,7 @@ The app builds these parts from ui-sdk components.
 | The secret field                                                | Field, with a Password Input; its note is the Field's description    |
 | The reveal toggle                                               | Toggle, with a visible pressed state                                 |
 | The slip fold and the byline fold                               | Collapsible trigger, in two variants                                 |
-| The back and New Thread pills, and settings                     | Button                                                               |
+| The way back in a Thread on a phone, and settings               | Button                                                               |
 | Row actions, New Thread in the top bar, and Undo                | Button; a row action shows its pressed state through `aria-expanded` |
 | The slip popover at desktop width                               | Popover, with the row action as its trigger                          |
 | The bottom sheet on a phone                                     | Drawer from the bottom edge                                          |

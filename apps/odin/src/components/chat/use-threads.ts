@@ -1,12 +1,20 @@
 import type { FilingEdit } from '../../filing.ts';
-import type { ChatView } from '@odin/core';
+import type { MessageContent } from './draft-attachments.ts';
 import { fetchServerSentEvents } from '@tanstack/ai-react';
 import { Schema } from 'effect';
 import { useCallback, useEffect, useState } from 'react';
 
+const attachment = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  contentType: Schema.String,
+  size: Schema.Number,
+  url: Schema.String,
+});
 const exchange = {
   inputId: Schema.String,
   text: Schema.String,
+  attachments: Schema.Array(attachment),
   runId: Schema.String,
   startedAt: Schema.String,
   restartedAt: Schema.optional(Schema.String),
@@ -25,6 +33,7 @@ const decodeView = Schema.decodeUnknownSync(
         topicId: Schema.NullOr(Schema.String),
         pinned: Schema.Boolean,
         title: Schema.String,
+        titleFromAttachment: Schema.Boolean,
         activityAt: Schema.String,
         latest: Schema.Struct(exchange),
       }),
@@ -68,7 +77,15 @@ export async function editFiling(edit: FilingEdit) {
   return undefined;
 }
 
-export async function startMessage(threadId: string, text: string, topicId?: string) {
+export async function startMessage({
+  threadId,
+  content,
+  topicId,
+}: {
+  readonly threadId: string;
+  readonly content: MessageContent;
+  readonly topicId?: string;
+}) {
   const response = await checked(
     await fetch('/api/chat', {
       method: 'POST',
@@ -76,7 +93,7 @@ export async function startMessage(threadId: string, text: string, topicId?: str
       body: JSON.stringify({
         threadId,
         runId: chatId(),
-        messages: [{ id: chatId(), role: 'user', content: text }],
+        messages: [{ id: chatId(), role: 'user', content }],
         tools: [],
         context: [],
         state: {},
@@ -101,7 +118,7 @@ export function explanation(error: unknown) {
   return error instanceof Error ? error.message : 'Could not reach the server. Try again.';
 }
 
-interface Snapshot extends ChatView {
+interface Snapshot extends ReturnType<typeof decodeView> {
   readonly selected?: string;
 }
 export function useThreads(selected?: string) {

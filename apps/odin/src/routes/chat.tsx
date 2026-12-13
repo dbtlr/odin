@@ -9,6 +9,9 @@ import {
 import { ThemeChooser } from '../theme/chooser.tsx';
 import { useTheme } from '../theme/use-theme.ts';
 import type { ThreadSummary } from '@odin/core';
+import { OwnerMessage } from '../components/chat/attachments.tsx';
+import { draftContent, storedContent } from '../components/chat/draft-attachments.ts';
+import type { DraftAttachment } from '../components/chat/draft-attachments.ts';
 import { Button } from '@ui-sdk/react/button';
 import { Composer, Notice } from '../components/chat/composer.tsx';
 import { ThreadList } from '../components/chat/list.tsx';
@@ -121,12 +124,15 @@ function Chat() {
     return () => media.removeEventListener('change', changed);
   }, []);
   const [drafts, setDrafts] = useState(new Map<string, string>());
+  const [attached, setAttached] = useState(new Map<string, ReadonlyArray<DraftAttachment>>());
   const [errors, setErrors] = useState(new Map<string, string>());
   const [rowErrors, setRowErrors] = useState(new Map<string, string>());
   const [busy, setBusy] = useState(new Set<string>());
   const field = useRef<HTMLTextAreaElement>(null);
   const key = selected ?? '';
   const draft = drafts.get(key) ?? '';
+  const attachments = attached.get(key) ?? [];
+  const holdsDraft = (id: string) => !!drafts.get(id)?.trim() || !!attached.get(id)?.length;
   const current = useRef(selected);
   useLayoutEffect(() => {
     current.current = selected;
@@ -143,7 +149,7 @@ function Chat() {
   const hidden =
     rows?.filter((row) => row.topicId !== currentFilter && needsOwner(row.latest)).length ?? 0;
   function changeFilter(id: string | null | undefined) {
-    if (!drafts.get('')?.trim()) {
+    if (!holdsDraft('')) {
       setChoice(undefined);
     }
     setFilter(id);
@@ -194,11 +200,20 @@ function Chat() {
     setDrafts((old) => new Map(old).set(key, value));
     setErrors((old) => new Map(old).set(key, ''));
   }
+  function updateAttachments(
+    update: (old: ReadonlyArray<DraftAttachment>) => ReadonlyArray<DraftAttachment>,
+  ) {
+    if (home && choice === undefined) {
+      setChoice(destinationId);
+    }
+    setAttached((old) => new Map(old).set(key, update(old.get(key) ?? [])));
+    setErrors((old) => new Map(old).set(key, ''));
+  }
   function homePage() {
     if (home && !inSettings) {
       field.current?.focus();
     } else {
-      if (!drafts.get('')?.trim()) {
+      if (!holdsDraft('')) {
         setChoice(undefined);
       }
       void navigate({ search: {} });
@@ -224,11 +239,15 @@ function Chat() {
         if (!id && unavailable) {
           return;
         }
-        await startMessage(
-          target,
-          row?.latest.text ?? draft.trim(),
-          id ? undefined : (destinationId ?? undefined),
-        );
+        // A file still being read when Send was pressed joins the draft later; keep it.
+        const sent = new Set(attachments.map((attachment) => attachment.key));
+        await startMessage({
+          threadId: target,
+          content: row
+            ? storedContent(row.latest.text, row.latest.attachments)
+            : draftContent(draft.trim(), attachments),
+          topicId: id ? undefined : (destinationId ?? undefined),
+        });
         if (!id) {
           setChoice(undefined);
           if (filtered && destinationId !== currentFilter) {
@@ -236,10 +255,15 @@ function Chat() {
           }
         }
         if (action === 'send') {
-          setDrafts((old) => {
+          const without = <T,>(old: Map<string, T>) => {
             const next = new Map(old);
             next.delete(id);
             return next;
+          };
+          setDrafts(without);
+          setAttached((old) => {
+            const left = (old.get(id) ?? []).filter((attachment) => !sent.has(attachment.key));
+            return left.length ? new Map(old).set(id, left) : without(old);
           });
           if (!id && current.current === undefined) {
             await navigate({ search: { thread: target } });
@@ -458,7 +482,7 @@ function Chat() {
                     </header>
                     {view?.transcript.map((entry) => (
                       <div className="exchange" key={entry.inputId}>
-                        <p className="owner">{entry.text}</p>
+                        <OwnerMessage entry={entry} />
                         <Reply
                           identity={identity}
                           entry={entry}
@@ -512,6 +536,9 @@ function Chat() {
               name={identity.name}
               draft={draft}
               onDraft={updateDraft}
+              draftKey={key}
+              attachments={attachments}
+              onAttachments={updateAttachments}
               onSend={() => void act('send')}
               onStop={() => void act('stop')}
               pending={!ready || busy.has(key)}

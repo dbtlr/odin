@@ -1,0 +1,214 @@
+/* DESIGN.md, "#### Attachments" and "The owner's messages". */
+.middle-cut {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+.middle-cut > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.middle-cut > span:last-child {
+  flex: none;
+}
+.file-name {
+  font-family: var(--font-mono);
+}
+
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.chat .attach {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  background: var(--color-raised);
+  box-shadow: inset 0 0 0 1.5px var(--color-edge-control);
+  color: var(--color-ink);
+}
+.chat .attach:disabled {
+  background: var(--color-control-off);
+  box-shadow: none;
+  color: var(--color-ink-muted);
+}
+
+/* Tiles start 14px inside the capsule: its 8px padding and the tray's 6px.
+   The extra top and end room keeps the remove disc's hit area unclipped. */
+.tray {
+  display: flex;
+  gap: 10px;
+  margin: -1px 0 6px;
+  padding: 7px 7px 0 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tile {
+  position: relative;
+  flex: none;
+  height: 64px;
+  border-radius: var(--radius-sm);
+}
+.tile[data-kind='image'] {
+  width: 64px;
+}
+.tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.tile[data-kind='text'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 196px;
+  padding: 0 36px 0 11px;
+  background: var(--color-raised);
+  color: var(--color-ink-muted);
+}
+.tile svg {
+  flex: none;
+}
+.tile-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.3;
+}
+.tile-text .middle-cut {
+  font-family: var(--font-mono);
+  color: var(--color-ink);
+  /* Whole mono cells, so the ellipsis meets the extension without a gap: the
+     196px tile leaves room for 14 after its padding, glyph and gap. */
+  max-width: calc(14ch + 0.25px);
+}
+
+/* A 44px hit area centred on the 22px disc, which sits 4px in from the corner. */
+.chat .remove {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+.remove > span {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  background: var(--color-ink);
+  color: var(--color-column);
+  box-shadow: 0 0 0 2px var(--color-composer);
+}
+.chat .remove:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.remove:focus-visible > span {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.notice + .notice {
+  margin-top: 4px;
+}
+
+.owner-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.attached-images {
+  display: grid;
+  grid-template-columns: repeat(2, 146px);
+  gap: 8px;
+}
+.attached-images a {
+  display: block;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.attached-images img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.attached-images:not([data-count='1']) a {
+  height: 146px;
+}
+.attached-images > a:last-child:nth-child(odd):not(:first-child) {
+  grid-column: 2;
+}
+.attached-images[data-count='1'] {
+  display: block;
+  width: 300px;
+}
+.attached-images[data-count='1'] img {
+  height: auto;
+  max-height: 450px;
+}
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 300px;
+  max-width: 100%;
+  padding: 10px 10px 10px 10px;
+  background: var(--color-media);
+  border-radius: var(--radius-md);
+}
+.file-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-ink-muted);
+}
+.file-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  color: var(--color-ink-muted);
+}
+.file-text .file-name {
+  color: var(--color-ink);
+}
+.file-row .outline-action {
+  flex: none;
+}
+
+@media (width < 1024px) {
+  .attached-images {
+    grid-template-columns: repeat(2, 112px);
+  }
+  .attached-images:not([data-count='1']) a {
+    height: 112px;
+  }
+  .attached-images[data-count='1'] {
+    width: 232px;
+  }
+  .attached-images[data-count='1'] img {
+    max-height: 348px;
+  }
+  .file-row {
+    width: 84%;
+  }
+}

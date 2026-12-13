@@ -1,10 +1,19 @@
+import { attachmentUrl } from '../attachments.ts';
+import type { AttachmentRef } from '../attachments.ts';
 import { retryStoppedReason } from './decider.ts';
 import type { Filing, Topic } from './decider.ts';
-import type { StoredEvent } from './events.ts';
+import type { InputContent, StoredEvent } from './events.ts';
+
+/** An Attachment as the chat page shows it, with the route that reads its bytes. */
+export interface ExchangeAttachment extends AttachmentRef {
+  readonly url: string;
+}
 
 export interface Exchange {
   readonly inputId: string;
+  /** The owner's message, empty when it has only attachments. */
   readonly text: string;
+  readonly attachments: ReadonlyArray<ExchangeAttachment>;
   readonly runId: string;
   readonly startedAt: string;
   readonly restartedAt?: string;
@@ -14,7 +23,10 @@ export interface Exchange {
 }
 export interface ThreadSummary extends Filing {
   readonly threadId: string;
+  /** The first Input's text, or its first attachment's name when it has no text. */
   readonly title: string;
+  /** Whether `title` is an attachment's name. */
+  readonly titleFromAttachment: boolean;
   readonly activityAt: string;
   readonly latest: Exchange;
 }
@@ -27,6 +39,14 @@ export interface ChatView {
   readonly transcript: ReadonlyArray<TranscriptEntry>;
 }
 
+/** A Thread's title from its first Input. */
+function titleOf(input: InputContent): { title: string; titleFromAttachment: boolean } {
+  const named = input.attachments[0];
+  return input.text === '' && named !== undefined
+    ? { title: named.name, titleFromAttachment: true }
+    : { title: input.text, titleFromAttachment: false };
+}
+
 // Recovery starts another Run for the same Input. Replacing the value in
 // insertion order keeps the owner's message in place, with just one outcome.
 export function chatViewOf(
@@ -35,8 +55,8 @@ export function chatViewOf(
   topics: ReadonlyArray<Topic>,
   filings: ReadonlyMap<string, Filing>,
 ): ChatView {
-  const titles = new Map<string, string>();
-  const inputs = new Map<string, string>();
+  const titles = new Map<string, ReturnType<typeof titleOf>>();
+  const inputs = new Map<string, Pick<Exchange, 'text' | 'attachments'>>();
   const exchanges = new Map<string, Exchange>();
   const byRun = new Map<string, string>();
   const replies = new Map<string, Array<string>>();
@@ -54,9 +74,12 @@ export function chatViewOf(
     const { threadId } = event;
     if (event._tag === 'InputReceived') {
       if (!titles.has(threadId)) {
-        titles.set(threadId, event.input.text);
+        titles.set(threadId, titleOf(event.input));
       }
-      inputs.set(event.inputId, event.input.text);
+      inputs.set(event.inputId, {
+        text: event.input.text,
+        attachments: event.input.attachments.map((ref) => ({ ...ref, url: attachmentUrl(ref.id) })),
+      });
       if (threadId === selected) {
         selectedInputs.add(event.inputId);
       }
@@ -76,7 +99,7 @@ export function chatViewOf(
       const first = exchanges.get(inputId);
       latest = {
         inputId,
-        text: inputs.get(inputId)!,
+        ...inputs.get(inputId)!,
         runId,
         startedAt: recordedAt,
         status: 'thinking',
@@ -100,7 +123,7 @@ export function chatViewOf(
       topicId: filings.get(threadId)?.topicId ?? null,
       pinned: filings.get(threadId)?.pinned ?? false,
       threadId,
-      title: titles.get(threadId)!,
+      ...titles.get(threadId)!,
       activityAt: recordedAt,
       latest,
     });

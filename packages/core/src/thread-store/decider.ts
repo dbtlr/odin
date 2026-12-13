@@ -1,5 +1,6 @@
 import { Data, Result } from 'effect';
-import type { AgentSection, InputContent, OdinEvent, Principal } from './events.ts';
+import type { AttachmentRef } from '../attachments.ts';
+import type { AgentSection, OdinEvent, Principal } from './events.ts';
 
 // The decider turns a command and the state it needs into events, or a
 // rejection. It does no I/O and reads no clock: the store loads the state from
@@ -39,6 +40,20 @@ export interface InputRecord {
   readonly runId: string | undefined;
 }
 
+/**
+ * One Attachment as Receive Input carries it: new content with its bytes, or
+ * content the store already holds, named by its content id (ADR-0008).
+ */
+export type AttachmentInput =
+  | { readonly kind: 'new'; readonly ref: AttachmentRef; readonly bytes: Uint8Array }
+  | { readonly kind: 'stored'; readonly id: string; readonly name: string };
+
+/** What the store holds for one content id. */
+export interface HeldContent {
+  readonly contentType: string;
+  readonly size: number;
+}
+
 export type RunStatus = 'running' | 'completed' | 'stopped' | 'failed';
 
 export interface RunRecord {
@@ -66,6 +81,8 @@ export interface DecisionState {
   readonly threads: ReadonlyMap<string, ThreadRecord>;
   readonly inputs: ReadonlyMap<string, InputRecord>;
   readonly runs: ReadonlyMap<string, RunRecord>;
+  /** For Receive Input, the held content of each attachment it reuses. */
+  readonly heldContent: ReadonlyMap<string, HeldContent>;
 }
 
 export const emptyDecisionState: DecisionState = {
@@ -76,6 +93,7 @@ export const emptyDecisionState: DecisionState = {
   threads: new Map(),
   inputs: new Map(),
   runs: new Map(),
+  heldContent: new Map(),
 };
 
 export type Command =
@@ -129,7 +147,9 @@ export type Command =
       readonly threadId: string;
       readonly inputId: string;
       readonly principal: Principal;
-      readonly input: InputContent;
+      readonly input: { readonly kind: 'chat'; readonly text: string };
+      /** In the order the owner added them. None when omitted. */
+      readonly attachments?: ReadonlyArray<AttachmentInput>;
     }
   | {
       readonly _tag: 'StartRun';
@@ -165,6 +185,7 @@ export type RejectionRule =
   | 'ThreadOpenForAnotherAgent'
   | 'ThreadNotFound'
   | 'InputExists'
+  | 'AttachmentNotHeld'
   | 'InputNotFound'
   | 'InputInAnotherThread'
   | 'InputAlreadyStartedRun'
@@ -310,12 +331,32 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (state.inputs.has(command.inputId)) {
         return reject('InputExists', `An Input with the id ${command.inputId} already exists.`);
       }
+      const attachments = command.attachments ?? [];
+      const refs: Array<AttachmentRef> = [];
+      for (const attachment of attachments) {
+        if (attachment.kind === 'new') {
+          refs.push(attachment.ref);
+          continue;
+        }
+        const { id, name } = attachment;
+        // Content that arrives new in the same Input counts as held.
+        const held =
+          state.heldContent.get(id) ??
+          attachments.flatMap((a) => (a.kind === 'new' && a.ref.id === id ? [a.ref] : []))[0];
+        if (held === undefined) {
+          return reject(
+            'AttachmentNotHeld',
+            `${name} is no longer available to send again. Attach the file again.`,
+          );
+        }
+        refs.push({ id, name, contentType: held.contentType, size: held.size });
+      }
       return accept({
         _tag: 'InputReceived',
         threadId: command.threadId,
         inputId: command.inputId,
         principal: command.principal,
-        input: command.input,
+        input: { ...command.input, attachments: refs },
       });
     }
     case 'StartRun': {

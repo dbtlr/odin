@@ -1,17 +1,20 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { SqliteClient, SqliteMigrator } from '@effect/sql-sqlite-node';
 import { Clock, Context, Data, Effect, Layer, Option, PubSub, Result, Schema } from 'effect';
 import type { Scope } from 'effect';
 import { SqlClient } from 'effect/sql';
 import type { SqlError } from 'effect/sql/SqlError';
+import type { AttachmentRef } from '../attachments.ts';
 import { chatViewOf } from './chat-view.ts';
 import type { ChatView } from './chat-view.ts';
 import { decide } from './decider.ts';
 import type {
   AgentRecord,
+  AttachmentInput,
   Command,
   CommandRejected,
   DecisionState,
+  HeldContent,
   InputRecord,
   RunRecord,
   ThreadRecord,
@@ -35,6 +38,14 @@ export interface ThreadMessage {
   readonly sequence: number;
   readonly role: 'user' | 'assistant';
   readonly text: string;
+  /** A `user` message's attachments, in the order the owner added them. */
+  readonly attachments: ReadonlyArray<AttachmentRef>;
+}
+
+/** An attachment's stored bytes and the content type the server checked. */
+export interface AttachmentContent {
+  readonly contentType: string;
+  readonly bytes: Uint8Array;
 }
 
 /**
@@ -59,7 +70,11 @@ export class ThreadStore extends Context.Service<
     readonly runningRun: (threadId: string) => Effect.Effect<Option.Option<RunRecord>, StoreError>;
     /** Every Run that is `running`, on any Thread. */
     readonly runningRuns: Effect.Effect<ReadonlyArray<RunRecord>, StoreError>;
-    /** A Thread's messages in log order. */
+    /** One attachment's bytes by content id, when the store holds them. */
+    readonly attachmentContent: (
+      id: string,
+    ) => Effect.Effect<Option.Option<AttachmentContent>, StoreError>;
+    /** A Thread's messages in log order, with their attachment refs. */
     readonly threadMessages: (
       threadId: string,
     ) => Effect.Effect<ReadonlyArray<ThreadMessage>, StoreError>;
@@ -124,11 +139,27 @@ const RunRow = Schema.Struct({
 function toRunRecord(row: typeof RunRow.Type): RunRecord {
   return { id: row.id, threadId: row.thread_id, inputId: row.input_id, status: row.status };
 }
+const AttachmentRefs = Schema.Array(
+  Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    contentType: Schema.String,
+    size: Schema.Number,
+  }),
+);
+const encodeAttachmentRefs = Schema.encodeSync(Schema.fromJsonString(AttachmentRefs));
 const MessageRow = Schema.Struct({
   sequence: Schema.Number,
   role: Schema.Literals(['user', 'assistant']),
   text: Schema.String,
+  attachments: Schema.fromJsonString(AttachmentRefs),
 });
+const HeldContentRow = Schema.Struct({
+  id: Schema.String,
+  contentType: Schema.String,
+  size: Schema.Number,
+});
+const ContentRow = Schema.Struct({ contentType: Schema.String, bytes: Schema.Uint8Array });
 const EventRow = Schema.Struct({
   sequence: Schema.Number,
   event_id: Schema.String,
@@ -257,7 +288,23 @@ export const makeThreadStore = Effect.gen(function* () {
           runs.set(record.id, record);
         }
       }
+      // Receive Input is rejected when it reuses content the store does not hold.
+      const reused =
+        command._tag === 'ReceiveInput'
+          ? (command.attachments ?? []).flatMap((a) => (a.kind === 'stored' ? [a.id] : []))
+          : [];
+      const held = yield* Effect.forEach(reused, (id) =>
+        rows(
+          HeldContentRow,
+          sql`SELECT id, content_type AS contentType, length(bytes) AS size FROM attachment_content WHERE id = ${id}`,
+        ),
+      );
       return {
+        heldContent: new Map(
+          held
+            .flat()
+            .map(({ id, contentType, size }): [string, HeldContent] => [id, { contentType, size }]),
+        ),
         topics:
           'topicId' in command && agentName !== undefined
             ? yield* topics(agentName, command._tag === 'CreateTopic' ? command.topicId : undefined)
@@ -334,8 +381,8 @@ export const makeThreadStore = Effect.gen(function* () {
             VALUES (${event.inputId}, ${event.threadId}, ${encodePrincipal(event.principal)}, ${encodeInputContent(event.input)})
           `,
           sql`
-            INSERT INTO messages (sequence, thread_id, role, text)
-            VALUES (${sequence}, ${event.threadId}, 'user', ${event.input.text})
+            INSERT INTO messages (sequence, thread_id, role, text, attachments)
+            VALUES (${sequence}, ${event.threadId}, 'user', ${event.input.text}, ${encodeAttachmentRefs(event.input.attachments)})
           `,
         ]).pipe(Effect.asVoid);
       case 'RunStarted':
@@ -401,12 +448,40 @@ export const makeThreadStore = Effect.gen(function* () {
       return stored;
     });
 
-  /** Decides one command against the projections and records its events. Runs inside a transaction. */
+  /**
+   * Writes one attachment's new content, unless the store already holds it.
+   * The id must be the hash of the bytes, so equal bytes are stored once.
+   */
+  const storeContent = (attachment: AttachmentInput): Effect.Effect<void, StoreError> => {
+    if (attachment.kind === 'stored') {
+      return Effect.void;
+    }
+    const { ref, bytes } = attachment;
+    if (createHash('sha256').update(bytes).digest('hex') !== ref.id) {
+      return Effect.fail(
+        new StoreError({
+          message: `Thread store: the content id of ${ref.name} is not the hash of its bytes.`,
+        }),
+      );
+    }
+    return sql`
+      INSERT OR IGNORE INTO attachment_content (id, content_type, bytes)
+      VALUES (${ref.id}, ${ref.contentType}, ${bytes})
+    `.pipe(Effect.asVoid, Effect.mapError(toStoreError));
+  };
+
+  /**
+   * Decides one command against the projections and records its events, and
+   * the new attachment content Receive Input brings. Runs inside a transaction.
+   */
   const decideAndRecord = (command: Command) =>
     Effect.gen(function* () {
       const decision = decide(yield* loadState(command), command);
       if (Result.isFailure(decision)) {
         return yield* decision.failure;
+      }
+      if (command._tag === 'ReceiveInput') {
+        yield* Effect.forEach(command.attachments ?? [], storeContent, { discard: true });
       }
       return yield* Effect.forEach(decision.success, append);
     });
@@ -512,10 +587,15 @@ export const makeThreadStore = Effect.gen(function* () {
     run,
     runningRun,
     runningRuns,
+    attachmentContent: (id) =>
+      first(
+        ContentRow,
+        sql`SELECT content_type AS contentType, bytes FROM attachment_content WHERE id = ${id}`,
+      ),
     threadMessages: (threadId) =>
       rows(
         MessageRow,
-        sql`SELECT sequence, role, text FROM messages WHERE thread_id = ${threadId} ORDER BY sequence`,
+        sql`SELECT sequence, role, text, attachments FROM messages WHERE thread_id = ${threadId} ORDER BY sequence`,
       ),
     chatView,
     revision: Effect.map(

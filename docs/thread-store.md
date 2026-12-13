@@ -1,6 +1,6 @@
 # The Thread store
 
-The Thread store records Odin's Agents, Topics, Threads, filing, pins, Inputs and Runs. It lives in `@odin/core` and keeps its data in one SQLite database file. The decisions behind it are [ADR-0002](decisions/0002-odin-owns-the-thread-store.md) and [ADR-0005](decisions/0005-replayable-event-log.md).
+The Thread store records Odin's Agents, Topics, Threads, filing, pins, Inputs and Runs. It lives in `@odin/core` and keeps its data in one SQLite database file. The decisions behind it are [ADR-0002](decisions/0002-odin-owns-the-thread-store.md), [ADR-0005](decisions/0005-replayable-event-log.md) and [ADR-0008](decisions/0008-attachment-content.md).
 
 In this document an **event** is a record in the store's log. It is not an Input, and it is not a Trigger's external event. A **message** is an entry in the conversation the model sees. Its role is `user` or `assistant`, which are the model's role names; the Agent's replies have the `assistant` role.
 
@@ -8,9 +8,9 @@ In this document an **event** is a record in the store's log. It is not an Input
 
 Every change to the store is a command. The store handles a command in one SQLite transaction:
 
-1. It reads the state that the command needs from the projections.
+1. It reads the state that the command needs from the projections. For Receive Input, it also reads which reused attachment content the [content table](#attachment-content) holds.
 2. The decider, a pure function, takes that state and the command and returns either a list of events or a rejection. The decider does no I/O and reads no clock. When the command changes nothing, the list is empty.
-3. The store appends the events to the log and applies each event to the projections.
+3. The store appends the events to the log and applies each event to the projections. When the command brings new [attachment content](#attachment-content), the store writes it in the same transaction.
 
 When any step fails, the transaction rolls back and nothing is recorded. After the transaction commits, the store publishes the new events, in log order, to live subscribers.
 
@@ -28,7 +28,7 @@ A rejection is an ordinary result, not a crash. It says which rule the command b
 | Move Thread              | Thread moved, or none                                           | The Thread or destination is foreign or missing, or the source changed.                                                                                                                                    |
 | Set Thread pin           | Thread pin set, or none                                         | The Thread is foreign or missing.                                                                                                                                                                          |
 | Open Thread              | Thread opened, optionally followed by Thread moved, or none     | The Agent is unknown, the Thread belongs to a different Agent, or a requested initial Topic is foreign, missing or supplied for an existing Thread. An ordinary reopen for the same Agent records nothing. |
-| Receive Input            | Input received                                                  | The Thread does not exist, or an Input with the same id exists.                                                                                                                                            |
+| Receive Input            | Input received                                                  | The Thread does not exist, an Input with the same id exists, or the Input reuses an attachment whose content the store does not hold.                                                                      |
 | Start Run                | Run started                                                     | The Thread or the Input does not exist, the Input belongs to another Thread, the Input already started a Run, a Run with the same id exists, or the Thread already has a Run that is `running`.            |
 | Record assistant message | Assistant message recorded                                      | The Run does not exist, or it has ended.                                                                                                                                                                   |
 | Complete Run             | Run completed                                                   | The Run does not exist, or it has ended.                                                                                                                                                                   |
@@ -42,23 +42,24 @@ Record assistant message, Complete Run, Stop Run, Fail Run, and Recover Run name
 
 Each event belongs to one stream: an Agent's events to `agent:<id>`, and a Thread's events, including those of its Inputs and Runs, to `thread:<id>`.
 
-| Event (type, version)         | Stream | Payload                                                                                    |
-| ----------------------------- | ------ | ------------------------------------------------------------------------------------------ |
-| `AgentConfigured`, 1          | Agent  | The permanent key in the name field, instructions and resolved model selection.            |
-| `AgentSectionSaved`, 1        | Agent  | The stable Agent id and a complete section. Identity includes the old color.               |
-| `AgentSectionSaved`, 2        | Agent  | The same sections with color removed from Identity.                                        |
-| `TopicCreated`, 1             | Agent  | Permanent Agent id, Topic id and name.                                                     |
-| `TopicRenamed`, 1             | Agent  | Permanent Agent id, Topic id and replacement name.                                         |
-| `TopicRemoved`, 1             | Agent  | Permanent Agent id and Topic id. Returns all current members to Unfiled.                   |
-| `ThreadMoved`, 1              | Thread | Thread id and destination Topic id, or null for Unfiled.                                   |
-| `ThreadPinSet`, 1             | Thread | Thread id and pinned boolean.                                                              |
-| `ThreadOpened`, 1             | Thread | The Thread's id and its Agent's permanent key.                                             |
-| `InputReceived`, 1            | Thread | The Thread's id, the Input's id, its kind (`chat`), its Principal (`owner`), and its text. |
-| `RunStarted`, 1               | Thread | The Thread's id, the Run's id, and the id of the Input that started it.                    |
-| `AssistantMessageRecorded`, 1 | Thread | The Thread's id, the Run's id, the message's id, and its text.                             |
-| `RunCompleted`, 1             | Thread | The Thread's id and the Run's id.                                                          |
-| `RunStopped`, 1               | Thread | The Thread's id, the Run's id, and the Principal who stopped it (`owner`).                 |
-| `RunFailed`, 1                | Thread | The Thread's id, the Run's id, and a message that says why it failed.                      |
+| Event (type, version)         | Stream | Payload                                                                                                                                                        |
+| ----------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `AgentConfigured`, 1          | Agent  | The permanent key in the name field, instructions and resolved model selection.                                                                                |
+| `AgentSectionSaved`, 1        | Agent  | The stable Agent id and a complete section. Identity includes the old color.                                                                                   |
+| `AgentSectionSaved`, 2        | Agent  | The same sections with color removed from Identity.                                                                                                            |
+| `TopicCreated`, 1             | Agent  | Permanent Agent id, Topic id and name.                                                                                                                         |
+| `TopicRenamed`, 1             | Agent  | Permanent Agent id, Topic id and replacement name.                                                                                                             |
+| `TopicRemoved`, 1             | Agent  | Permanent Agent id and Topic id. Returns all current members to Unfiled.                                                                                       |
+| `ThreadMoved`, 1              | Thread | Thread id and destination Topic id, or null for Unfiled.                                                                                                       |
+| `ThreadPinSet`, 1             | Thread | Thread id and pinned boolean.                                                                                                                                  |
+| `ThreadOpened`, 1             | Thread | The Thread's id and its Agent's permanent key.                                                                                                                 |
+| `InputReceived`, 1            | Thread | The Thread's id, the Input's id, its kind (`chat`), its Principal (`owner`), and its text.                                                                     |
+| `InputReceived`, 2            | Thread | The same fields, and the Input's attachments in order, each with its content id, name, content type and size in bytes. Reading version 1 gives no attachments. |
+| `RunStarted`, 1               | Thread | The Thread's id, the Run's id, and the id of the Input that started it.                                                                                        |
+| `AssistantMessageRecorded`, 1 | Thread | The Thread's id, the Run's id, the message's id, and its text.                                                                                                 |
+| `RunCompleted`, 1             | Thread | The Thread's id and the Run's id.                                                                                                                              |
+| `RunStopped`, 1               | Thread | The Thread's id, the Run's id, and the Principal who stopped it (`owner`).                                                                                     |
+| `RunFailed`, 1                | Thread | The Thread's id, the Run's id, and a message that says why it failed.                                                                                          |
 
 The store adds an envelope to each event: a global sequence number that orders the whole log, the event's version within its stream, a unique event id, and the time it was recorded. Two writes of the same stream version fail on a unique index, so a conflicting write rolls back.
 
@@ -68,9 +69,26 @@ The log is never pruned, so every stored event must stay decodable. An event's s
 
 ## Projections
 
-The projections hold the current state that reads and the decider use: the Agents, the Threads, the Inputs, the Runs and their status, and each Thread's messages in log order. A chat Input's text is a `user` message, and an Assistant message recorded event adds the Agent's reply as an `assistant` message.
+The projections hold the current state that reads and the decider use: the Agents, the Threads, the Inputs, the Runs and their status, and each Thread's messages in log order. A chat Input's text and its attachments are a `user` message, and an Assistant message recorded event adds the Agent's reply as an `assistant` message.
 
 Every projection can be rebuilt by clearing it and applying the whole log in sequence order. The result equals the projections that the store kept live. A change to a projection's shape is a schema migration followed by a rebuild.
+
+## Attachment content
+
+An attachment's bytes are not in the log. The store keeps them in a content table in the same database file, one row per distinct content, keyed by its content id: the lowercase hexadecimal SHA-256 hash of the bytes. A row also holds the content type the server checked. The decision is [ADR-0008](decisions/0008-attachment-content.md).
+
+- Receive Input writes a row for each attachment whose content is new, in the same transaction as Input received. Content the store already holds is not written again, whichever Input or Thread named it first.
+- The content table is not a projection. Rebuilding the projections neither clears nor reads it, and the rebuilt projections name the same content ids.
+- The store never deletes a row.
+
+An attachment is accepted when it meets these rules. The server checks them before it sends any command, and the chat page checks them before it sends anything.
+
+| Kind      | Accepted when                                                                                    | Content type stored                                                    |
+| --------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| Image     | Its bytes begin as a PNG, JPEG, WebP or GIF file does, and it is at most 5 MB (5,242,880 bytes). | `image/png`, `image/jpeg`, `image/webp` or `image/gif`, from the bytes |
+| Text file | Its bytes are valid UTF-8 with no NUL character, and it is at most 200 KB (204,800 bytes).       | `text/plain; charset=utf-8`                                            |
+
+An Input carries at most four attachments. An attachment's name is the file's name without any directory: 1 to 255 Unicode code points with no control character. The name is for display only; the content type comes from the bytes, never from the name or the type the client claims. Bytes that begin as an image are an image, whatever the part's `type` says; other bytes meet the text rule or are refused. The avatar upload checks leading bytes the same way and keeps its own rules (see [configuration.md](configuration.md)).
 
 ## Topics and pins
 
@@ -126,13 +144,21 @@ The models response is `{ "models": ["claude-sonnet-5-5"] }`. To save, send `{ "
 
 ## A chat message
 
-`POST /api/chat` takes an AG-UI run input. Its `threadId` names the Thread and its `runId` names the Run. For a new Thread only, an optional nonempty `forwardedProps.topicId` string requests initial filing in the Open Thread command. Omit it for Unfiled or any continuation, including Send again. A malformed value returns 400. A rejected filing rolls back the entire first message transaction. The store, not the client, holds the Thread's history:
+`POST /api/chat` takes an AG-UI run input. Its `threadId` names the Thread and its `runId` names the Run. The newest user message is the Input. Its `content` is a string, or an array of parts: text parts, whose text is joined, and up to four attachment parts in the order the owner added them.
+
+| Attachment part | Shape                                                                                                                                                                                      |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A new image     | `{ "type": "image", "source": { "type": "data", "value": <base64>, "mimeType": <type> }, "metadata": { "name": <file name> } }`                                                            |
+| A new text file | `{ "type": "document", "source": { "type": "data", "value": <base64>, "mimeType": "text/plain" }, "metadata": { "name": <file name> } }`                                                   |
+| A stored one    | The same `type` and `metadata`, with `"source": { "type": "url", "value": "/api/attachments/<content id>" }`. Send again uses it to send an Input's attachments again without their bytes. |
+
+An Input needs text, an attachment, or both. For a new Thread only, an optional nonempty `forwardedProps.topicId` string requests initial filing in the Open Thread command. Omit it for Unfiled or any continuation, including Send again. A malformed value returns 400. A rejected filing rolls back the entire first message transaction. The store, not the client, holds the Thread's history:
 
 1. A request with a `Last-Event-ID` header is a reconnect, not a new message: see [Following a Run](#following-a-run). It records nothing.
-2. The request is checked before anything is recorded. A request with no user message, or whose `runId` is empty or contains a carriage return or a line feed, is answered with 400. A configuration problem, including a missing model key, is answered with 500 and the message that says what to fix (see [configuration.md](configuration.md)).
+2. The request is checked before anything is recorded. A request with no user message, a user message with neither text nor an attachment, or a `runId` that is empty or contains a carriage return or a line feed, is answered with 400. So is an attachment part with another shape, or one that breaks a rule in [Attachment content](#attachment-content): the `error` sentence names the rule, and the file when the rule is about one file. It uses the Agent's name, Odin in these examples: "report.pdf can't be attached. Odin takes images and text files.", "clip.png is 48 MB. Images can be up to 5 MB.", "notes.txt is 1.2 MB. Text files can be up to 200 KB.", "data.txt can't be attached. Text files must be UTF-8 text.", "A file's name can't be used. Rename it and attach it again.", "An attachment couldn't be read. Attach it again." for an image or document part that is malformed, whose data is not base64, or whose URL names no content id, "A message can hold only text, images and text files." for any other part, "A message needs text or an attachment." or "A message can carry 4 attachments." A configuration problem, including a missing model key, is answered with 500 and the message that says what to fix (see [configuration.md](configuration.md)).
 3. The server takes the saved settings for this request and records the Agent with Configure Agent using its stable id.
-4. One transaction runs three commands: Open Thread opens the Thread for that Agent the first time its id is seen, Receive Input records the newest user message in the request as a chat Input from the owner, and Start Run starts the Run. The other messages in the request are ignored. When any of the three is rejected, none of them is recorded, and the request is answered with 409 and a body that says which rule was broken. A Thread that already has a `running` Run rejects Start Run this way.
-5. The model receives the Thread's stored messages, which now end with the new Input.
+4. One transaction runs three commands: Open Thread opens the Thread for that Agent the first time its id is seen, Receive Input records the newest user message in the request as a chat Input from the owner, with its attachments, and Start Run starts the Run. The other messages in the request are ignored. When any of the three is rejected, none of them is recorded, and the request is answered with 409 and a body that says which rule was broken, such as "cliproxy.log is no longer available to send again. Attach the file again." for a stored attachment part whose content the store does not hold. A Thread that already has a `running` Run rejects Start Run this way.
+5. The model receives the Thread's stored messages, which now end with the new Input. Each `user` message with attachments becomes its text, then each text file as a text part that names it (`<attachment name="cliproxy.log">`, the file's text, `</attachment>`, with `&`, `"`, `<` and `>` in the name escaped), then each image as an image part with its bytes inline. Every later Run of the Thread, a retry at boot included, sends them the same way.
 6. The Run's stream chunks, text deltas included, go to the Run's live output and from there to the client as Server-Sent Events. Each event carries the chunk's offset in its `id` field. Deltas are not stored.
 7. When the model finishes the Run, one transaction runs Record assistant message for each of the Run's messages that has text, with its whole text, and then Complete Run. A Run that the owner stops is recorded as [Stopping a Run](#stopping-a-run) says. A Run that ends any other way records Run failed and none of its messages: when the model reports an error, the stream fails or ends before the model finishes, the Run is interrupted, or the Run's outcome cannot be recorded. When Run failed cannot be recorded either, the failure is logged and the Run stays `running` until the owner stops it ([Stopping a Run](#stopping-a-run)) or [recovery at boot](#recovery-at-boot) settles it at the next start.
 
@@ -196,7 +222,7 @@ Recovery is a step of the Odin server's own opening of the store, not of opening
 
 `GET /api/chat?threadId=<thread id>` returns a JSON snapshot for API clients. The chat page itself restores a Thread through [the live Thread list and transcript](#the-live-thread-list-and-transcript). The snapshot contains the following fields.
 
-- `messages`: the Thread's stored messages in log order, as chat messages with one text part each. A message's id is the sequence number of the event that recorded it, as a string.
+- `messages`: the Thread's stored messages in log order, as chat messages with one text part each. A `user` message with attachments also has one part per attachment, in the shape of a stored attachment part above. A message's id is the sequence number of the event that recorded it, as a string.
 - `activeRun`: `{ "runId": <id> }` for the Thread's `running` Run, or `null`. The client follows that Run as [Following a Run](#following-a-run) says.
 - `interrupts`: always `null`. Odin has no Approvals yet.
 
@@ -208,15 +234,22 @@ A Thread that does not exist answers with no messages and no `activeRun`, becaus
 
 - `topics` lists the Agent's current Topics, including empty ones. Each has `id`, `name` and opaque `revision`. Unfiled has no Topic record.
 
-- `threads` has one row per Thread with a chat Run, newest activity first by event sequence. Each row has `threadId`, `topicId` (null for Unfiled), `pinned` (boolean), `title` (first Input text), `activityAt` (when the latest Run started or ended) and `latest` (the latest exchange without reply text). The list uses the latest Input text for Send again, even when it differs from the title.
+- `threads` has one row per Thread with a chat Run, newest activity first by event sequence. Each row has `threadId`, `topicId` (null for Unfiled), `pinned` (boolean), `title` (the first Input's text, or its first attachment's name when it has no text), `titleFromAttachment` (true when `title` is an attachment's name), `activityAt` (when the latest Run started or ended) and `latest` (the latest exchange without reply text). The list uses the latest Input's text and attachments for Send again, even when they differ from the title.
 - `transcript` has one exchange per chat Input that started a Run, in Input order, for the selected Thread only. With no selection, an unknown Thread or one belonging to another Agent, this array is empty.
 
-An exchange has `inputId`, `text` (the owner's message), `runId`, `startedAt` and `status`. The transcript adds `replies`, the recorded assistant message texts in order. Times are ISO timestamps from the event envelopes. A retry replaces the first attempt for its Input and adds `restartedAt`, the time recovery recorded the first failure. The latest attempt supplies the Run id, start time and outcome.
+An exchange has `inputId`, `text` (the owner's message, empty when it has none), `attachments`, `runId`, `startedAt` and `status`. Each attachment has `id` (its content id), `name`, `contentType`, `size` in bytes and `url`, in the order the owner added them. The transcript adds `replies`, the recorded assistant message texts in order. Times are ISO timestamps from the event envelopes. A retry replaces the first attempt for its Input and adds `restartedAt`, the time recovery recorded the first failure. The latest attempt supplies the Run id, start time and outcome.
 
 - A running Run is `thinking` until its first nonempty text delta, then `replying`. This distinction lives in server memory. Partial text comes only from [following the Run](#following-a-run).
 - An ended exchange has `endedAt` and a status of `completed`, `stopped`, `failed` or `cut-off`. The last is a retry interrupted by a second restart, identified by recovery's second-interruption reason. Other failures, including a retry that cannot start, are `failed` with a `reason`. Only completed and stopped Runs have recorded replies.
 
-The page refreshes this view while open and after actions. It follows only the selected active Run, rejoining from the beginning on a switch or reload. It discards live text when the stored outcome or a replacement Run arrives. A lost connection alone never signals failure of the Run. Stop names both the Thread and its current Run. Send again submits a fresh chat Input with a new Run id on the same Thread. A refused submission keeps the draft and shows the server's explanation.
+The page refreshes this view while open and after actions. It follows only the selected active Run, rejoining from the beginning on a switch or reload. It discards live text when the stored outcome or a replacement Run arrives. A lost connection alone never signals failure of the Run. Stop names both the Thread and its current Run. Send again submits a fresh chat Input with a new Run id on the same Thread, with the same text and the same attachments as stored attachment parts. A refused submission keeps the draft and shows the server's explanation.
+
+## Reading an attachment
+
+`GET /api/attachments/<content id>` returns an attachment's bytes, so the chat page can show an image and open a file in a new tab. It records nothing and needs no model key.
+
+- A content id that is not 64 lowercase hexadecimal characters is answered with 400. A content id the store does not hold is answered with 404.
+- The response carries the stored content type, so a text file is always `text/plain; charset=utf-8` and never runs as a page, and `X-Content-Type-Options: nosniff`. Content never changes for its id, so the response may be cached for good.
 
 ## The database file
 

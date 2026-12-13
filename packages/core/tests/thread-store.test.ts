@@ -34,8 +34,8 @@ const expectedTurn = {
   thread: Option.some({ id: 't1', agentName: 'Odin' }),
   run: Option.some({ id: 'r1', threadId: 't1', inputId: 'i1', status: 'completed' }),
   messages: [
-    { sequence: 3, role: 'user', text: 'Hello?' },
-    { sequence: 5, role: 'assistant', text: 'Hello from Odin.' },
+    { sequence: 3, role: 'user', text: 'Hello?', attachments: [] },
+    { sequence: 5, role: 'assistant', text: 'Hello from Odin.', attachments: [] },
   ],
 };
 
@@ -93,7 +93,7 @@ test('a rejected command in a batch records none of the batch', async () => {
   const messages = await withStore(
     Effect.flatMap(ThreadStore, (store) => store.threadMessages('t1')),
   );
-  expect(messages).toEqual([{ sequence: 3, role: 'user', text: 'Hello?' }]);
+  expect(messages).toEqual([{ sequence: 3, role: 'user', text: 'Hello?', attachments: [] }]);
 });
 
 test('a failed projection update rolls back the events of its transaction', async () => {
@@ -216,8 +216,8 @@ test("a Thread's messages carry the sequence number of the event that recorded e
   );
 
   expect(messages).toEqual([
-    { sequence: 3, role: 'user', text: 'Hello?' },
-    { sequence: 5, role: 'assistant', text: 'Hello from Odin.' },
+    { sequence: 3, role: 'user', text: 'Hello?', attachments: [] },
+    { sequence: 5, role: 'assistant', text: 'Hello from Odin.', attachments: [] },
   ]);
 });
 
@@ -241,6 +241,7 @@ test('the list and transcript agree on a retry cut off twice and only show this 
   const latest = {
     inputId: 'i1',
     text: 'Hello?',
+    attachments: [],
     runId: 'r2',
     status: 'cut-off',
     startedAt: expect.any(String),
@@ -253,6 +254,7 @@ test('the list and transcript agree on a retry cut off twice and only show this 
       topicId: null,
       pinned: false,
       title: 'Hello?',
+      titleFromAttachment: false,
       activityAt: expect.any(String),
       latest,
     },

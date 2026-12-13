@@ -7,6 +7,7 @@ afterEach(cleanup);
 const identity = { name: 'Mira', initial: 'M', avatarUrl: undefined };
 const entry = {
   inputId: 'i',
+  attachments: [],
   runId: 'r',
   text: 'Follow-up',
   startedAt: '2026-12-12T11:00:00Z',

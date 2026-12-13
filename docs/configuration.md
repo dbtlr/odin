@@ -2,6 +2,34 @@
 
 The Odin server initializes its Agent from a JSON configuration file. The file holds no secrets: it names the environment variable that holds each secret.
 
+## Serving the built app
+
+After building, run `pnpm --filter @odin/odin start` from the repository root. This runs one Node process in `apps/odin`. It serves the built client and TanStack Start handler through `srvx`. It opens the Thread store at startup for [recovery](thread-store.md#recovery-at-boot), even when no browser connects. Run only one process per store, including development and preview servers.
+
+The built server reads these environment variables at startup. They are independent of the Agent configuration file.
+
+| Variable      | Default                           | Accepted values                                                                                                                                                          |
+| ------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ODIN_BIND`   | `127.0.0.1`                       | IPv4 loopback `127.0.0.1` or IPv6 loopback `::1`.                                                                                                                        |
+| `ODIN_PORT`   | `3000`                            | A decimal port from 1 to 65535.                                                                                                                                          |
+| `ODIN_ORIGIN` | Local HTTP origin of the listener | The HTTPS origin on the tailnet, such as `https://odin.example.ts.net`. An optional port and trailing slash are allowed. Omit credentials, paths, queries and fragments. |
+
+Unset variables take the defaults. Invalid or empty settings fail startup with the variable name. If the port is busy, stop the other listener or choose another port. The server never selects a different port on its own.
+
+### Phone access
+
+Odin has no sign-in. Keep the host trusted and restrict access to the owner at a tailnet-only HTTPS proxy on the same host. Give Odin a dedicated origin. Forward the entire site to the loopback listener over HTTP, preserve the original Host header and stream responses without buffering. Set `ODIN_ORIGIN` to the address the phone opens. The proxy handles certificates and access control. Setting the origin alone does not publish Odin or verify tailnet membership.
+
+The listener accepts only the expected Host (including a non-default port) and rejects a supplied Origin that differs from the expected origin. Without `ODIN_ORIGIN`, use the literal loopback address, such as `http://[::1]:3000` for IPv6. These checks apply to the built server. Use separate origins for development and the installed app.
+
+### Launch and offline behavior
+
+The web app manifest gives the installed app a stable identity and opens `/chat` in standalone mode. Changing the Agent's name or avatar leaves the installed Odin name and icon intact.
+
+Open chat online once to let the service worker activate. On subsequent visits it tries the network for a navigation to `/chat`, including a Thread or settings link. A network failure or a gateway response with status 502, 503 or 504 shows the offline page. **Retry** loads the same URL again. Other HTTP responses pass through. Before activation or if the browser removes site data, the browser handles connection errors.
+
+Only the generic offline page and its resources need to be available offline. The worker never saves chat pages, Threads, settings or API responses and never queues a send. API requests and live streams go straight to the network. A Run continues on the server when the phone disconnects. Reloading can still lose an unsent draft.
+
 ## Where the file is
 
 The server reads the file at the path in the `ODIN_CONFIG` environment variable. A relative path resolves against the server's working directory. When `ODIN_CONFIG` is not set, the server reads `odin.config.json` in its working directory. Under `pnpm dev`, the working directory is `apps/odin`.

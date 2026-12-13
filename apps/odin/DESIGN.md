@@ -6,6 +6,14 @@ The contract covers the window's layout, the inside of one Thread (its header, i
 
 The first working list and Thread view cover text chat. Controls appear with their features. Until attachments ship, omit the attach button. The gear opens settings. The text field starts 22px inside the capsule without the attach button.
 
+## Installed app and offline page
+
+The home-screen name **Odin** and Open loop mark identify the app. They stay fixed across Agent edits. The mark is an image with its own colors, a white speech loop and lavender dot on indigo. The maskable version scales the drawing to 88% around the center. The 16px favicon uses a 1.8px stroke and a 2px dot with clear space on both sides.
+
+When chat cannot open, center one stack on a full window of `list` with 22px side padding. The 48px mark has `--radius-sm` corners. Leave 18px before “Can’t reach Odin” in `--font-prose` at weight 600, line height 1.25 and `--text-title` on a phone or `--text-title-wide` on desktop. Here Odin names the app even when the Agent has another name.
+
+Below the title leave 7px, then “Check your connection to the tailnet, then try again.” in `--font-ui`, `--text-base`, line height 1.5 and `ink-muted`. Balance it within 246px, keeping “to the” together. Leave 22px before the sole action, **Retry**, a solid Button in `action` with `on-action` text at weight 600, 44px high with 26px side padding and `--radius-pill` corners. It reloads the requested page and works without loading chat.
+
 ## The Agent's identity
 
 The Agent's name, its avatar, and its identity color are configuration, not design. A fork of Odin changes them without touching a component. The UI never hard-codes them:

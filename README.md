@@ -9,6 +9,19 @@ Odin is a self-hosted server that hosts persistent Agents. Its first Agent opera
 - [Configuration](docs/configuration.md): the configuration file and its Agent.
 - [Thread store](docs/thread-store.md): how Odin records Agents, Threads, Inputs, Runs, and their events.
 
+## Install Odin on a phone
+
+After [setup](#development), stop the development server. From the repository root, build and start one Odin server with the configured model key in its environment.
+
+```sh
+pnpm --filter @odin/odin run build
+ODIN_ORIGIN=https://odin.example.ts.net pnpm --filter @odin/odin start
+```
+
+Replace the example origin with your dedicated, owner-only tailnet HTTPS address. [Configure the proxy and listener](docs/configuration.md#serving-the-built-app) before connecting. For a local check, omit `ODIN_ORIGIN` and open `http://127.0.0.1:3000/chat` on the same machine.
+
+On the phone, connect to the tailnet and open `/chat` at the HTTPS address. In Safari, choose **Share → Add to Home Screen** and open as a web app. In Chrome on Android, choose **Add to Home screen → Install**. The installed app opens chat in its own window. If Odin is unreachable, reconnect to the tailnet and tap **Retry**.
+
 ## Development
 
 The repository is a pnpm workspace. [Vite+](https://viteplus.dev) (`vp`) runs formatting, linting, type checks, tests, and builds.

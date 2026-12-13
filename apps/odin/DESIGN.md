@@ -2,7 +2,7 @@
 
 This is the design contract for the Odin web app. Read it before you design, build, or review any part of the UI. It uses the terms in [the glossary](../../docs/glossary.md).
 
-The contract covers the window's layout, the inside of one Thread (its header, its transcript, and its composer), the list of Threads on desktop and on a phone, and the Agent's settings. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
+The contract covers the window's layout, the inside of one Thread (its header, its transcript, and its composer), the list of Threads on desktop and on a phone, the Agent's settings, the installed app and its offline page. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
 
 The first working list and Thread view cover text chat. Controls appear with their features. Until attachments ship, omit the attach button. The gear opens settings. The text field starts 22px inside the capsule without the attach button.
 
@@ -48,7 +48,7 @@ Color tokens name a role, not a hue. The current values are a provisional light 
 | Token                     | Role                                                                                                                                                                                                                                                                                                 | Contrast it must keep                                          | Current value    |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ---------------- |
 | `--color-column`          | The Thread page, and the open Thread's row in the list.                                                                                                                                                                                                                                              | `ink` 4.5:1 or more, and `ink-muted` 4.5:1 or more             | `#FDFAF9`        |
-| `--color-list`            | The list: its region at desktop width, and home on a phone. One flat step deeper than `column`.                                                                                                                                                                                                      | `ink`, `ink-muted`, `action` 4.5:1; `lamp`, `agent` 3:1        | `#F8F3F6`        |
+| `--color-list`            | The list: its region at desktop width, home on a phone, and the entire offline page. One flat step deeper than `column`.                                                                                                                                                                             | `ink`, `ink-muted`, `action` 4.5:1; `lamp`, `agent` 3:1        | `#F8F3F6`        |
 | `--color-slip`            | A slip that waits for the owner, the "Needs you" band, and the popover or bottom sheet that holds a slip opened from a row. It is the strongest tint in the window.                                                                                                                                  | `ink`, `ink-muted` 4.5:1; `edge-control`, `focus` 3:1          | `#EBE0E8`        |
 | `--color-media`           | Media panels: an image, a chart, or a file row. Quieter than `slip`.                                                                                                                                                                                                                                 | `ink`, `ink-muted` 4.5:1; `edge-control`, `chart` 3:1          | `#F5EEF2`        |
 | `--color-fold`            | A folded slip, an opened fold's body, and a reply's details. Quieter than `slip`.                                                                                                                                                                                                                    | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1                   | `#F3ECF0`        |
@@ -93,14 +93,14 @@ An image the owner attaches, such as a screenshot of another tool, keeps its own
 | `--text-xl`         | 18px   | The Agent's prose and quotations on a phone.                                                                                                                                                                                                      |
 | `--text-prose-wide` | 18.5px | The Agent's prose and quotations at desktop width.                                                                                                                                                                                                |
 | `--text-title-bar`  | 16px   | The Thread title in the pinned bar on a phone and in the pinned area at desktop width.                                                                                                                                                            |
-| `--text-title`      | 20px   | The Thread title and a settings page's title on a phone.                                                                                                                                                                                          |
-| `--text-title-wide` | 24px   | The Thread title and a settings page's title at desktop width.                                                                                                                                                                                    |
+| `--text-title`      | 20px   | Thread, settings and offline page titles on a phone.                                                                                                                                                                                              |
+| `--text-title-wide` | 24px   | Thread, settings and offline page titles at desktop width.                                                                                                                                                                                        |
 
-| Token          | Family                                   | Use                                                                           |
-| -------------- | ---------------------------------------- | ----------------------------------------------------------------------------- |
-| `--font-prose` | Newsreader, a variable serif with italic | The Agent's prose, quotations, the Thread title, and a settings page's title. |
-| `--font-ui`    | Geist                                    | Everything else that is text.                                                 |
-| `--font-mono`  | Geist Mono                               | Identifiers, code, and file names only. Never labels.                         |
+| Token          | Family                                   | Use                                                                          |
+| -------------- | ---------------------------------------- | ---------------------------------------------------------------------------- |
+| `--font-prose` | Newsreader, a variable serif with italic | The Agent's prose, quotations, and Thread, settings and offline page titles. |
+| `--font-ui`    | Geist                                    | Everything else that is text.                                                |
+| `--font-mono`  | Geist Mono                               | Identifiers, code, and file names only. Never labels.                        |
 
 The Agent's prose sets at a line height of 1.62. UI text sets at 1.45 to 1.5. Headings in slips weigh 600. The app ships its fonts; it never falls back to system fonts by design.
 
@@ -108,7 +108,7 @@ The Agent's prose sets at a line height of 1.62. UI text sets at 1.45 to 1.5. He
 
 | Token           | Value  | Use                                                                        |
 | --------------- | ------ | -------------------------------------------------------------------------- |
-| `--radius-sm`   | 12px   | Text fields, a file's icon tile, and identifier chips.                     |
+| `--radius-sm`   | 12px   | Text fields, file icon tiles, the offline app mark and identifier chips.   |
 | `--radius-md`   | 20px   | Media panels, the owner's messages, attached images, and the slip popover. |
 | `--radius-lg`   | 24px   | Slips, an opened fold's body, and a reply's details.                       |
 | `--radius-xl`   | 30px   | The composer, and a bottom sheet's top corners.                            |

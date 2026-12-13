@@ -14,7 +14,7 @@ The built server reads these environment variables at startup. They are independ
 | `ODIN_PORT`   | `3000`                            | A decimal port from 1 to 65535.                                                                                                                                          |
 | `ODIN_ORIGIN` | Local HTTP origin of the listener | The HTTPS origin on the tailnet, such as `https://odin.example.ts.net`. An optional port and trailing slash are allowed. Omit credentials, paths, queries and fragments. |
 
-Unset variables take the defaults. Invalid or empty settings fail startup with the variable name. If the port is busy, stop the other listener or choose another port. The server never selects a different port on its own.
+Unset variables take the defaults. Invalid or empty settings fail startup with the variable name. Odin validates all three settings and binds the listener before loading the server entry. A validation or bind failure leaves the Thread store untouched. If the port is busy, stop the other listener or choose another port. The server never selects a different port on its own.
 
 ### Phone access
 

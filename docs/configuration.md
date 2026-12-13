@@ -83,7 +83,7 @@ The Odin server rejects a field that is not in this reference, so a misspelled f
 
 Choose a theme the first time you open chat in each browser. Fjord and Linden are light. Iris and Ember are dark. The choice stays in effect when the device changes appearance. Open **Settings → Theme** to switch themes or change the highlight for just one theme.
 
-Choose a color or enter `#` and six hex digits. The preview keeps the last readable highlight if the new value has too little contrast. **Discard** undoes the edit. To remove a saved override, choose **Reset to default**, then **Save**.
+Choose a color or enter `#` and six hex digits. The preview keeps the last readable highlight if the new value has too little contrast. **Discard** undoes the edit. To remove a saved override, choose **Reset to default**, then **Save** for the current theme or **Use {theme}** to switch to the theme you edited.
 
 Chat and the offline Retry page use the same preference in this site's local storage. Clearing site data removes the choice and overrides. If the browser prevents saving, chat reports it and uses the choice for the current page. The installed app's icon stays fixed. A browser may show its own launch screen before the page loads.
 

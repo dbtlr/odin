@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, expect, test, vi } from 'vite-plus/test';
 import { clock } from '../src/components/chat/status.tsx';
 import { getRouter } from '../src/router.tsx';
 import { Route } from '../src/routes/chat.tsx';
+import type { AgentSettings as Settings } from '../src/components/settings/api.ts';
 import { sampleSettings } from './settings-fixture.ts';
 
 // jsdom lacks the popover and layout parts a Select opens with (ui-sdk testing guide).
@@ -37,7 +38,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-type Settings = typeof sampleSettings;
 const stamp = '2026-12-12T10:30:00Z';
 const exchange = {
   status: 'stopped',
@@ -402,4 +402,158 @@ test('a delayed reply to an earlier save keeps a later save to another section v
   await row(/^Instructions.*Say hello/);
   await waitFor(() => expect(screen.queryByText('Saving…')).toBeNull());
   expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('Freya');
+});
+
+test('an image read must merge with name typing during the read', async () => {
+  const posts = serve({ settings: sampleSettings, models: {} });
+  const read = FileReader.prototype.readAsDataURL;
+  let finish: (() => void) | undefined;
+  vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (
+    this: FileReader,
+    file: Blob,
+  ) {
+    finish = () => read.call(this, file);
+  });
+  const user = await open('/chat?settings=identity');
+  const field = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Name' });
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const png = new File(['image'], 'face.png', { type: 'image/png' });
+  await user.upload(input, png);
+  expect(finish).toBeTypeOf('function');
+  await user.clear(field);
+  await user.type(field, 'Nova');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Save' }).disabled).toBe(true);
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(posts).toHaveLength(0);
+  expect(field.value).toBe('Nova');
+  finish?.();
+  await screen.findByText('Preview until you save.');
+  const afterRead = field.value;
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect({ afterRead, posted: posts[0]?.value }).toMatchObject({
+    afterRead: 'Nova',
+    posted: { name: 'Nova', image: expect.stringMatching(/^data:image\/png/) },
+  });
+});
+
+test('the active phrase must stay fixed when settings arrive late', async () => {
+  const { endedAt: _, ...running } = { ...exchange, status: 'thinking' };
+  const settings = {
+    ...sampleSettings,
+    phrases: { ...sampleSettings.phrases, thinking: ['Mulling'] },
+  };
+  serve({ settings, models: {}, latest: running });
+  const originalFetch = globalThis.fetch;
+  let finish: ((r: Response) => void) | undefined;
+  const settingsRequest = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+    url === '/api/agent/settings' ? settingsRequest : originalFetch(url, init),
+  );
+  await open('/chat?thread=one');
+
+  await waitFor(() => expect(header()).toContain('Thinking…'));
+  await act(async () => {
+    finish?.(Response.json(settings));
+  });
+  expect(header()).toContain('Thinking…');
+});
+
+test('discarding a stale draft must reload it even when a different section saves first', async () => {
+  const remote = {
+    ...sampleSettings,
+    instructions: 'Answer in German.',
+    revisions: { ...sampleSettings.revisions, instructions: 'b2' },
+  };
+  const renamed = {
+    ...remote,
+    identity: { ...remote.identity, name: 'Nova' },
+    revisions: { ...remote.revisions, identity: 'a2' },
+  };
+  serve({
+    settings: sampleSettings,
+    models: {},
+    save: ({ section }) =>
+      section === 'identity'
+        ? Response.json(renamed)
+        : Response.json({ error: 'Another device saved Instructions first.' }, { status: 409 }),
+  });
+  const originalFetch = globalThis.fetch;
+  let holdRead = false;
+  let requested = false;
+  let finish: ((r: Response) => void) | undefined;
+  const reloadRequest = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (url === '/api/agent/settings' && !init?.method && holdRead) {
+      requested = true;
+      return reloadRequest;
+    }
+    return originalFetch(url, init);
+  });
+  const user = await open('/chat?settings=instructions');
+  const field = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Instructions' });
+  await waitFor(() => expect(field.value).toBe('Answer briefly.'));
+  await user.type(field, ' Use lists.');
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await screen.findByRole('alert');
+  holdRead = true;
+  await user.click(screen.getByRole('button', { name: 'Discard' }));
+  await waitFor(() => expect(requested).toBe(true));
+  await user.click(await row(/^Identity/));
+  const name = await screen.findByRole('textbox', { name: 'Name' });
+  await user.clear(name);
+  await user.type(name, 'Nova');
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await row(/^Identity.*Nova/);
+  finish?.(Response.json(remote));
+  await user.click(await row(/^Instructions/));
+  const current = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Instructions' });
+  expect(current.value).toBe('Answer in German.');
+  expect((await row(/^Identity/)).textContent).toContain('Nova');
+});
+
+test('a removed provider cannot be described as in use', async () => {
+  serve({
+    settings: { ...sampleSettings, providers: ['Default'] },
+    models: { 'Fleet gateway': { error: 'Choose a provider configured on this server.' } },
+  });
+  await open('/chat?settings=model');
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toMatch(/cannot (start|run)|unavailable/i);
+});
+
+test('keyboard focus stays in the editor after a successful Save', async () => {
+  serve({ settings: sampleSettings, models: {} });
+  const user = await open('/chat?settings=instructions');
+  const field = await screen.findByRole('textbox', { name: 'Instructions' });
+  await user.type(field, ' Use lists.');
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Save' }));
+  await user.keyboard('{Enter}');
+  await screen.findByText(/^Saved at /);
+  expect(document.activeElement).toBe(field);
+});
+
+test('after settings load, phone header and pinned bar share a phrase through a Run transition', async () => {
+  const { endedAt: _, ...running } = { ...exchange, status: 'thinking' };
+  const server: Server = {
+    settings: {
+      ...sampleSettings,
+      phrases: { ...sampleSettings.phrases, thinking: ['Mulling'], replying: ['Writing'] },
+    },
+    models: {},
+    latest: running,
+  };
+  serve(server);
+  await open('/chat?thread=one', true);
+  await waitFor(() => expect(header()).toContain('Mulling'));
+  fireEvent.scroll(document.querySelector('.reading')!);
+  expect(document.querySelector('.pinned .status')?.textContent).toBe('Mulling');
+  server.latest = { ...running, status: 'replying' };
+  fireEvent.focus(window);
+  await waitFor(() => expect(header()).toContain('Writing'));
+  expect(document.querySelector('.pinned .status')?.textContent).toBe('Writing');
 });

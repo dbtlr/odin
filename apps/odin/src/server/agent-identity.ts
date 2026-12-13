@@ -17,7 +17,7 @@ export interface PageIdentity {
   readonly avatarUrl: string | undefined;
 }
 
-export function avatarUrl(saved: SavedSettings) {
+function avatarUrl(saved: SavedSettings) {
   const { image, avatar } = saved.identity;
   if (image) {
     return avatarPath + '?revision=' + encodeURIComponent(saved.revisions.identity);
@@ -28,19 +28,25 @@ export function avatarUrl(saved: SavedSettings) {
   return /^https?:/i.test(avatar) ? avatar : avatarPath;
 }
 
+export function resolveIdentity(saved: SavedSettings) {
+  return Effect.gen(function* () {
+    const { identity, warnings } = yield* resolveAgentIdentity({
+      agent: saved.identity,
+      cwd: process.cwd(),
+    });
+    for (const warning of warnings) {
+      console.error(warning);
+    }
+    const avatar = saved.identity.image ? uploadedAvatar(saved.identity.image) : identity.avatar;
+    return { ...identity, avatar, avatarUrl: avatar ? avatarUrl(saved) : undefined };
+  });
+}
+
 const savedIdentity = Effect.gen(function* () {
   const config = yield* loadConfig;
   const store = Context.get(yield* threadStoreFor(config), ThreadStore);
   const saved = yield* readSettings(store);
-  const { identity, warnings } = yield* resolveAgentIdentity({
-    agent: saved.identity,
-    cwd: process.cwd(),
-  });
-  for (const warning of warnings) {
-    console.error(warning);
-  }
-  const avatar = saved.identity.image ? uploadedAvatar(saved.identity.image) : identity.avatar;
-  return { ...identity, avatar, avatarUrl: avatar ? avatarUrl(saved) : undefined };
+  return yield* resolveIdentity(saved);
 }).pipe(
   Effect.catchTags({
     ConfigError: () => Effect.succeed(undefined),

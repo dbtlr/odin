@@ -1,7 +1,7 @@
 import { ThreadStore, staleSection } from '@odin/core';
 import type { OdinConfig } from '@odin/core';
 import { Context, Effect } from 'effect';
-import { avatarUrl } from './agent-identity.ts';
+import { resolveIdentity } from './agent-identity.ts';
 import { threadStoreFor } from './chat.ts';
 import { loadConfig } from './config.ts';
 import { listModels } from './model-list.ts';
@@ -9,10 +9,10 @@ import { readEdit, validate } from './settings-input.ts';
 import { providers, readSettings } from './settings-store.ts';
 import type { SavedSettings } from './settings-store.ts';
 
-function publicSettings(config: OdinConfig, saved: SavedSettings) {
+function publicSettings(config: OdinConfig, saved: SavedSettings, avatarUrl: string | undefined) {
   const { name, color } = saved.identity;
   return {
-    identity: { name, color, avatarUrl: avatarUrl(saved) },
+    identity: { name, color, avatarUrl },
     revisions: saved.revisions,
     instructions: saved.instructions,
     model: saved.model,
@@ -40,7 +40,9 @@ export function respondToSettings(request?: Request) {
         section,
       });
     }
-    return Response.json(publicSettings(config, yield* readSettings(store)), {
+    const current = yield* readSettings(store);
+    const { avatarUrl } = yield* resolveIdentity(current);
+    return Response.json(publicSettings(config, current, avatarUrl), {
       headers: { 'Cache-Control': 'no-store' },
     });
   }).pipe(

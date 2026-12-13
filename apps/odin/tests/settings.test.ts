@@ -352,3 +352,36 @@ test('a delayed model check cannot overwrite another save and an already stale e
   expect((await edit()).status).toBe(409);
   expect(requests).toHaveLength(count);
 });
+
+test('a removed saved provider blocks a new Run and preserves the saved model', async () => {
+  const { revisions } = await settings();
+  expect((await save('model', revisions.model, { provider: 'Gateway', model: 'm1' })).status).toBe(
+    200,
+  );
+  await app.close();
+  await start('Odin', false);
+  expect((await settings()).model).toMatchObject({ provider: 'Gateway', model: 'm1' });
+  const response = await request('/api/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      runId: 'new-run',
+      threadId: 'thread',
+      messages: [{ id: 'message', role: 'user', content: 'Hello' }],
+      tools: [],
+      context: [],
+      state: {},
+      forwardedProps: {},
+    }),
+  });
+  expect(response.status).toBe(500);
+  const body = await response.text();
+  expect(body).toContain('The saved provider Gateway is unavailable.');
+});
+
+test('surrounding spaces in a pasted identity color are ignored', async () => {
+  const { revisions } = await settings();
+  const result = await save('identity', revisions.identity, { name: 'Odin', color: ' #3B32C4 ' });
+  expect(result.status).toBe(200);
+  expect(decode(await result.json()).identity.color).toBe('#3B32C4');
+});

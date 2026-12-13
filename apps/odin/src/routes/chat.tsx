@@ -204,8 +204,7 @@ function Chat() {
   const title = open?.title ?? (home || ready ? 'New Thread' : 'Loading Thread…');
   const state = live && active === 'thinking' ? 'replying' : active;
   // One phrase per state of a Run, shared by the header and the pinned bar.
-  const phraseKey =
-    state && latest && `${latest.runId}:${state}:${settings ? 'saved' : 'built-in'}`;
+  const phraseKey = state && latest && `${latest.runId}:${state}`;
   const [picked, setPicked] = useState<{ readonly key?: string; readonly phrase?: string }>({});
   if (picked.key !== phraseKey) {
     setPicked({

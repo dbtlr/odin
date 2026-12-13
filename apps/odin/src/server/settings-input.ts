@@ -74,7 +74,8 @@ export function validate(
         return { kind: 'model', value: { provider, model, checkedAt: new Date().toISOString() } };
       }
       case 'identity': {
-        const { name, color, image } = edit.value;
+        const { name, image } = edit.value;
+        const color = edit.value.color.trim();
         if (!name.trim()) {
           return yield* new Refused({
             field: 'name',

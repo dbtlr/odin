@@ -73,22 +73,38 @@ export function useAgentSettings() {
   const [saves, setSaves] = useState<{ readonly [S in Section]?: SaveState }>({});
   const [models, setModels] = useState<ReadonlyMap<string, ModelList>>(new Map());
   const [generation, setGeneration] = useState(0);
-  // A save's response is newer than any read that started before it.
-  const saved = useRef(0);
+  const reading = useRef<FileReader | null>(null);
+  const [readingImage, setReadingImage] = useState(false);
+  useEffect(() => () => reading.current?.abort(), []);
+  const saved = useRef(new Map<Section, string>());
   const reload = useCallback(() => setGeneration((value) => value + 1), []);
   useEffect(() => {
     const controller = new AbortController();
-    const before = saved.current;
-    const current = () => !controller.signal.aborted && before === saved.current;
+    const before = new Map(saved.current);
+
     fetchSettings(controller.signal).then(
       (next) => {
-        if (current()) {
-          setSettings(next);
+        if (!controller.signal.aborted) {
+          // Keep local saves newer than this read, but refresh the other sections on Discard.
+          const changed = [...saved.current].filter(
+            ([key, revision]) => before.get(key) !== revision,
+          );
+          setSettings((latest) => {
+            if (!latest) {
+              return next;
+            }
+            const merged = { ...next, revisions: { ...next.revisions } };
+            for (const [key] of changed) {
+              Object.assign(merged, { [key]: latest[key] });
+              merged.revisions[key] = latest.revisions[key];
+            }
+            return merged;
+          });
           setLoadError(undefined);
         }
       },
       (error: unknown) => {
-        if (current()) {
+        if (!controller.signal.aborted) {
           setLoadError(
             error instanceof Error && error.message.startsWith('The server')
               ? error.message
@@ -120,7 +136,48 @@ export function useAgentSettings() {
     setSave(section, { kind: 'refused', reason: 'local', field, error });
   }
 
+  // Reading an image can outlast a keystroke or a switch to another section.
+  function chooseImage(file: File) {
+    if (!settings) {
+      return;
+    }
+    reading.current?.abort();
+    const reader = new FileReader();
+    reading.current = reader;
+    setReadingImage(true);
+    reader.onload = () => {
+      if (reading.current !== reader) {
+        return;
+      }
+      const image = String(reader.result);
+      setDrafts((old) => {
+        const base = old.identity ?? {
+          revision: settings.revisions.identity,
+          value: savedValue(settings, 'identity'),
+        };
+        return { ...old, identity: { ...base, value: { ...base.value, image } } };
+      });
+      setSave('identity', undefined);
+      reading.current = null;
+      setReadingImage(false);
+    };
+    reader.onerror = () => {
+      if (reading.current !== reader) {
+        return;
+      }
+      reading.current = null;
+      setReadingImage(false);
+      refuse('identity', 'image', 'Could not read this image. Choose another file.');
+    };
+    reader.readAsDataURL(file);
+  }
+
   function discard(section: Section) {
+    if (section === 'identity') {
+      reading.current?.abort();
+      reading.current = null;
+      setReadingImage(false);
+    }
     setDrafts((old) => ({ ...old, [section]: undefined }));
     setSave(section, undefined);
     reload();
@@ -128,7 +185,11 @@ export function useAgentSettings() {
 
   async function save<S extends Section>(section: S) {
     const draft = drafts[section];
-    if (!draft || saves[section]?.kind === 'pending') {
+    if (
+      !draft ||
+      saves[section]?.kind === 'pending' ||
+      (section === 'identity' && reading.current)
+    ) {
       return;
     }
     const problem = localProblem(section, draft.value);
@@ -139,7 +200,7 @@ export function useAgentSettings() {
     setSave(section, { kind: 'pending' });
     const outcome = await saveSection(section, draft.revision, draft.value);
     if (outcome.kind === 'saved') {
-      saved.current++;
+      saved.current.set(section, outcome.settings.revisions[section]);
       // Other sections may have committed while this response was in transit.
       const next = outcome.settings;
       setSettings((old) =>
@@ -194,6 +255,8 @@ export function useAgentSettings() {
     drafts,
     saves,
     models,
+    chooseImage,
+    readingImage,
     reload,
     edit,
     refuse,

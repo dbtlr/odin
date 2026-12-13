@@ -111,3 +111,18 @@ test('with no avatar and a bad color, the page shows the initial on the default 
   expect(html).toMatch(/--color-agent:\s*#3B32C4/);
   expect((await get('/api/agent/avatar')).status).toBe(404);
 });
+
+test('a missing seed image returns when the file is restored after setup', async () => {
+  await startWithAgent((dir) => ({ avatar: join(dir, 'later.svg') }));
+  expect(await chatPage()).toContain('data-agent-initial');
+  expect((await get('/api/agent/avatar')).status).toBe(404);
+  if (!directory) {
+    throw new Error('No test directory');
+  }
+  await writeFile(join(directory, 'later.svg'), svg);
+  await app?.close();
+  app = await createServer({ root: appRoot, logLevel: 'silent', server: { port: 0 } });
+  await app.listen();
+  expect(await chatPage()).toContain('src="/api/agent/avatar"');
+  expect(await (await get('/api/agent/avatar')).text()).toBe(svg);
+});

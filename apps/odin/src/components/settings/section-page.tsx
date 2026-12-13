@@ -11,7 +11,7 @@ import {
   SelectValue,
 } from '@ui-sdk/react/select';
 import { Textarea } from '@ui-sdk/react/textarea';
-import { useEffect } from 'react';
+import { useEffect, useRef, useLayoutEffect } from 'react';
 import type { ReactNode } from 'react';
 import { AgentAvatar } from '../agent-avatar.tsx';
 import { clock } from '../chat/status.tsx';
@@ -41,15 +41,6 @@ export function Note({
 
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const imageLimit = 1024 * 1024;
-
-function readDataUrl(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.addEventListener('load', () => resolve(String(reader.result)));
-    reader.addEventListener('error', () => reject(reader.error));
-    reader.readAsDataURL(file);
-  });
-}
 
 interface SectionProps {
   readonly state: AgentSettingsState;
@@ -86,15 +77,7 @@ function IdentitySection({ state, settings, refusal }: SectionProps) {
           onValueChange={(files) => {
             const [file] = files;
             if (file) {
-              void readDataUrl(file).then(
-                (image) => state.edit('identity', { ...value, image }),
-                () =>
-                  state.refuse(
-                    'identity',
-                    'image',
-                    'Could not read this image. Choose another file.',
-                  ),
-              );
+              state.chooseImage(file);
             }
           }}
           onReject={() =>
@@ -162,9 +145,8 @@ function ModelSection({ state, settings, refusal }: SectionProps) {
   useEffect(() => {
     void loadModels(value.provider);
   }, [loadModels, value.provider]);
-  const providers = settings.providers.includes(live.provider)
-    ? settings.providers
-    : [...settings.providers, live.provider];
+  const available = settings.providers.includes(live.provider);
+  const providers = available ? settings.providers : [...settings.providers, live.provider];
   const listed = list?.kind === 'ready' ? list.models : [];
   const unlisted = list?.kind === 'ready' && value.model !== '' && !listed.includes(value.model);
   const models = value.model && !listed.includes(value.model) ? [...listed, value.model] : listed;
@@ -184,6 +166,13 @@ function ModelSection({ state, settings, refusal }: SectionProps) {
         ) : (
           error
         )}
+      </Note>
+    );
+  } else if (!available) {
+    note = (
+      <Note kind="alert">
+        {live.provider} is unavailable. Choose a configured provider and save a listed model before
+        starting a new Run.
       </Note>
     );
   } else if (list?.kind === 'failed') {
@@ -319,7 +308,7 @@ function SaveBar({
     <div className="save-bar">
       <Button
         className="solid save"
-        disabled={!!blocked}
+        disabled={!!blocked || (section === 'identity' && state.readingImage)}
         data-agent-confirm={`Save ${sectionTitles[section]}`}
         onClick={() => void state.save(section)}
       >
@@ -367,6 +356,18 @@ interface PageProps {
 export function SectionPage({ section, state, phone, thread }: PageProps) {
   const { settings, loadError } = state;
   const save = state.saves[section];
+  const fields = useRef<HTMLFieldSetElement>(null);
+  const pending = save?.kind === 'pending';
+  const wasPending = useRef(false);
+  useLayoutEffect(() => {
+    if (wasPending.current && !pending && document.activeElement === document.body) {
+      const controls = fields.current?.querySelectorAll<HTMLElement>(
+        'input:not([type=hidden],[type=file]), textarea, button:not(:disabled)',
+      );
+      controls?.item(controls.length - 1)?.focus();
+    }
+    wasPending.current = pending;
+  }, [pending]);
   const edited = state.drafts[section] !== undefined;
   const refusal = refusalFor(save, edited);
   const unplaced =
@@ -397,7 +398,7 @@ export function SectionPage({ section, state, phone, thread }: PageProps) {
           </div>
         )}
         {props && (
-          <fieldset disabled={save?.kind === 'pending'} className="fields">
+          <fieldset ref={fields} disabled={pending} className="fields">
             {section === 'identity' && <IdentitySection {...props} />}
             {section === 'instructions' && <InstructionsSection {...props} />}
             {section === 'model' && <ModelSection {...props} />}

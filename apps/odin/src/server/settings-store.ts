@@ -46,7 +46,7 @@ export function initializeSettings(store: Store, { agent }: OdinConfig) {
     const seed: Array<AgentSection> = [
       {
         kind: 'identity',
-        value: identity.avatar && agent.avatar ? { ...initial, avatar: agent.avatar } : initial,
+        value: agent.avatar ? { ...initial, avatar: agent.avatar } : initial,
       },
       { kind: 'instructions', value: agent.instructions },
       { kind: 'model', value: { provider: 'Default', model: agent.model.model } },

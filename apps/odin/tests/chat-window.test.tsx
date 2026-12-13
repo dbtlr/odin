@@ -123,8 +123,10 @@ test('the first theme choice opens the requested Thread and survives a reload wi
   await user.keyboard('{Enter}');
   expect(iris.getAttribute('aria-pressed')).toBe('true');
   expect(agent.snapshot().map((item) => item.label)).toContain('Use Iris');
-  await user.click(screen.getByRole('button', { name: 'Use Iris' }));
+  screen.getByRole('button', { name: 'Use Iris' }).focus();
+  await user.keyboard('{Enter}');
   await screen.findByText('First answer');
+  expect(screen.getByRole('main').contains(document.activeElement)).toBe(true);
   cleanup();
   await openChat(true);
   await screen.findByText('First answer');

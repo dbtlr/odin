@@ -670,3 +670,34 @@ test('keyboard focus returns to Highlight when a theme action disappears', async
   await user.click(screen.getByRole('button', { name: 'Fjord Light' }));
   await activate('Discard');
 });
+
+test('saving a highlight keeps another theme’s update even before its storage event arrives', async () => {
+  localStorage.setItem('odin.theme', JSON.stringify({ theme: 'Fjord' }));
+  serve({ settings: sampleSettings, models: {} });
+  const user = await open('/chat?settings=theme');
+  fireEvent.input(hex(), { target: { value: '#002244' } });
+  localStorage.setItem(
+    'odin.theme',
+    JSON.stringify({ theme: 'Iris', highlights: { Iris: '#90E0CC' } }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(JSON.parse(localStorage.getItem('odin.theme') ?? 'null')).toEqual({
+    theme: 'Fjord',
+    highlights: { Iris: '#90E0CC', Fjord: '#002244' },
+  });
+});
+
+test('a failed write keeps other temporary highlights while the browser still returns old settings', async () => {
+  localStorage.setItem('odin.theme', JSON.stringify({ theme: 'Fjord' }));
+  serve({ settings: sampleSettings, models: {} });
+  const user = await open('/chat?settings=theme');
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Quota exceeded');
+  });
+  fireEvent.input(hex(), { target: { value: '#002244' } });
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await user.click(screen.getByRole('button', { name: 'Iris Dark' }));
+  await user.click(screen.getByRole('button', { name: 'Use Iris' }));
+  await user.click(screen.getByRole('button', { name: 'Fjord Light' }));
+  expect(hex().value).toBe('#002244');
+});

@@ -3,6 +3,7 @@ import { Back } from '../components/settings/glyphs.tsx';
 import { Note } from '../components/settings/section-page.tsx';
 import { Highlight } from './highlight.tsx';
 import { Button } from '@ui-sdk/react/button';
+import type { Ref } from 'react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Reply } from '../components/chat/transcript.tsx';
 import type { PageIdentity } from '../server/agent-identity.ts';
@@ -23,13 +24,14 @@ const example = {
 };
 
 interface Props {
+  readonly destination: Ref<HTMLElement>;
   readonly identity: PageIdentity | undefined;
   readonly thread?: string;
   readonly temporary: boolean;
   readonly saved: Preference | null;
-  readonly save: (value: Preference) => void;
+  readonly save: (theme: Theme, highlight?: string) => void;
 }
-export function ThemeChooser({ identity, saved, save, thread, temporary }: Props) {
+export function ThemeChooser({ destination, identity, saved, save, thread, temporary }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [theme, choose] = useState<Theme>(saved?.theme ?? 'Fjord');
   const [drafts, setDrafts] = useState<Partial<Record<Theme, { value: string; preview: string }>>>(
@@ -60,13 +62,7 @@ export function ThemeChooser({ identity, saved, save, thread, temporary }: Props
     if (!check?.valid) {
       return;
     }
-    const highlights = { ...saved?.highlights };
-    if (preview === original) {
-      delete highlights[theme];
-    } else {
-      highlights[theme] = preview;
-    }
-    save({ theme, highlights });
+    save(theme, preview === current ? undefined : preview);
     setDrafts({ ...drafts, [theme]: undefined });
     setConfirmed(true);
     input.current?.focus();
@@ -78,7 +74,7 @@ export function ThemeChooser({ identity, saved, save, thread, temporary }: Props
     setConfirmed(false);
   }
   return (
-    <main className="chat chooser">
+    <main className="chat chooser" ref={destination} tabIndex={-1}>
       <div className="theme-list">
         {saved && (
           <Link className="back-link" to="/chat" search={{ thread, settings: 'index' }}>

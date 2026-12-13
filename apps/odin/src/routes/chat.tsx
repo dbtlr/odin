@@ -80,6 +80,14 @@ function Chat() {
   const { thread: selected, settings: settingsView } = Route.useSearch();
   const navigate = Route.useNavigate();
   const appearance = useTheme(settingsView === 'theme');
+  const destination = useRef<HTMLElement>(null);
+  const choosing = useRef(false);
+  useLayoutEffect(() => {
+    if (choosing.current && appearance.saved) {
+      destination.current?.focus({ preventScroll: true });
+    }
+    choosing.current = appearance.saved === null;
+  }, [appearance.saved]);
   const agentSettings = useAgentSettings();
   const { settings, reload: reloadSettings } = agentSettings;
   const loadedIdentity = Route.useLoaderData();
@@ -229,6 +237,7 @@ function Chat() {
   if (appearance.saved === null || settingsView === 'theme') {
     return (
       <ThemeChooser
+        destination={destination}
         key={appearance.saved ? 'edit' : 'setup'}
         thread={selected}
         saved={appearance.saved ?? null}
@@ -266,6 +275,8 @@ function Chat() {
   return (
     <main
       className="chat"
+      ref={destination}
+      tabIndex={-1}
       data-home={inSettings ? undefined : home}
       data-first={!inSettings && first}
       data-settings={inSettings ? (section ? 'section' : 'index') : undefined}

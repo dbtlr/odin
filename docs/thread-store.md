@@ -40,7 +40,8 @@ Each event belongs to one stream: an Agent's events to `agent:<id>`, and a Threa
 | Event (type, version)         | Stream | Payload                                                                                    |
 | ----------------------------- | ------ | ------------------------------------------------------------------------------------------ |
 | `AgentConfigured`, 1          | Agent  | The permanent key in the name field, instructions and resolved model selection.            |
-| `AgentSectionSaved`, 1        | Agent  | The stable Agent id and one section with its complete value.                               |
+| `AgentSectionSaved`, 1        | Agent  | The stable Agent id and a complete section. Identity includes the old color.               |
+| `AgentSectionSaved`, 2        | Agent  | The same sections with color removed from Identity.                                        |
 | `ThreadOpened`, 1             | Thread | The Thread's id and its Agent's permanent key.                                             |
 | `InputReceived`, 1            | Thread | The Thread's id, the Input's id, its kind (`chat`), its Principal (`owner`), and its text. |
 | `RunStarted`, 1               | Thread | The Thread's id, the Run's id, and the id of the Input that started it.                    |
@@ -65,7 +66,9 @@ Every projection can be rebuilt by clearing it and applying the whole log in seq
 
 At the first server open without settings, one transaction records Configure Agent and seeds Identity, Instructions, Model and Status phrases with Save Agent section. The settings projection holds the latest event per section and uses its event id as the section revision. With an existing log the new projection starts empty, since no earlier event supplies a section. The initial id is the configured name, so all existing Thread ownership comparisons stay valid. Every later server open reads the four saved sections before recovery. Configure Agent records what a Run uses and never overwrites those sections.
 
-Identity contains the editable name, color and optional image (the original file or URL reference, or uploaded image data). Instructions contains text. Model contains the provider name, model id and optional check time. Status phrases contains the [six phrase lists](configuration.md#status-phrases). Each edit appends just the section being saved. The server resolves the selected provider against the current server configuration. Neither events nor browser responses include provider key values.
+New saves use `AgentSectionSaved` version 2 for every section. On read, validate version 1 with its original schema, then drop only the Identity color. The stored events, ids, section revisions and projection shape stay unchanged. Replaying an old log gives the same settings as opening it directly. A [theme](configuration.md#chat-themes) belongs to the browser and never produces an Agent event.
+
+Identity contains the editable name and optional image (the original file or URL reference, or uploaded image data). Instructions contains text. Model contains the provider name, model id and optional check time. Status phrases contains the [six phrase lists](configuration.md#status-phrases). Each edit appends just the section being saved. The server resolves the selected provider against the current server configuration. Neither events nor browser responses include provider key values.
 
 - `GET /api/agent/settings` returns the four saved sections with their revisions and the configured provider names. The browser gets a displayable avatar URL instead of a server path.
 - `GET /api/agent/models?provider=<name>` returns the model ids from a configured provider. Both this request and a Model save use the server's endpoint and key pairing.
@@ -77,7 +80,7 @@ The settings response has the following shape. The revision strings are opaque. 
 {
   "providers": ["Default", "Fleet gateway"],
   "revisions": { "identity": "a", "instructions": "b", "model": "c", "phrases": "d" },
-  "identity": { "name": "Odin", "color": "#3B32C4" },
+  "identity": { "name": "Odin" },
   "instructions": "Answer briefly.",
   "model": { "provider": "Default", "model": "claude-sonnet-5-5" },
   "phrases": {
@@ -91,7 +94,7 @@ The settings response has the following shape. The revision strings are opaque. 
 }
 ```
 
-The models response is `{ "models": ["claude-sonnet-5-5"] }`. To save, send `{ "section": "instructions", "revision": "b", "value": "Answer in German." }`. Use the matching value from the response for the other sections, omitting server-owned `checkedAt` and `avatarUrl`. To replace an image, include `image` as a base64 image data URL in the Identity value. Errors have an `error` sentence and may include the affected `field` (`name`, `color`, `image`, `instructions`, `provider`, `model` or a phrase list key).
+The models response is `{ "models": ["claude-sonnet-5-5"] }`. To save, send `{ "section": "instructions", "revision": "b", "value": "Answer in German." }`. Use the matching value from the response for the other sections, omitting server-owned `checkedAt` and `avatarUrl`. To replace an image, include `image` as a base64 image data URL in the Identity value. Errors have an `error` sentence and may include the affected `field` (`name`, `image`, `instructions`, `provider`, `model` or a phrase list key).
 
 ## A chat message
 

@@ -61,7 +61,7 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 | `agent.instructions` | non-empty text  | The Agent's instructions. Each Run sends them as the system prompt.                                            |
 | `agent.model`        | model selection | The model that the Agent's Runs call, and how the Odin server reaches it.                                      |
 | `agent.avatar`       | text            | Optional. The Agent's avatar image, as a file path or a URL. See [The Agent's identity](#the-agents-identity). |
-| `agent.color`        | text            | Optional. The Agent's identity color, as a hex color. See [The Agent's identity](#the-agents-identity).        |
+| `agent.color`        | text            | Legacy. Accepted for existing files and ignored. See [Chat themes](#chat-themes).                              |
 | `agent.phrases`      | object          | Optional initial [status phrases](#status-phrases).                                                            |
 | `providers`          | array           | Optional extra [model providers](#provider-menu).                                                              |
 | `store`              | object          | Optional. Where the Thread store keeps its data.                                                               |
@@ -75,37 +75,32 @@ On first open, including the first upgrade from a version without settings, keep
 
 From then on, use the gear in the Thread list. Each section saves independently. A saved change survives restart and takes effect without restarting the server. A running Run keeps its original model and instructions. A new Run, including a retry, uses the latest saved choices. Another device can edit a different section independently. If it has changed the same section, the server refuses the older edit. Keep a copy of any text you want to reuse, then choose **Discard** to load the current value. Drafts survive navigation within the page and disappear on reload.
 
-Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar, color or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup. See [ADR-0007](decisions/0007-agent-settings.md).
+Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup. See [ADR-0007](decisions/0007-agent-settings.md).
 
 The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored.
 
+## Chat themes
+
+Choose a theme the first time you open chat in each browser. Fjord and Linden are light. Iris and Ember are dark. The choice stays in effect when the device changes appearance. Open **Settings → Theme** to switch themes or change the highlight for just one theme.
+
+Choose a color or enter `#` and six hex digits. The preview keeps the last readable highlight if the new value has too little contrast. **Discard** undoes the edit. To remove a saved override, choose **Reset to default**, then **Save**.
+
+Chat and the offline Retry page use the same preference in this site's local storage. Clearing site data removes the choice and overrides. If the browser prevents saving, chat reports it and uses the choice for the current page. The installed app's icon stays fixed. A browser may show its own launch screen before the page loads.
+
+Older configuration files can keep `agent.color` as a string. Odin ignores it and the color in earlier Identity records. Neither sets a theme or a highlight.
+
 ## The Agent's identity
 
-The Agent's name, avatar, and color are how the chat page shows the Agent. Set their initial values in the file and edit them in Identity after setup. The chat page shows the avatar beside the Agent's name, and the color marks what belongs to the Agent.
+Set the Agent's name and optional avatar in the file before setup. Edit them in **Settings → Identity** after setup.
 
 `agent.avatar` is one of two things:
 
 - **A URL** that starts with `http://` or `https://`, in any letter case. The browser loads the image from that address, so the image's host must be reachable wherever the chat page is open.
 - **A file path.** A relative path resolves against the server's working directory, like `store.file`. The file's extension, in any letter case, must be `.svg`, `.png`, `.webp`, `.jpg`, or `.jpeg`. The server takes the image type from the extension and does not inspect the file's content, so a file whose content does not match its extension shows as a broken image. The server serves the file at `/api/agent/avatar`.
 
-When `agent.avatar` is not set, the avatar shows the first letter of the Agent's name on the Agent's color.
+Without an avatar the chat page shows the first letter of the Agent's name on the theme highlight. A malformed HTTP or HTTPS URL, an unreadable file or an unsupported extension logs a warning and falls back to the initial. An avatar value of the wrong type fails configuration.
 
-`agent.color` is a hex color: `#` and then three or six hex digits in either letter case, such as `#3B32C4`. It must be dark enough to read on the chat page's background, and white text must be readable on it:
-
-- At least 3:1 contrast against the column background, `#FDFAF9`.
-- At least 4.5:1 contrast for white text drawn on the color.
-
-When `agent.color` is not set, the Agent's color is `#3B32C4`.
-
-A bad avatar or color does not stop the Agent. The server logs a warning that names the field and what to fix, and uses the fallback: the first letter for an avatar, `#3B32C4` for a color. A value is bad when:
-
-- The avatar starts with `http://` or `https://` but is not a valid URL.
-- The avatar file does not exist, cannot be read, or has an extension other than those listed.
-- The color is not `#` and three or six hex digits, or misses either contrast floor.
-
-The field's type is still checked like any other field: an avatar or a color that is not text fails the configuration.
-
-A configured avatar path remains a reference to a server file. Keep it available across restarts. **Change image** previews an image from the device. Saving stores the uploaded image in the Identity section. Use PNG, JPEG or WebP up to 1 MiB. The browser cannot set a server file path. A refused edit keeps the existing identity. A new color must also achieve 3:1 against the list background `#F8F3F6`.
+A configured avatar path remains a reference to a server file. Keep it available across restarts. **Change image** previews an image from the device. Saving stores the uploaded image in the Identity section. Use PNG, JPEG or WebP up to 1 MiB. The browser cannot set a server file path. A refused edit keeps the existing identity.
 
 ## Status phrases
 
@@ -177,6 +172,6 @@ A request that cannot read the configuration fails, and its error says what to f
 - **No file at the path.** The error names the path, `ODIN_CONFIG`, and the example file.
 - **The file is not valid JSON, or a field is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
 
-A bad `agent.avatar` or `agent.color` value does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes.
+An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes.
 
 A Run also does not start when the key variable is not set or is empty, and the error names the variable. The file has already been read successfully by then, so fixing this one takes a restart: set the variable in the server's environment, or change `apiKeyEnv` in the file, then restart the server.

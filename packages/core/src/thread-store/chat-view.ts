@@ -36,7 +36,7 @@ export function chatViewOf(events: ReadonlyArray<StoredEvent>, selected?: string
   const rows = new Map<string, ThreadSummary>();
   const selectedInputs = new Set<string>();
   for (const { event, recordedAt } of events) {
-    if (event._tag === 'AgentConfigured' || event._tag === 'ThreadOpened') {
+    if (!('threadId' in event) || event._tag === 'ThreadOpened') {
       continue;
     }
     const { threadId } = event;

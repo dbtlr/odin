@@ -13,7 +13,14 @@ import {
   explanation,
 } from '../components/chat/use-threads.ts';
 import '../components/chat/chat.css';
-import { createFileRoute } from '@tanstack/react-router';
+import '../components/settings/settings.css';
+import { pageIdentityOf, sections } from '../components/settings/api.ts';
+import { Back, Gear } from '../components/settings/glyphs.tsx';
+import { emptyPhrases, phraseFor } from '../status-phrases.ts';
+import { SectionPage } from '../components/settings/section-page.tsx';
+import { SettingsIndex } from '../components/settings/settings-index.tsx';
+import { useAgentSettings } from '../components/settings/use-agent-settings.ts';
+import { Link, createFileRoute } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
 import { Effect, Option, Schema } from 'effect';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -22,10 +29,15 @@ import { AgentAvatar } from '../components/agent-avatar.tsx';
 import { pageIdentity } from '../server/agent-identity.ts';
 import type { PageIdentity } from '../server/agent-identity.ts';
 
-const ChatSearch = Schema.Struct({ thread: Schema.optional(Schema.NonEmptyString) });
+// `settings` opens the Agent's settings: its index on a phone, or one section.
+const ChatSearch = Schema.Struct({
+  thread: Schema.optional(Schema.NonEmptyString),
+  settings: Schema.optional(Schema.Literals(['index', ...sections])),
+});
 const decodeChatSearch = Schema.decodeUnknownOption(ChatSearch);
 
-// The Agent's name, avatar, and color (docs/configuration.md, "The Agent's identity").
+// The Agent's name, avatar, and color (docs/configuration.md, "The Agent's identity"),
+// for the first paint. The saved settings replace it once they load.
 const getAgentIdentity = createServerFn().handler(() => Effect.runPromise(pageIdentity));
 
 export const Route = createFileRoute('/chat')({
@@ -72,9 +84,18 @@ function Welcome({
   );
 }
 function Chat() {
-  const selected = Route.useSearch().thread;
+  const { thread: selected, settings: settingsView } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const identity = Route.useLoaderData();
+  const agentSettings = useAgentSettings();
+  const { settings, reload: reloadSettings } = agentSettings;
+  const loadedIdentity = Route.useLoaderData();
+  const identity = settings ? pageIdentityOf(settings) : loadedIdentity;
+  const inSettings = settingsView !== undefined;
+  useEffect(() => {
+    if (inSettings) {
+      reloadSettings();
+    }
+  }, [inSettings, reloadSettings]);
   const { view, rows, error, refresh } = useThreads(selected);
   const latest = view?.transcript.at(-1);
   const active = activeState(latest);
@@ -127,7 +148,7 @@ function Chat() {
     setErrors((old) => new Map(old).set(key, ''));
   }
   function homePage() {
-    if (home) {
+    if (home && !inSettings) {
       field.current?.focus();
     } else {
       void navigate({ search: {} });
@@ -182,28 +203,107 @@ function Chat() {
   };
   const title = open?.title ?? (home || ready ? 'New Thread' : 'Loading Thread…');
   const state = live && active === 'thinking' ? 'replying' : active;
+  // A Run can stay active while the owner reads another Thread.
+  const [picks, setPicks] = useState(
+    new Map<string, { state: 'thinking' | 'replying'; phrase: string }>(),
+  );
+  const visible = latest ?? open?.latest;
+  const visibleState = state ?? activeState(visible);
+  const picked = visible && picks.get(visible.runId);
+  if (visible && visibleState && picked?.state !== visibleState) {
+    setPicks(
+      new Map(picks).set(visible.runId, {
+        state: visibleState,
+        phrase: phraseFor(settings?.phrases ?? emptyPhrases, visibleState),
+      }),
+    );
+  }
+  useEffect(() => {
+    if (!rows) {
+      return;
+    }
+    const activeIds = new Set(
+      rows.filter((row) => activeState(row.latest)).map((row) => row.latest.runId),
+    );
+    setPicks((previous) => {
+      const remaining = new Map(previous);
+      for (const id of previous.keys()) {
+        if (!activeIds.has(id)) {
+          remaining.delete(id);
+        }
+      }
+      return remaining.size === previous.size ? previous : remaining;
+    });
+  }, [rows]);
+  const phrase = picked?.phrase;
+  const section = settingsView === 'index' ? (phone ? undefined : 'identity') : settingsView;
+  const needYou = rows?.filter((row) => needsOwner(row.latest)).length ?? 0;
+  function openSettings() {
+    void navigate({
+      search: { thread: selected, settings: phone ? 'index' : (section ?? 'identity') },
+    });
+  }
+  const gear = (
+    <Button className="gear" aria-label="Settings" data-open={inSettings} onClick={openSettings}>
+      <Gear />
+    </Button>
+  );
   const status =
     state === 'replying' && latest ? { ...latest, status: 'replying' as const } : latest;
   const header = identity && (
     <>
       <AgentAvatar identity={identity} size={22} />
       <strong>{title}</strong>
-      <Status entry={status ?? open?.latest} />
+      <Status entry={status ?? open?.latest} phrase={phrase} />
     </>
   );
   return (
-    <main className="chat" data-home={home} data-first={first} style={style}>
+    <main
+      className="chat"
+      data-home={inSettings ? undefined : home}
+      data-first={!inSettings && first}
+      data-settings={inSettings ? (section ? 'section' : 'index') : undefined}
+      style={style}
+    >
       <aside>
-        {identity && (
-          <div className="topbar">
-            <AgentAvatar identity={identity} size={24} />
-            <span>{identity.name}</span>
-            <Button className="desktop" onClick={homePage}>
-              New Thread
-            </Button>
-          </div>
+        {inSettings ? (
+          <>
+            <div className="topbar">
+              <Link
+                className="threads-link"
+                to="/chat"
+                search={{ thread: selected, settings: undefined }}
+                activeOptions={{ explicitUndefined: true }}
+                aria-label={needYou ? `Threads, ${needYou} need you` : 'Threads'}
+              >
+                <Back />
+                Threads
+                {needYou > 0 && <span className="count">{needYou > 9 ? '9+' : needYou}</span>}
+              </Link>
+              <Button className="desktop new-thread" onClick={homePage}>
+                New Thread
+              </Button>
+              {gear}
+            </div>
+            <SettingsIndex
+              state={agentSettings}
+              open={phone ? undefined : section}
+              thread={selected}
+            />
+          </>
+        ) : (
+          identity && (
+            <div className="topbar">
+              <AgentAvatar identity={identity} size={24} />
+              <span>{identity.name}</span>
+              <Button className="desktop new-thread" onClick={homePage}>
+                New Thread
+              </Button>
+              {gear}
+            </div>
+          )
         )}
-        {rows ? (
+        {inSettings ? null : rows ? (
           <ThreadList
             rows={rows}
             selected={selected}
@@ -214,11 +314,22 @@ function Chat() {
         ) : (
           !error && <p className="loading">Loading Threads…</p>
         )}
-        {first && <p className="desktop empty-list">Your Threads will appear here.</p>}
+        {!inSettings && first && (
+          <p className="desktop empty-list">Your Threads will appear here.</p>
+        )}
       </aside>
       <div className="page" data-live={!!state}>
-        {error && <Notice text={error} />}
-        {identity && (
+        {section && (
+          <SectionPage
+            key={section}
+            section={section}
+            state={agentSettings}
+            phone={phone}
+            thread={selected}
+          />
+        )}
+        {!inSettings && error && <Notice text={error} />}
+        {!inSettings && identity && (
           <>
             {(!home || first) && (
               <div
@@ -249,7 +360,7 @@ function Chat() {
                     <header>
                       <AgentAvatar identity={identity} size={36} />
                       <h1 ref={heading}>{title}</h1>
-                      <Status entry={status ?? open?.latest} />
+                      <Status entry={status ?? open?.latest} phrase={phrase} />
                     </header>
                     {view?.transcript.map((entry) => (
                       <div className="exchange" key={entry.inputId}>

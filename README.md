@@ -48,6 +48,8 @@ The repository is a pnpm workspace. [Vite+](https://viteplus.dev) (`vp`) runs fo
 
    Switching Threads leaves each Run going. Open a Thread again to follow its reply. **Stop** keeps the reply so far. **Send again** sends another copy of the last message in that Thread. Unsent drafts stay in the tab while switching Threads and disappear on reload.
 
+   Open the gear in the Thread list to edit Identity, Instructions, Model or Status phrases. The [configuration file](docs/configuration.md) supplies initial values and defines the providers the server offers. Subsequent edits live in the Thread store.
+
 Run the checks before you push:
 
 ```sh

@@ -60,7 +60,7 @@ export function resolveAgentIdentity({
   agent,
   cwd,
 }: {
-  readonly agent: AgentConfig;
+  readonly agent: Pick<AgentConfig, 'name' | 'color' | 'avatar'>;
   readonly cwd: string;
 }): Effect.Effect<ResolvedAgentIdentity> {
   return Effect.gen(function* () {
@@ -117,7 +117,7 @@ function resolveAvatar(value: string, cwd: string): Effect.Effect<Checked<AgentA
   );
 }
 
-function checkColor(value: string): Checked<string> {
+export function checkColor(value: string): Checked<string> {
   if (!/^#(?:[\dA-Fa-f]{3}|[\dA-Fa-f]{6})$/.test(value)) {
     return warning(
       `agent.color must be a hex color of three or six digits, such as ${defaultAgentColor}: ${JSON.stringify(value)}. Using ${defaultAgentColor} instead.`,

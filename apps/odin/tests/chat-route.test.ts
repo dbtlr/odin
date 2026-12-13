@@ -1095,3 +1095,54 @@ test('unchanged chat reads skip the transcript until the view changes', async ()
   expect(done.status).toBe(200);
   expect(await done.json()).toMatchObject({ transcript: [{ status: 'completed' }] });
 });
+
+test('saving instructions during a reply changes only the next Run', async () => {
+  const url = appUrl('/api/agent/settings');
+  const readRevision = Schema.decodeUnknownSync(
+    Schema.Struct({
+      revisions: Schema.Struct({ instructions: Schema.String }),
+    }),
+  );
+  async function setInstructions(value: string) {
+    const current = readRevision(await (await fetch(url)).json());
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        section: 'instructions',
+        revision: current.revisions.instructions,
+        value,
+      }),
+    });
+    expect(response.status).toBe(200);
+  }
+  const release = holdNextReply();
+  const start = modelRequests.length;
+  const live = sseReader(
+    await postChat({
+      threadId: 'old-settings',
+      runId: 'before-save',
+      messages: [{ role: 'user', content: 'First.' }],
+    }),
+  );
+  const first = await live.until('TEXT_MESSAGE_CONTENT');
+  try {
+    await setInstructions('Give examples.');
+    const next = await postChat({
+      threadId: 'new-settings',
+      runId: 'after-save',
+      messages: [{ role: 'user', content: 'Second.' }],
+    });
+    expect(await next.text()).toContain('RUN_FINISHED');
+    expect(modelRequests.slice(start).map((request) => request.body.messages[0]?.content)).toEqual([
+      instructions,
+      'Give examples.',
+    ]);
+    expect((await loadThread('old-settings')).activeRun?.runId).toBe('before-save');
+    release();
+    expect(deltasOf([...first, ...(await live.rest())])).toEqual(replyParts);
+  } finally {
+    release();
+    await setInstructions(instructions);
+  }
+});

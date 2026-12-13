@@ -14,6 +14,8 @@ import { Route as ChatRouteImport } from './routes/chat'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
 import { Route as ApiThreadsRouteImport } from './routes/api/threads'
 import { Route as ApiAgentAvatarRouteImport } from './routes/api/agent.avatar'
+import { Route as ApiAgentModelsRouteImport } from './routes/api/agent.models'
+import { Route as ApiAgentSettingsRouteImport } from './routes/api/agent.settings'
 import { Route as ApiChatCancelRouteImport } from './routes/api/chat.cancel'
 
 const IndexRoute = IndexRouteImport.update({
@@ -41,6 +43,16 @@ const ApiAgentAvatarRoute = ApiAgentAvatarRouteImport.update({
   path: '/api/agent/avatar',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiAgentModelsRoute = ApiAgentModelsRouteImport.update({
+  id: '/api/agent/models',
+  path: '/api/agent/models',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAgentSettingsRoute = ApiAgentSettingsRouteImport.update({
+  id: '/api/agent/settings',
+  path: '/api/agent/settings',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiChatCancelRoute = ApiChatCancelRouteImport.update({
   id: '/cancel',
   path: '/cancel',
@@ -53,6 +65,8 @@ export interface FileRoutesByFullPath {
   '/api/chat': typeof ApiChatRouteWithChildren
   '/api/threads': typeof ApiThreadsRoute
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
+  '/api/agent/models': typeof ApiAgentModelsRoute
+  '/api/agent/settings': typeof ApiAgentSettingsRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
 }
 export interface FileRoutesByTo {
@@ -61,6 +75,8 @@ export interface FileRoutesByTo {
   '/api/chat': typeof ApiChatRouteWithChildren
   '/api/threads': typeof ApiThreadsRoute
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
+  '/api/agent/models': typeof ApiAgentModelsRoute
+  '/api/agent/settings': typeof ApiAgentSettingsRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
 }
 export interface FileRoutesById {
@@ -70,6 +86,8 @@ export interface FileRoutesById {
   '/api/chat': typeof ApiChatRouteWithChildren
   '/api/threads': typeof ApiThreadsRoute
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
+  '/api/agent/models': typeof ApiAgentModelsRoute
+  '/api/agent/settings': typeof ApiAgentSettingsRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
 }
 export interface FileRouteTypes {
@@ -80,6 +98,8 @@ export interface FileRouteTypes {
     | '/api/chat'
     | '/api/threads'
     | '/api/agent/avatar'
+    | '/api/agent/models'
+    | '/api/agent/settings'
     | '/api/chat/cancel'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -88,6 +108,8 @@ export interface FileRouteTypes {
     | '/api/chat'
     | '/api/threads'
     | '/api/agent/avatar'
+    | '/api/agent/models'
+    | '/api/agent/settings'
     | '/api/chat/cancel'
   id:
     | '__root__'
@@ -96,6 +118,8 @@ export interface FileRouteTypes {
     | '/api/chat'
     | '/api/threads'
     | '/api/agent/avatar'
+    | '/api/agent/models'
+    | '/api/agent/settings'
     | '/api/chat/cancel'
   fileRoutesById: FileRoutesById
 }
@@ -105,6 +129,8 @@ export interface RootRouteChildren {
   ApiChatRoute: typeof ApiChatRouteWithChildren
   ApiThreadsRoute: typeof ApiThreadsRoute
   ApiAgentAvatarRoute: typeof ApiAgentAvatarRoute
+  ApiAgentModelsRoute: typeof ApiAgentModelsRoute
+  ApiAgentSettingsRoute: typeof ApiAgentSettingsRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -144,6 +170,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAgentAvatarRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/agent/models': {
+      id: '/api/agent/models'
+      path: '/api/agent/models'
+      fullPath: '/api/agent/models'
+      preLoaderRoute: typeof ApiAgentModelsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/agent/settings': {
+      id: '/api/agent/settings'
+      path: '/api/agent/settings'
+      fullPath: '/api/agent/settings'
+      preLoaderRoute: typeof ApiAgentSettingsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/chat/cancel': {
       id: '/api/chat/cancel'
       path: '/cancel'
@@ -171,6 +211,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiChatRoute: ApiChatRouteWithChildren,
   ApiThreadsRoute: ApiThreadsRoute,
   ApiAgentAvatarRoute: ApiAgentAvatarRoute,
+  ApiAgentModelsRoute: ApiAgentModelsRoute,
+  ApiAgentSettingsRoute: ApiAgentSettingsRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

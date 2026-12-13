@@ -32,7 +32,7 @@ function snapshot(status: string = 'stopped') {
   ];
   return Response.json({ threads, transcript: [{ ...latest, replies: ['First answer'] }] });
 }
-function openChat() {
+async function openChat() {
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},
@@ -49,6 +49,8 @@ function openChat() {
     avatarUrl: undefined,
   });
   Object.assign(router.routeTree.options, { shellComponent: undefined });
+  // Load the lazy route first, so a cold start doesn't spend findByRole's timeout.
+  await router.load();
   render(<RouterProvider router={router} />);
   return userEvent.setup();
 }
@@ -57,7 +59,7 @@ test('switching keeps navigation and a locked composer while the new transcript 
   vi.stubGlobal('fetch', async (url: string) =>
     url.includes('threadId=two') ? pending : snapshot(),
   );
-  const user = openChat();
+  const user = await openChat();
   await user.click(await screen.findByRole('link', { name: /Second question/ }));
   await waitFor(() => expect(screen.queryByText('First answer')).toBeNull());
   expect(screen.getByRole('heading', { name: 'Second question' })).toBeTruthy();
@@ -75,7 +77,7 @@ test('a retry refusal stays visible after another tab moves its row to Working',
     }
     return snapshot(raced ? 'thinking' : 'stopped');
   });
-  const user = openChat();
+  const user = await openChat();
   await user.click(await screen.findByRole('button', { name: 'Send again in Second question' }));
   await screen.findByRole('heading', { name: 'Working' });
   expect(screen.getByRole('alert').textContent).toContain(refusal);
@@ -92,7 +94,7 @@ test('a browser without randomUUID submits the first message with client ids', a
     }
     return snapshot();
   });
-  const user = openChat();
+  const user = await openChat();
   await screen.findByText('First answer');
   await user.click(screen.getByRole('button', { name: 'New Thread' }));
   await waitFor(() =>

@@ -3,6 +3,7 @@ export {
   ConfigError,
   ModelSelection,
   OdinConfig,
+  PhraseLists,
   OpenAICompatibleModel,
   configLoader,
   configPath,
@@ -13,6 +14,7 @@ export {
   storeFilePath,
 } from './agent-config.ts';
 export {
+  checkColor,
   contrastRatio,
   defaultAgentColor,
   resolveAgentIdentity,
@@ -25,6 +27,7 @@ export { startRun, type RunMessages } from './run.ts';
 export { serverStatus, type ServerStatus } from './server-status.ts';
 export {
   CommandRejected,
+  staleSection,
   decide,
   type AgentRecord,
   type Command,
@@ -52,3 +55,4 @@ export type {
   ThreadSummary,
   TranscriptEntry,
 } from './thread-store/chat-view.ts';
+export type { AgentSection } from './thread-store/events.ts';

@@ -21,6 +21,7 @@ A rejection is an ordinary result, not a crash. It says which rule the command b
 | Command                  | Events                                                          | Rejected when                                                                                                                                                                                   |
 | ------------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Configure Agent          | Agent configured, or none                                       | Never. It records nothing when the stored Agent already has the same instructions and model.                                                                                                    |
+| Save Agent section       | Agent section saved                                             | The Agent does not exist, the section revision is stale or the id differs from the hosted Agent.                                                                                                |
 | Open Thread              | Thread opened, or none                                          | The Agent does not exist, or the Thread is already open for a different Agent. Opening it again for its own Agent records nothing.                                                              |
 | Receive Input            | Input received                                                  | The Thread does not exist, or an Input with the same id exists.                                                                                                                                 |
 | Start Run                | Run started                                                     | The Thread or the Input does not exist, the Input belongs to another Thread, the Input already started a Run, a Run with the same id exists, or the Thread already has a Run that is `running`. |
@@ -30,16 +31,17 @@ A rejection is an ordinary result, not a crash. It says which rule the command b
 | Fail Run                 | Run failed                                                      | The Run does not exist, or it has ended.                                                                                                                                                        |
 | Recover Run              | Run failed, then Run started for the retry, or Run failed alone | The Run does not exist, it has ended, or a Run with the retry's id exists.                                                                                                                      |
 
-Record assistant message, Complete Run, Stop Run, Fail Run, and Recover Run name only the Run, and their events go to the Run's own Thread. Recover Run also names the id for a retry. It fails the Run because the Odin server stopped before the Run was settled, then starts the retry, a new Run for the same Input. When the Run was itself a retry, which means its Input already has another Run, Recover Run records Run failed alone and starts no retry. [Recovery at boot](#recovery-at-boot) is the only sender of Recover Run. An Agent's key is its configured name. Stop Run also names the Principal who stopped the Run. A Run is `running` from Run started until Run completed, Run stopped, or Run failed ends it, and its status is then `completed`, `stopped`, or `failed`. A Thread has at most one `running` Run; a queue for Inputs that arrive while a Run is `running` is later work.
+Record assistant message, Complete Run, Stop Run, Fail Run, and Recover Run name only the Run, and their events go to the Run's own Thread. Recover Run also names the id for a retry. It fails the Run because the Odin server stopped before the Run was settled, then starts the retry, a new Run for the same Input. When the Run was itself a retry, which means its Input already has another Run, Recover Run records Run failed alone and starts no retry. [Recovery at boot](#recovery-at-boot) is the only sender of Recover Run. An Agent's permanent key is the name used at setup ([ADR-0007](decisions/0007-agent-settings.md)). Stop Run also names the Principal who stopped the Run. A Run is `running` from Run started until Run completed, Run stopped, or Run failed ends it, and its status is then `completed`, `stopped`, or `failed`. A Thread has at most one `running` Run; a queue for Inputs that arrive while a Run is `running` is later work.
 
 ## Events
 
-Each event belongs to one stream: an Agent's events to `agent:<name>`, and a Thread's events, including those of its Inputs and Runs, to `thread:<id>`.
+Each event belongs to one stream: an Agent's events to `agent:<id>`, and a Thread's events, including those of its Inputs and Runs, to `thread:<id>`.
 
 | Event (type, version)         | Stream | Payload                                                                                    |
 | ----------------------------- | ------ | ------------------------------------------------------------------------------------------ |
-| `AgentConfigured`, 1          | Agent  | The Agent's name, its instructions, and its model selection.                               |
-| `ThreadOpened`, 1             | Thread | The Thread's id and its Agent's name.                                                      |
+| `AgentConfigured`, 1          | Agent  | The permanent key in the name field, instructions and resolved model selection.            |
+| `AgentSectionSaved`, 1        | Agent  | The stable Agent id and one section with its complete value.                               |
+| `ThreadOpened`, 1             | Thread | The Thread's id and its Agent's permanent key.                                             |
 | `InputReceived`, 1            | Thread | The Thread's id, the Input's id, its kind (`chat`), its Principal (`owner`), and its text. |
 | `RunStarted`, 1               | Thread | The Thread's id, the Run's id, and the id of the Input that started it.                    |
 | `AssistantMessageRecorded`, 1 | Thread | The Thread's id, the Run's id, the message's id, and its text.                             |
@@ -59,13 +61,45 @@ The projections hold the current state that reads and the decider use: the Agent
 
 Every projection can be rebuilt by clearing it and applying the whole log in sequence order. The result equals the projections that the store kept live. A change to a projection's shape is a schema migration followed by a rebuild.
 
+## Agent settings
+
+At the first server open without settings, one transaction records Configure Agent and seeds Identity, Instructions, Model and Status phrases with Save Agent section. The settings projection holds the latest event per section and uses its event id as the section revision. With an existing log the new projection starts empty, since no earlier event supplies a section. The initial id is the configured name, so all existing Thread ownership comparisons stay valid. Every later server open reads the four saved sections before recovery. Configure Agent records what a Run uses and never overwrites those sections.
+
+Identity contains the editable name, color and optional image (the original file or URL reference, or uploaded image data). Instructions contains text. Model contains the provider name, model id and optional check time. Status phrases contains the [six phrase lists](configuration.md#status-phrases). Each edit appends just the section being saved. The server resolves the selected provider against the current server configuration. Neither events nor browser responses include provider key values.
+
+- `GET /api/agent/settings` returns the four saved sections with their revisions and the configured provider names. The browser gets a displayable avatar URL instead of a server path.
+- `GET /api/agent/models?provider=<name>` returns the model ids from a configured provider. Both this request and a Model save use the server's endpoint and key pairing.
+- `POST /api/agent/settings` takes one section and its expected revision as JSON. An omitted replacement image keeps the saved one. A successful save returns the current settings. A stale revision returns 409. A validation or provider failure returns an explanation and leaves the previous values committed. The server never sends a test chat message.
+
+The settings response has the following shape. The revision strings are opaque. The optional `identity.avatarUrl` points to a remote image or the server's avatar route. A Model saved through Settings also has a `checkedAt` ISO timestamp.
+
+```json
+{
+  "providers": ["Default", "Fleet gateway"],
+  "revisions": { "identity": "a", "instructions": "b", "model": "c", "phrases": "d" },
+  "identity": { "name": "Odin", "color": "#3B32C4" },
+  "instructions": "Answer briefly.",
+  "model": { "provider": "Default", "model": "claude-sonnet-5-5" },
+  "phrases": {
+    "thinking": [],
+    "replying": [],
+    "waiting": [],
+    "waiting.approval": [],
+    "waiting.question": [],
+    "waiting.secret": []
+  }
+}
+```
+
+The models response is `{ "models": ["claude-sonnet-5-5"] }`. To save, send `{ "section": "instructions", "revision": "b", "value": "Answer in German." }`. Use the matching value from the response for the other sections, omitting server-owned `checkedAt` and `avatarUrl`. To replace an image, include `image` as a base64 image data URL in the Identity value. Errors have an `error` sentence and may include the affected `field` (`name`, `color`, `image`, `instructions`, `provider`, `model` or a phrase list key).
+
 ## A chat message
 
 `POST /api/chat` takes an AG-UI run input. Its `threadId` names the Thread and its `runId` names the Run. The store, not the client, holds the Thread's history:
 
 1. A request with a `Last-Event-ID` header is a reconnect, not a new message: see [Following a Run](#following-a-run). It records nothing.
 2. The request is checked before anything is recorded. A request with no user message, or whose `runId` is empty or contains a carriage return or a line feed, is answered with 400. A configuration problem, including a missing model key, is answered with 500 and the message that says what to fix (see [configuration.md](configuration.md)).
-3. The configured Agent is recorded with Configure Agent.
+3. The server takes the saved settings for this request and records the Agent with Configure Agent using its stable id.
 4. One transaction runs three commands: Open Thread opens the Thread for that Agent the first time its id is seen, Receive Input records the newest user message in the request as a chat Input from the owner, and Start Run starts the Run. The other messages in the request are ignored. When any of the three is rejected, none of them is recorded, and the request is answered with 409 and a body that says which rule was broken. A Thread that already has a `running` Run rejects Start Run this way.
 5. The model receives the Thread's stored messages, which now end with the new Input.
 6. The Run's stream chunks, text deltas included, go to the Run's live output and from there to the client as Server-Sent Events. Each event carries the chunk's offset in its `id` field. Deltas are not stored.
@@ -113,8 +147,8 @@ A stopped Run is not retried. Its Input counts as answered by the messages the R
 A Run that is `running` when the Odin server opens its Thread store has no live process left to settle it. The server process that ran it stopped, by a crash or a restart, either before the Run ended or after it failed to record how the Run ended (step 7 of [A chat message](#a-chat-message)). One server process uses a database file ([ADR-0004](decisions/0004-one-host-no-remote-runners.md), [ADR-0006](decisions/0006-live-output-in-memory.md)). Recovery settles each such Run, so that its Thread is not left blocked and its Input is answered:
 
 1. The server opens its Thread store when its server entry loads. Under the development server and under `vp preview`, the entry loads at the first request of any kind, so a Run that a stopped process cut off stays `running` until then. When the open fails, including when the configuration cannot be read, the failure is logged, the server keeps running, and the next request that needs the store tries again.
-2. When any Run is `running`, the server, in one transaction, records the configured Agent with Configure Agent, then sends Recover Run, with a new id for the retry, for each `running` Run. When the transaction fails, nothing is recorded and the open fails, so the next try recovers every Run again from the start.
-3. The server starts each retry as it starts a Run for a chat message, from step 5 of [A chat message](#a-chat-message), with no client attached. The configured Agent answers it, and the model receives the Thread's stored messages, which end with the Input. The retry's live output is kept, and its outcome is recorded as step 7 says. When the retry cannot start, because the model key is not set or the Thread belongs to an Agent other than the configured one, the server records Run failed for it with a reason that says what to fix.
+2. When any Run is `running`, the server uses one transaction to recover the Runs. If the saved provider resolves, it first records the hosted Agent with Configure Agent using the saved id, instructions and resolved model. If the provider is missing, it skips Configure Agent so the store and Settings can still open. In both cases it sends Recover Run, with a new id for the retry, for each `running` Run. When the transaction fails, nothing is recorded and the open fails, so the next try recovers every Run again from the start.
+3. The server starts each retry as it starts a Run for a chat message, from step 5 of [A chat message](#a-chat-message), with no client attached. The saved Agent answers it, and the model receives the Thread's stored messages, which end with the Input. The retry's live output is kept, and its outcome is recorded as step 7 says. When the retry cannot start, because the provider is missing, the model key is not set or the Thread’s owner id differs from the hosted Agent’s saved id, the server records Run failed for it with a reason that says what to fix.
 4. The server answers no request that uses the store until each retry has either sent its first chunk to its live output or been recorded as failed. A Run's live output starts with a chunk that the server sends before the model answers, so this waits for no model. A client that loads the Thread and then follows its `activeRun` therefore finds the retry's live output.
 
 Recovery never settles a Run that the same server process started, its retries included. A second opening of the store in one process, such as after the development server reloads its modules, therefore leaves that process's live Runs alone.
@@ -139,7 +173,7 @@ A Thread that does not exist answers with no messages and no `activeRun`, becaus
 
 ## The live Thread list and transcript
 
-`GET /api/threads` reads the configured Agent's chat Threads. Add `?threadId=<id>` to include one transcript. The response is JSON with two arrays from the same committed view of the log.
+`GET /api/threads` reads the hosted Agent's chat Threads by its saved id. Add `?threadId=<id>` to include one transcript. The response is JSON with two arrays from the same committed view of the log.
 
 - `threads` has one row per Thread with a chat Run, newest activity first by event sequence. Each row has `threadId`, `title` (first Input text), `activityAt` (when the latest Run started or ended) and `latest` (the latest exchange without reply text). The list uses the latest Input text for Send again, even when it differs from the title.
 - `transcript` has one exchange per chat Input that started a Run, in Input order, for the selected Thread only. With no selection, an unknown Thread or one belonging to another Agent, this array is empty.

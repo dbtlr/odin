@@ -1,7 +1,10 @@
-import { resolveAgentIdentity } from '@odin/core';
-import type { AgentIdentity, OdinConfig } from '@odin/core';
-import { Effect } from 'effect';
+import { resolveAgentIdentity, ThreadStore } from '@odin/core';
+import { Context, Effect } from 'effect';
 import { loadConfig } from './config.ts';
+import { threadStoreFor } from './chat.ts';
+import { readSettings } from './settings-store.ts';
+import type { SavedSettings } from './settings-store.ts';
+import { uploadedAvatar } from './avatar-upload.ts';
 
 /** The path the Odin server serves a configured avatar file at. */
 export const avatarPath = '/api/agent/avatar';
@@ -14,56 +17,52 @@ export interface PageIdentity {
   readonly avatarUrl: string | undefined;
 }
 
-// One resolution per configuration read, so each warning is logged once.
-const resolved = new WeakMap<OdinConfig, Promise<AgentIdentity>>();
-
-/**
- * The Agent's identity, from the configuration the server keeps
- * (docs/configuration.md, "The Agent's identity"). A bad avatar or color is
- * logged and falls back. It is undefined when the configuration cannot be
- * read, so a page still renders.
- */
-export const agentIdentity: Effect.Effect<AgentIdentity | undefined> = loadConfig.pipe(
-  Effect.flatMap((config) => Effect.promise(() => identityFor(config))),
-  Effect.catchTag('ConfigError', () => Effect.succeed(undefined)),
-);
-
-function identityFor(config: OdinConfig): Promise<AgentIdentity> {
-  let identity = resolved.get(config);
-  if (identity === undefined) {
-    identity = Effect.runPromise(
-      resolveAgentIdentity({ agent: config.agent, cwd: process.cwd() }).pipe(
-        Effect.tap(({ warnings }) =>
-          Effect.sync(() => {
-            for (const warning of warnings) {
-              console.error(warning);
-            }
-          }),
-        ),
-        Effect.map(({ identity: resolvedIdentity }) => resolvedIdentity),
-      ),
-    );
-    resolved.set(config, identity);
+function avatarUrl(saved: SavedSettings) {
+  const { image, avatar } = saved.identity;
+  if (image) {
+    return avatarPath + '?revision=' + encodeURIComponent(saved.revisions.identity);
   }
-  return identity;
+  if (!avatar) {
+    return undefined;
+  }
+  return /^https?:/i.test(avatar) ? avatar : avatarPath;
 }
 
-/** The identity the chat page renders, without the avatar file's bytes. */
-export const pageIdentity: Effect.Effect<PageIdentity | undefined> = agentIdentity.pipe(
-  Effect.map((identity) =>
-    identity === undefined
-      ? undefined
-      : {
-          name: identity.name,
-          initial: identity.initial,
-          color: identity.color,
-          avatarUrl:
-            identity.avatar === undefined
-              ? undefined
-              : identity.avatar.kind === 'url'
-                ? identity.avatar.url
-                : avatarPath,
-        },
+export function resolveIdentity(saved: SavedSettings) {
+  return Effect.gen(function* () {
+    const { identity, warnings } = yield* resolveAgentIdentity({
+      agent: saved.identity,
+      cwd: process.cwd(),
+    });
+    for (const warning of warnings) {
+      console.error(warning);
+    }
+    const avatar = saved.identity.image ? uploadedAvatar(saved.identity.image) : identity.avatar;
+    return { ...identity, avatar, avatarUrl: avatar ? avatarUrl(saved) : undefined };
+  });
+}
+
+const savedIdentity = Effect.gen(function* () {
+  const config = yield* loadConfig;
+  const store = Context.get(yield* threadStoreFor(config), ThreadStore);
+  const saved = yield* readSettings(store);
+  return yield* resolveIdentity(saved);
+}).pipe(
+  Effect.catchTags({
+    ConfigError: () => Effect.succeed(undefined),
+    StoreError: () => Effect.succeed(undefined),
+  }),
+);
+
+export const pageIdentity: Effect.Effect<PageIdentity | undefined> = savedIdentity.pipe(
+  Effect.map(
+    (identity) =>
+      identity && {
+        name: identity.name,
+        initial: identity.initial,
+        color: identity.color,
+        avatarUrl: identity.avatarUrl,
+      },
   ),
 );
 
@@ -72,7 +71,7 @@ export const pageIdentity: Effect.Effect<PageIdentity | undefined> = agentIdenti
  * set, or fell back, or when the configuration cannot be read. An SVG may hold script, so the response forbids it from
  * running even when the file is opened on its own.
  */
-export const respondWithAvatar: Effect.Effect<Response> = agentIdentity.pipe(
+export const respondWithAvatar: Effect.Effect<Response> = savedIdentity.pipe(
   Effect.map((identity) => {
     const avatar = identity?.avatar;
     if (avatar?.kind !== 'file') {

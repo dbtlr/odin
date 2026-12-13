@@ -26,6 +26,45 @@ export const AgentConfigured = Schema.TaggedStruct('AgentConfigured', {
   model: StoredModelSelection,
 });
 
+// Keep the stored shapes independent of server configuration and request validation.
+const strings = Schema.Array(Schema.String);
+export const AgentSection = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal('identity'),
+    value: Schema.Struct({
+      name: Schema.String,
+      color: Schema.String,
+      avatar: Schema.optionalKey(Schema.String),
+      image: Schema.optionalKey(Schema.String),
+    }),
+  }),
+  Schema.Struct({ kind: Schema.Literal('instructions'), value: Schema.String }),
+  Schema.Struct({
+    kind: Schema.Literal('model'),
+    value: Schema.Struct({
+      provider: Schema.String,
+      model: Schema.String,
+      checkedAt: Schema.optionalKey(Schema.String),
+    }),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal('phrases'),
+    value: Schema.Struct({
+      thinking: strings,
+      replying: strings,
+      waiting: strings,
+      'waiting.approval': strings,
+      'waiting.question': strings,
+      'waiting.secret': strings,
+    }),
+  }),
+]);
+export type AgentSection = typeof AgentSection.Type;
+export const AgentSectionSaved = Schema.TaggedStruct('AgentSectionSaved', {
+  agentId: Schema.String,
+  section: AgentSection,
+});
+
 export const ThreadOpened = Schema.TaggedStruct('ThreadOpened', {
   threadId: Schema.String,
   agentName: Schema.String,
@@ -73,6 +112,7 @@ export const RunFailed = Schema.TaggedStruct('RunFailed', {
 /** Every event the Thread store records, at its current version. */
 export const OdinEvent = Schema.Union([
   AgentConfigured,
+  AgentSectionSaved,
   ThreadOpened,
   InputReceived,
   RunStarted,
@@ -87,6 +127,7 @@ export type OdinEventType = OdinEvent['_tag'];
 /** The version each event type is written at. */
 export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   AgentConfigured: 1,
+  AgentSectionSaved: 1,
   ThreadOpened: 1,
   InputReceived: 1,
   RunStarted: 1,
@@ -98,6 +139,9 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
 
 /** The stream an event belongs to: its Agent's, or its Thread's. */
 export function streamIdOf(event: OdinEvent): string {
+  if (event._tag === 'AgentSectionSaved') {
+    return `agent:${event.agentId}`;
+  }
   return event._tag === 'AgentConfigured' ? `agent:${event.name}` : `thread:${event.threadId}`;
 }
 

@@ -284,3 +284,67 @@ test('a list row keeps its first title and offers the latest message after a sto
   ]);
   expect(view.threads[0]?.latest).not.toHaveProperty('replies');
 });
+
+test('saving a display name preserves the original Thread owner and revisions across replay', async () => {
+  await withStore(recordTurn);
+  const read = Effect.flatMap(ThreadStore, (store) => store.sections);
+  const saved = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({
+        _tag: 'SaveAgentSection',
+        agentId: 'Odin',
+        revision: null,
+        section: { kind: 'identity', value: { name: 'Mira', color: '#123456' } },
+      });
+      return yield* store.sections;
+    }),
+  );
+  expect(saved).toMatchObject([
+    { event: { agentId: 'Odin', section: { kind: 'identity', value: { name: 'Mira' } } } },
+  ]);
+  await withStore(Effect.flatMap(ThreadStore, (store) => store.rebuildProjections));
+  expect(await withStore(read)).toEqual(saved);
+  expect(await withStore(readTurn)).toEqual(expectedTurn);
+});
+
+test('a stale or foreign save cannot replace a newer section or affect an independent section', async () => {
+  await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const save = {
+        _tag: 'SaveAgentSection',
+        agentId: 'Odin',
+        revision: null,
+        section: { kind: 'instructions', value: 'First' },
+      } as const;
+      const seeded = yield* store.executeAll([{ _tag: 'ConfigureAgent', agent }, save]);
+      const revision = seeded.at(-1)?.eventId;
+      if (!revision) {
+        throw new Error('Missing section event');
+      }
+      yield* store.execute({
+        ...save,
+        section: { kind: 'identity', value: { name: 'O', color: '#111' } },
+      });
+      yield* store.execute({
+        ...save,
+        revision,
+        section: { kind: 'instructions', value: 'Second' },
+      });
+      const stale = yield* Effect.exit(store.execute({ ...save, revision }));
+      expect(stale).toMatchObject(Exit.fail(expect.objectContaining({ rule: 'StaleSection' })));
+      const foreign = yield* Effect.exit(
+        store.executeAll([
+          { _tag: 'ConfigureAgent', agent: { ...agent, name: 'Else' } },
+          { ...save, agentId: 'Else' },
+        ]),
+      );
+      expect(foreign).toMatchObject(Exit.fail(expect.objectContaining({ rule: 'AgentNotFound' })));
+      expect(yield* store.sections).toMatchObject([
+        { event: { section: { kind: 'identity' } } },
+        { event: { section: { value: 'Second' } } },
+      ]);
+    }),
+  );
+});

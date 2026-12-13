@@ -9,16 +9,10 @@ import {
   startRun,
   storeFilePath,
   textAdapterFor,
+  threadModelMessages,
   threadStoreLayer,
 } from '@odin/core';
-import type {
-  AgentConfig,
-  Exchange,
-  OdinConfig,
-  RunMessages,
-  RunRecord,
-  RunStop,
-} from '@odin/core';
+import type { AgentConfig, Exchange, OdinConfig, RunRecord, RunStop } from '@odin/core';
 import type { AnyTextAdapter } from '@tanstack/ai';
 import {
   chatParamsFromRequestBody,
@@ -26,8 +20,9 @@ import {
   resumeServerSentEventsResponse,
   toServerSentEventsResponse,
 } from '@tanstack/ai';
-import type { ModelMessage, UIMessage } from '@tanstack/ai';
 import { Context, Data, Effect, Exit, Layer, Option, Schema, Scope, Stream } from 'effect';
+import { attachmentInputs, snapshotParts, userContent } from './chat-attachments.ts';
+import type { Checked } from './chat-attachments.ts';
 import { initializeSettings, readSettings, runtimeAgent } from './settings-store.ts';
 import { loadConfig } from './config.ts';
 
@@ -247,9 +242,7 @@ function streamRun({
   readonly storeContext: Context.Context<ThreadStore>;
 }): Effect.Effect<Response, StoreError> {
   return Effect.gen(function* () {
-    const store = yield* ThreadStore;
-    const history = yield* store.threadMessages(threadId);
-    const messages: RunMessages = history.map(({ role, text: content }) => ({ role, content }));
+    const messages = yield* threadModelMessages(threadId);
     const run = recordRun({
       runId,
       chunks: startRun({ agent, adapter, messages, threadId, runId }),
@@ -297,14 +290,19 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
     if (topicId !== undefined && (typeof topicId !== 'string' || !topicId)) {
       return yield* new BadChatRequest({ message: 'Choose a valid Topic.' });
     }
-    const text = newestUserText(params.messages);
-    if (text === undefined) {
+    const newest = params.messages.findLast((message) => message.role === 'user');
+    if (newest === undefined) {
       return yield* new BadChatRequest({ message: 'The request has no user message.' });
+    }
+    const content = yield* checked(userContent('parts' in newest ? newest.parts : newest.content));
+    if (content.text === '' && content.attachments.length === 0) {
+      return yield* new BadChatRequest({ message: 'A message needs text or an attachment.' });
     }
     yield* checkRunId(params.runId);
     const config = yield* loadConfig;
     const storeContext = yield* threadStoreFor(config);
     const saved = yield* readSettings(Context.get(storeContext, ThreadStore));
+    const attachments = yield* checked(attachmentInputs(content.attachments, saved.identity.name));
     const agent = runtimeAgent(config, saved);
     if (!agent) {
       return yield* new ConfigError({ message: missingProvider(saved.model.provider) });
@@ -334,7 +332,8 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
             threadId,
             inputId,
             principal: owner,
-            input: { kind: 'chat', text },
+            input: { kind: 'chat', text: content.text },
+            attachments,
           },
           { _tag: 'StartRun', threadId, runId, inputId },
         ]);
@@ -412,6 +411,13 @@ function runEnded(runId: string, status: string): Response {
   return Response.json({ error: `Run ${runId} has already ${status}.` }, { status: 409 });
 }
 
+/** The value of a checked request part, or a 400 with the sentence that refuses it. */
+function checked<A>(result: Checked<A>): Effect.Effect<A, BadChatRequest> {
+  return result.ok
+    ? Effect.succeed(result.value)
+    : Effect.fail(new BadChatRequest({ message: result.reason }));
+}
+
 /**
  * Checks a runId before anything is recorded. An empty runId, or one with a
  * carriage return or a line feed, cannot name a Run's live output.
@@ -449,10 +455,10 @@ export function respondToChatQuery(request: Request): Effect.Effect<Response> {
       const messages = yield* store.threadMessages(threadId);
       const running = yield* store.runningRun(threadId);
       return Response.json({
-        messages: messages.map(({ sequence, role, text }) => ({
-          id: String(sequence),
-          role,
-          parts: [{ type: 'text', content: text }],
+        messages: messages.map((message) => ({
+          id: String(message.sequence),
+          role: message.role,
+          parts: snapshotParts(message),
         })),
         activeRun: Option.match(running, {
           onNone: () => null,
@@ -483,39 +489,6 @@ function serverError(message: string): Effect.Effect<Response> {
     console.error(message);
     return Response.json({ error: message }, { status: 500 });
   });
-}
-
-/** The text of the newest user message, or undefined when there is none with text. */
-function newestUserText(messages: ReadonlyArray<UIMessage | ModelMessage>): string | undefined {
-  const newest = messages.findLast((message) => message.role === 'user');
-  if (newest === undefined) {
-    return undefined;
-  }
-  const parts: ReadonlyArray<unknown> =
-    'parts' in newest
-      ? newest.parts
-      : typeof newest.content === 'string'
-        ? [{ type: 'text', content: newest.content }]
-        : (newest.content ?? []);
-  const text = parts.flatMap((part) => textOfPart(part) ?? []).join('');
-  return text === '' ? undefined : text;
-}
-
-/**
- * The text of one message part. TanStack AI's parts carry it in `content`;
- * AG-UI text parts that pass through unconverted carry it in `text`.
- */
-function textOfPart(part: unknown): string | undefined {
-  if (typeof part !== 'object' || part === null || !('type' in part) || part.type !== 'text') {
-    return undefined;
-  }
-  if ('content' in part && typeof part.content === 'string') {
-    return part.content;
-  }
-  if ('text' in part && typeof part.text === 'string') {
-    return part.text;
-  }
-  return undefined;
 }
 
 // A delta changes the live indicator, never the event log.

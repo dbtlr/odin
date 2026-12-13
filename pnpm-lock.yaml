@@ -84,6 +84,9 @@ catalogs:
     react-markdown:
       specifier: 10.1.0
       version: 10.1.0
+    srvx:
+      specifier: 1.0.8
+      version: 1.0.8
     tailwindcss:
       specifier: 4.3.5
       version: 4.3.5
@@ -155,6 +158,9 @@ importers:
       react-markdown:
         specifier: 'catalog:'
         version: 10.1.0(@types/react@19.3.3)(react@19.3.1)
+      srvx:
+        specifier: 'catalog:'
+        version: 1.0.8
     devDependencies:
       '@tailwindcss/vite':
         specifier: 'catalog:'

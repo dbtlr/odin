@@ -1,11 +1,11 @@
 import { Data, Result } from 'effect';
-import type { InputContent, OdinEvent, Principal } from './events.ts';
+import type { AgentSection, InputContent, OdinEvent, Principal } from './events.ts';
 
 // The decider turns a command and the state it needs into events, or a
 // rejection. It does no I/O and reads no clock: the store loads the state from
 // the projections first and adds the envelope to the events afterwards.
 
-/** An Agent as the store holds it, keyed by its configured name. */
+/** An Agent as the store holds it, keyed by its name at setup. */
 export interface AgentRecord {
   readonly name: string;
   readonly instructions: string;
@@ -45,6 +45,11 @@ export interface RunRecord {
  * already has the retry's id.
  */
 export interface DecisionState {
+  readonly sections: ReadonlyArray<{
+    readonly agentId: string;
+    readonly section: string;
+    readonly revision: string;
+  }>;
   readonly agents: ReadonlyMap<string, AgentRecord>;
   readonly threads: ReadonlyMap<string, ThreadRecord>;
   readonly inputs: ReadonlyMap<string, InputRecord>;
@@ -52,6 +57,7 @@ export interface DecisionState {
 }
 
 export const emptyDecisionState: DecisionState = {
+  sections: [],
   agents: new Map(),
   threads: new Map(),
   inputs: new Map(),
@@ -59,6 +65,12 @@ export const emptyDecisionState: DecisionState = {
 };
 
 export type Command =
+  | {
+      readonly _tag: 'SaveAgentSection';
+      readonly agentId: string;
+      readonly section: AgentSection;
+      readonly revision: string | null;
+    }
   | { readonly _tag: 'ConfigureAgent'; readonly agent: AgentRecord }
   | { readonly _tag: 'OpenThread'; readonly threadId: string; readonly agentName: string }
   | {
@@ -94,6 +106,7 @@ export const retryStoppedReason =
 
 /** The rule a rejected command broke. */
 export type RejectionRule =
+  | 'StaleSection'
   | 'AgentNotFound'
   | 'ThreadOpenForAnotherAgent'
   | 'ThreadNotFound'
@@ -112,6 +125,14 @@ export class CommandRejected extends Data.TaggedError('CommandRejected')<{
   readonly message: string;
 }> {}
 
+export function staleSection() {
+  return new CommandRejected({
+    rule: 'StaleSection',
+    message:
+      'This section changed on another device. Copy any edits you need, then choose Discard to load the latest settings.',
+  });
+}
+
 export type Decision = Result.Result<ReadonlyArray<OdinEvent>, CommandRejected>;
 
 const accept = (...events: ReadonlyArray<OdinEvent>): Decision => Result.succeed(events);
@@ -121,9 +142,19 @@ const reject = (rule: RejectionRule, message: string): Decision =>
 /** Decides a command against the records it names. */
 export function decide(state: DecisionState, command: Command): Decision {
   switch (command._tag) {
+    case 'SaveAgentSection': {
+      const { agentId, section, revision } = command;
+      if (!state.agents.has(agentId) || state.sections.some((row) => row.agentId !== agentId)) {
+        return reject('AgentNotFound', 'This Agent does not own the settings.');
+      }
+      const current = state.sections.find((row) => row.section === section.kind);
+      if ((current?.revision ?? null) !== revision) {
+        return Result.fail(staleSection());
+      }
+      return accept({ _tag: 'AgentSectionSaved', agentId, section });
+    }
     case 'ConfigureAgent': {
-      // Only what a Run uses is recorded: a configured avatar or color never
-      // reaches the store (docs/configuration.md, "The Agent's identity").
+      // This event records the resolved model and instructions for Runs.
       const { name, instructions, model } = command.agent;
       const stored = state.agents.get(name);
       return stored !== undefined && sameAgent(stored, command.agent)

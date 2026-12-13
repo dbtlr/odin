@@ -65,4 +65,11 @@ const initialSchema = Effect.gen(function* () {
 /** Every migration of the Thread store, in order. */
 export const threadStoreMigrations = Migrator.fromRecord({
   '0001_initial_schema': initialSchema,
+  // Earlier logs have no AgentSectionSaved events, so the initial projection is empty.
+  '0002_agent_sections': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE agent_sections (
+      section TEXT PRIMARY KEY, agent_id TEXT NOT NULL, event_id TEXT NOT NULL
+    )`;
+  }),
 });

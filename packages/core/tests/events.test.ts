@@ -7,6 +7,12 @@ import { decodeStoredEvent } from '../src/thread-store/events.ts';
 // schema change that stops decoding one of them breaks the log (ADR-0005).
 const storedSamples = [
   {
+    type: 'AgentSectionSaved',
+    version: 1,
+    payload:
+      '{"_tag":"AgentSectionSaved","agentId":"Odin","section":{"kind":"instructions","value":"Be direct."}}',
+  },
+  {
     type: 'AgentConfigured',
     version: 1,
     payload:

@@ -34,6 +34,33 @@ export type OpenAICompatibleModel = typeof OpenAICompatibleModel.Type;
 export const ModelSelection = OpenAICompatibleModel;
 export type ModelSelection = typeof ModelSelection.Type;
 
+const Provider = Schema.Struct({
+  name: Schema.NonEmptyString,
+  baseURL: OpenAICompatibleModel.fields.baseURL,
+  apiKeyEnv: OpenAICompatibleModel.fields.apiKeyEnv,
+});
+const Providers = Schema.Array(Provider).check(
+  Schema.makeFilter<ReadonlyArray<typeof Provider.Type>>((providers) => {
+    const names = new Set(['Default']);
+    for (const { name } of providers) {
+      if (!name.trim() || name.trim() !== name || names.has(name)) {
+        return 'Use distinct provider names without surrounding spaces. Default is reserved.';
+      }
+      names.add(name);
+    }
+    return true;
+  }),
+);
+const phraseList = Schema.optionalKey(Schema.Array(Schema.String));
+export const PhraseLists = Schema.Struct({
+  thinking: phraseList,
+  replying: phraseList,
+  waiting: phraseList,
+  'waiting.approval': phraseList,
+  'waiting.question': phraseList,
+  'waiting.secret': phraseList,
+});
+
 /**
  * An Agent as the configuration file defines it. `avatar` and `color` are
  * checked only as text here: a bad value warns and falls back when the
@@ -45,6 +72,7 @@ export const AgentConfig = Schema.Struct({
   model: ModelSelection,
   avatar: Schema.optionalKey(Schema.String),
   color: Schema.optionalKey(Schema.String),
+  phrases: Schema.optionalKey(PhraseLists),
 });
 export type AgentConfig = typeof AgentConfig.Type;
 
@@ -59,6 +87,7 @@ export const defaultStoreFile = 'odin.db';
 export const OdinConfig = Schema.Struct({
   agent: AgentConfig,
   store: Schema.optionalKey(StoreConfig),
+  providers: Schema.optionalKey(Providers),
 });
 export type OdinConfig = typeof OdinConfig.Type;
 

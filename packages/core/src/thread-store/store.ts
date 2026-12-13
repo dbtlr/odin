@@ -69,6 +69,9 @@ export class ThreadStore extends Context.Service<
     ) => Effect.Effect<ChatView, StoreError>;
     /** Last committed event id, for cheap revalidation of an unchanged view. */
     readonly revision: Effect.Effect<string, StoreError>;
+    /** Latest settings events, one per section, in a single read. */
+    readonly sections: Effect.Effect<ReadonlyArray<StoredEvent>, StoreError>;
+    readonly hostedId: Effect.Effect<Option.Option<string>, StoreError>;
     /** The whole log in sequence order. */
     readonly events: Effect.Effect<ReadonlyArray<StoredEvent>, StoreError>;
     /** Clears every projection and applies the whole log again. */
@@ -89,6 +92,11 @@ const AgentRow = Schema.Struct({
       apiKeyEnv: Schema.String,
     }),
   ),
+});
+const SectionRow = Schema.Struct({
+  agentId: Schema.String,
+  section: Schema.String,
+  revision: Schema.String,
 });
 const ThreadRow = Schema.Struct({ id: Schema.String, agent_name: Schema.String });
 const InputRow = Schema.Struct({
@@ -201,9 +209,11 @@ export const makeThreadStore = Effect.gen(function* () {
       const agentName =
         command._tag === 'ConfigureAgent'
           ? command.agent.name
-          : command._tag === 'OpenThread'
-            ? command.agentName
-            : undefined;
+          : command._tag === 'SaveAgentSection'
+            ? command.agentId
+            : command._tag === 'OpenThread'
+              ? command.agentName
+              : undefined;
       const threadId = 'threadId' in command ? command.threadId : undefined;
       const inputId = 'inputId' in command ? command.inputId : undefined;
       const runId = 'runId' in command ? command.runId : undefined;
@@ -232,6 +242,13 @@ export const makeThreadStore = Effect.gen(function* () {
         }
       }
       return {
+        sections:
+          command._tag === 'SaveAgentSection'
+            ? yield* rows(
+                SectionRow,
+                sql`SELECT agent_id AS agentId, section, event_id AS revision FROM agent_sections`,
+              )
+            : [],
         agents: keyed(agentRecord, (record) => record.name),
         threads: keyed(threadRecord, (record) => record.id),
         inputs: keyed(inputRecord, (record) => record.id),
@@ -240,8 +257,14 @@ export const makeThreadStore = Effect.gen(function* () {
     });
 
   /** Applies one stored event to the projections. */
-  const project = ({ sequence, event }: StoredEvent): Effect.Effect<void, SqlError> => {
+  const project = ({ sequence, event, eventId }: StoredEvent): Effect.Effect<void, SqlError> => {
     switch (event._tag) {
+      case 'AgentSectionSaved':
+        return sql`
+          INSERT INTO agent_sections (section, agent_id, event_id)
+          VALUES (${event.section.kind}, ${event.agentId}, ${eventId})
+          ON CONFLICT(section) DO UPDATE SET event_id = excluded.event_id
+        `.pipe(Effect.asVoid);
       case 'AgentConfigured': {
         const model = encodeModel(event.model);
         return sql`
@@ -393,6 +416,7 @@ export const makeThreadStore = Effect.gen(function* () {
   const rebuildProjections: Effect.Effect<void, StoreError> = sql
     .withTransaction(
       Effect.gen(function* () {
+        yield* sql`DELETE FROM agent_sections`;
         yield* sql`DELETE FROM agents`;
         yield* sql`DELETE FROM threads`;
         yield* sql`DELETE FROM inputs`;
@@ -434,6 +458,16 @@ export const makeThreadStore = Effect.gen(function* () {
       (last) => Option.getOrUndefined(last)?.event_id ?? '',
     ),
     events,
+    sections: readEvents(
+      sql`SELECT e.* FROM agent_sections s JOIN events e ON e.event_id=s.event_id ORDER BY s.section`,
+    ),
+    hostedId: Effect.map(
+      first(
+        SectionRow,
+        sql`SELECT agent_id AS agentId, section, event_id AS revision FROM agent_sections LIMIT 1`,
+      ),
+      Option.map((row) => row.agentId),
+    ),
     rebuildProjections,
     subscribe: PubSub.subscribe(committed),
   });

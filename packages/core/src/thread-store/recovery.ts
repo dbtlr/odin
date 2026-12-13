@@ -5,8 +5,8 @@ import type { StoreError } from './store.ts';
 
 /**
  * Recovery at boot (docs/thread-store.md): settles every Run left `running` by
- * a server process that stopped. In one transaction it records the configured
- * Agent, then sends Recover Run for each such Run, which fails it and starts a
+ * a server process that stopped. In one transaction it records the saved Agent
+ * when its provider resolves, then sends Recover Run for each such Run, which fails it and starts a
  * retry for its Input unless the Run was already a retry. Returns the retries,
  * which the caller starts.
  *
@@ -19,7 +19,7 @@ export function recoverRuns({
   newRunId,
   ownRuns,
 }: {
-  readonly agent: AgentRecord;
+  readonly agent: AgentRecord | undefined;
   readonly newRunId: () => string;
   readonly ownRuns: ReadonlySet<string>;
 }): Effect.Effect<ReadonlyArray<RunRecord>, StoreError | CommandRejected, ThreadStore> {
@@ -30,7 +30,7 @@ export function recoverRuns({
       return [];
     }
     const recorded = yield* store.executeAll([
-      { _tag: 'ConfigureAgent', agent },
+      ...(agent ? [{ _tag: 'ConfigureAgent' as const, agent }] : []),
       ...interrupted.map((run) => ({
         _tag: 'RecoverRun' as const,
         runId: run.id,

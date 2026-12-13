@@ -213,3 +213,25 @@ test('overlapping first loads share one read, and that read is the one kept', as
   expect(second).toBe(first);
   expect(later).toBe(first);
 });
+
+test('a server can offer a named provider and seed waiting phrases', async () => {
+  const gateway = {
+    name: 'Fleet gateway',
+    baseURL: 'https://gateway.example/v1',
+    apiKeyEnv: 'GATEWAY_KEY',
+  };
+  const config = {
+    agent: { ...validConfig.agent, phrases: { 'waiting.question': ['Your thoughts?'] } },
+    providers: [gateway],
+  };
+  const path = await writeConfig(JSON.stringify(config));
+  expect(await Effect.runPromise(loadOdinConfig(path))).toEqual(config);
+  for (const providers of [
+    [gateway, gateway],
+    [{ ...gateway, name: 'Default' }],
+    [{ ...gateway, name: '    ' }],
+  ]) {
+    await writeFile(path, JSON.stringify({ ...config, providers }));
+    expect(await failureMessage(loadOdinConfig(path))).toContain('providers');
+  }
+});

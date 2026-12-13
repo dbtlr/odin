@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   StoreError,
   ThreadStore,
@@ -10,7 +10,14 @@ import {
   textAdapterFor,
   threadStoreLayer,
 } from '@odin/core';
-import type { AgentConfig, OdinConfig, RunMessages, RunRecord, RunStop } from '@odin/core';
+import type {
+  AgentConfig,
+  Exchange,
+  OdinConfig,
+  RunMessages,
+  RunRecord,
+  RunStop,
+} from '@odin/core';
 import type { AnyTextAdapter } from '@tanstack/ai';
 import {
   chatParamsFromRequestBody,
@@ -19,8 +26,7 @@ import {
   toServerSentEventsResponse,
 } from '@tanstack/ai';
 import type { ModelMessage, UIMessage } from '@tanstack/ai';
-import type { Context } from 'effect';
-import { Data, Effect, Exit, Layer, Option, Schema, Scope, Stream } from 'effect';
+import { Context, Data, Effect, Exit, Layer, Option, Schema, Scope, Stream } from 'effect';
 import { loadConfig } from './config.ts';
 
 // The Thread store stays open for the life of the server process.
@@ -35,10 +41,13 @@ const ownRunsKey = Symbol.for('@odin/odin/own-runs');
 // (docs/thread-store.md, "Stopping a Run"). It survives a module reload for
 // the same reason.
 const liveRunsKey = Symbol.for('@odin/odin/live-runs');
+const replyingKey = Symbol.for('@odin/odin/replying');
 const processGlobal: typeof globalThis & {
+  [replyingKey]?: Set<string>;
   [ownRunsKey]?: Set<string>;
   [liveRunsKey]?: Map<string, RunStop>;
 } = globalThis;
+const replying = (processGlobal[replyingKey] ??= new Set<string>());
 const ownRuns = (processGlobal[ownRunsKey] ??= new Set<string>());
 const liveRuns = (processGlobal[liveRunsKey] ??= new Map<string, RunStop>());
 
@@ -47,6 +56,7 @@ function forgetLiveRun(runId: string, stop: RunStop): Effect.Effect<void> {
   return Effect.sync(() => {
     if (liveRuns.get(runId) === stop) {
       liveRuns.delete(runId);
+      replying.delete(runId);
     }
   });
 }
@@ -223,7 +233,16 @@ function streamRun({
       runId,
       chunks: startRun({ agent, adapter, messages, threadId, runId }),
       stop,
-    }).pipe(Stream.provideContext(storeContext), Stream.ensuring(forgetLiveRun(runId, stop)));
+    }).pipe(
+      Stream.map((chunk) => {
+        if (chunk.type === 'TEXT_MESSAGE_CONTENT' && chunk.delta) {
+          replying.add(runId);
+        }
+        return chunk;
+      }),
+      Stream.provideContext(storeContext),
+      Stream.ensuring(forgetLiveRun(runId, stop)),
+    );
     return toServerSentEventsResponse(Stream.toAsyncIterable(run), {
       durability: { adapter: memoryStream({ runId }) },
     });
@@ -468,4 +487,38 @@ function textOfPart(part: unknown): string | undefined {
     return part.text;
   }
   return undefined;
+}
+
+// A delta changes the live indicator, never the event log.
+function liveStatus<T extends Exchange>(entry: T) {
+  return entry.status === 'thinking' && replying.has(entry.runId)
+    ? { ...entry, status: 'replying' as const }
+    : entry;
+}
+
+export function respondToThreads(request: Request): Effect.Effect<Response> {
+  return Effect.gen(function* () {
+    const config = yield* loadConfig;
+    const context = yield* threadStoreFor(config);
+    const selected = new URL(request.url).searchParams.get('threadId') ?? undefined;
+    const store = Context.get(context, ThreadStore);
+    // Read the marker before the view, so a racing commit can cause an
+    // extra refresh but can never mark stale data as current.
+    const revision = yield* store.revision;
+    const tag = createHash('sha256')
+      .update(JSON.stringify([config.agent.name, selected, revision, ...replying]))
+      .digest('hex');
+    const headers = { 'Cache-Control': 'private, no-cache', ETag: '"' + tag + '"' };
+    if (request.headers.get('If-None-Match') === headers.ETag) {
+      return new Response(null, { status: 304, headers });
+    }
+    const view = yield* store.chatView(config.agent.name, selected);
+    return Response.json(
+      {
+        threads: view.threads.map((row) => ({ ...row, latest: liveStatus(row.latest) })),
+        transcript: view.transcript.map(liveStatus),
+      },
+      { headers },
+    );
+  }).pipe(Effect.catch((error) => serverError(error.message)));
 }

@@ -1,9 +1,23 @@
-import { fetchServerSentEvents, useChat } from '@tanstack/ai-react';
-import { createFileRoute, redirect } from '@tanstack/react-router';
+import type { ThreadSummary } from '@odin/core';
+import { Button } from '@ui-sdk/react/button';
+import { Composer, Notice } from '../components/chat/composer.tsx';
+import { ThreadList } from '../components/chat/list.tsx';
+import { activeState, needsOwner, Status } from '../components/chat/status.tsx';
+import { Reply } from '../components/chat/transcript.tsx';
+import {
+  chatId,
+  startMessage,
+  stopReply,
+  useThreads,
+  useLiveReply,
+  explanation,
+} from '../components/chat/use-threads.ts';
+import '../components/chat/chat.css';
+import { createFileRoute } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
 import { Effect, Option, Schema } from 'effect';
-import { useState } from 'react';
-import type { CSSProperties, SubmitEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { AgentAvatar } from '../components/agent-avatar.tsx';
 import { pageIdentity } from '../server/agent-identity.ts';
 import type { PageIdentity } from '../server/agent-identity.ts';
@@ -15,16 +29,9 @@ const decodeChatSearch = Schema.decodeUnknownOption(ChatSearch);
 const getAgentIdentity = createServerFn().handler(() => Effect.runPromise(pageIdentity));
 
 export const Route = createFileRoute('/chat')({
-  // A search that does not name a Thread as text opens a new Thread.
+  // No selection shows home. Sending the first message gives a draft its Thread id.
   validateSearch: (search: unknown): typeof ChatSearch.Type =>
     Option.getOrElse(decodeChatSearch(search), () => ({})),
-  // A new chat names its Thread in the URL, so a reload opens the same Thread.
-  beforeLoad: ({ search }) => {
-    if (search.thread === undefined) {
-      // oxlint-disable-next-line typescript/only-throw-error -- TanStack Router redirects by throwing.
-      throw redirect({ to: '/chat', search: { thread: crypto.randomUUID() }, replace: true });
-    }
-  },
   loader: () => getAgentIdentity(),
   component: Chat,
 });
@@ -37,85 +44,268 @@ declare module 'react' {
   }
 }
 
-// The draft design's `on-agent` token: the initial drawn on the Agent's color.
-const onAgentColor = '#FFFFFF';
+const samples = ['Help me plan my week', 'Draft a project update', 'Talk through a decision'];
 
-/** The Agent's color tokens, from its configured identity. */
-function identityTokens(identity: PageIdentity | undefined): CSSProperties | undefined {
-  return identity === undefined
-    ? undefined
-    : { '--color-agent': identity.color, '--color-on-agent': onAgentColor };
-}
-
-// Stop posts the Run to the cancel route (docs/thread-store.md, "Stopping a Run").
-const connection = fetchServerSentEvents('/api/chat', { cancelUrl: '/api/chat/cancel' });
-
-/**
- * A bare page for the Thread its URL names. It loads the Thread's stored
- * messages, follows a Run still in progress, sends one message at a time,
- * shows the streamed reply, and stops a Run while it is still going.
- */
-function Chat() {
-  const threadId = Route.useSearch().thread ?? '';
-  const identity = Route.useLoaderData();
-  const { messages, sendMessage, stop, isLoading, error } = useChat({
-    connection,
-    threadId,
-    persistence: true,
-  });
-  const [draft, setDraft] = useState('');
-
-  function submit(event: SubmitEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const text = draft.trim();
-    if (text === '' || isLoading) {
-      return;
-    }
-    setDraft('');
-    void sendMessage(text);
-  }
-
+function Welcome({
+  identity,
+  choose,
+}: {
+  readonly identity: PageIdentity;
+  readonly choose: (value: string) => void;
+}) {
   return (
-    <main style={identityTokens(identity)}>
-      {identity === undefined ? null : (
-        <header style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <AgentAvatar identity={identity} size={36} />
-          <span>{identity.name}</span>
-        </header>
-      )}
-      <h1>Chat</h1>
-      <ol>
-        {messages.map((message) => (
-          <li key={message.id}>
-            <strong>{speakerOf(message.role, identity)}: </strong>
-            {message.parts.map((part) => (part.type === 'text' ? part.content : '')).join('')}
-          </li>
+    <div className="welcome">
+      <AgentAvatar identity={identity} size={36} />
+      <h1>Start your first Thread</h1>
+      <p>
+        Write a message below, or <span className="desktop">choose</span>
+        <span className="phone">tap</span> a sample to draft it.
+      </p>
+      <div className="samples">
+        {samples.map((text) => (
+          <Button key={text} className="outline-action" onClick={() => choose(text)}>
+            {text}
+          </Button>
         ))}
-      </ol>
-      {error === undefined ? null : <p role="alert">{error.message}</p>}
-      <form onSubmit={submit}>
-        <input
-          aria-label="Message"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-        {/* Distinct keys make React replace the button. Reusing it would turn
-            the click that pressed Stop into a submit that sends the draft. */}
-        {isLoading ? (
-          <button key="stop" type="button" onClick={stop}>
-            Stop
-          </button>
-        ) : (
-          <button key="send" type="submit">
-            Send
-          </button>
-        )}
-      </form>
-    </main>
+      </div>
+    </div>
   );
 }
+function Chat() {
+  const selected = Route.useSearch().thread;
+  const navigate = Route.useNavigate();
+  const identity = Route.useLoaderData();
+  const { view, rows, error, refresh } = useThreads(selected);
+  const latest = view?.transcript.at(-1);
+  const active = activeState(latest);
+  const live = useLiveReply(active ? latest?.runId : undefined, refresh);
+  const open = rows?.find((row) => row.threadId === selected);
+  const home = selected === undefined;
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width:1023px)');
+    const changed = () => setPhone(media.matches);
+    changed();
+    media.addEventListener('change', changed);
+    return () => media.removeEventListener('change', changed);
+  }, []);
+  const [drafts, setDrafts] = useState(new Map<string, string>());
+  const [errors, setErrors] = useState(new Map<string, string>());
+  const [rowErrors, setRowErrors] = useState(new Map<string, string>());
+  const [busy, setBusy] = useState(new Set<string>());
+  const field = useRef<HTMLTextAreaElement>(null);
+  const key = selected ?? '';
+  const draft = drafts.get(key) ?? '';
+  const current = useRef(selected);
+  useLayoutEffect(() => {
+    current.current = selected;
+  }, [selected]);
 
-/** Who wrote a message: the Agent's name for its replies, else the message's role. */
-function speakerOf(role: string, identity: PageIdentity | undefined): string {
-  return role === 'assistant' && identity !== undefined ? identity.name : role;
+  const [pinned, setPinned] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const keepBottom = useRef(true);
+  const ready = !!view;
+  useEffect(() => {
+    if (ready && !selected && window.matchMedia('(min-width:1024px)').matches) {
+      field.current?.focus();
+    }
+  }, [selected, ready]);
+  useLayoutEffect(() => {
+    keepBottom.current = true;
+    setPinned(false);
+  }, [selected, latest?.inputId]);
+  useLayoutEffect(() => {
+    const el = scroll.current;
+    if (el && !home && keepBottom.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [live, latest?.runId, latest?.status, ready, home]);
+
+  function updateDraft(value: string) {
+    setDrafts((old) => new Map(old).set(key, value));
+    setErrors((old) => new Map(old).set(key, ''));
+  }
+  function homePage() {
+    if (home) {
+      field.current?.focus();
+    } else {
+      void navigate({ search: {} });
+    }
+  }
+  async function act(action: 'send' | 'stop' | 'again', row?: ThreadSummary) {
+    const id = row?.threadId ?? key;
+    if (busy.has(id)) {
+      return;
+    }
+    const report = row ? setRowErrors : setErrors;
+    setRowErrors((old) => new Map(old).set(id, ''));
+    setErrors((old) => new Map(old).set(id, ''));
+
+    setBusy((old) => new Set(old).add(id));
+    try {
+      if (action === 'stop') {
+        if (selected && latest) {
+          await stopReply(selected, latest.runId);
+        }
+      } else {
+        const target = id || chatId();
+        await startMessage(target, row?.latest.text ?? draft.trim());
+        if (action === 'send') {
+          setDrafts((old) => {
+            const next = new Map(old);
+            next.delete(id);
+            return next;
+          });
+          if (!id && current.current === undefined) {
+            await navigate({ search: { thread: target } });
+          }
+        }
+      }
+    } catch (error_) {
+      report((old) => new Map(old).set(id, explanation(error_)));
+    } finally {
+      refresh();
+      setBusy((old) => {
+        const next = new Set(old);
+        next.delete(id);
+        return next;
+      });
+    }
+  }
+  const count =
+    rows?.filter((row) => row.threadId !== selected && needsOwner(row.latest)).length ?? 0;
+  const first = home && rows?.length === 0;
+  const style: CSSProperties | undefined = identity && {
+    '--color-agent': identity.color,
+    '--color-on-agent': '#FFFFFF',
+  };
+  const title = open?.title ?? (home || ready ? 'New Thread' : 'Loading Thread…');
+  const state = live && active === 'thinking' ? 'replying' : active;
+  const status =
+    state === 'replying' && latest ? { ...latest, status: 'replying' as const } : latest;
+  const header = identity && (
+    <>
+      <AgentAvatar identity={identity} size={22} />
+      <strong>{title}</strong>
+      <Status entry={status ?? open?.latest} />
+    </>
+  );
+  return (
+    <main className="chat" data-home={home} data-first={first} style={style}>
+      <aside>
+        {identity && (
+          <div className="topbar">
+            <AgentAvatar identity={identity} size={24} />
+            <span>{identity.name}</span>
+            <Button className="desktop" onClick={homePage}>
+              New Thread
+            </Button>
+          </div>
+        )}
+        {rows ? (
+          <ThreadList
+            rows={rows}
+            selected={selected}
+            busy={busy}
+            errors={rowErrors}
+            retry={(row) => void act('again', row)}
+          />
+        ) : (
+          !error && <p className="loading">Loading Threads…</p>
+        )}
+        {first && <p className="desktop empty-list">Your Threads will appear here.</p>}
+      </aside>
+      <div className="page" data-live={!!state}>
+        {error && <Notice text={error} />}
+        {identity && (
+          <>
+            {(!home || first) && (
+              <div
+                className="reading"
+                ref={scroll}
+                onScroll={(event) => {
+                  const el = event.currentTarget;
+                  keepBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+                  const top = heading.current?.getBoundingClientRect().bottom;
+                  setPinned(
+                    top !== undefined &&
+                      top <
+                        el.getBoundingClientRect().top +
+                          (window.matchMedia('(min-width:1024px)').matches ? 102 : 84),
+                  );
+                }}
+              >
+                {first ? (
+                  <Welcome
+                    identity={identity}
+                    choose={(value) => {
+                      updateDraft(value);
+                      field.current?.focus();
+                    }}
+                  />
+                ) : (
+                  <div className="column">
+                    <header>
+                      <AgentAvatar identity={identity} size={36} />
+                      <h1 ref={heading}>{title}</h1>
+                      <Status entry={status ?? open?.latest} />
+                    </header>
+                    {view?.transcript.map((entry) => (
+                      <div className="exchange" key={entry.inputId}>
+                        <p className="owner">{entry.text}</p>
+                        <Reply
+                          identity={identity}
+                          entry={entry}
+                          liveText={entry === latest ? live : undefined}
+                          pending={busy.has(key)}
+                          again={
+                            entry === latest && open ? () => void act('again', open) : undefined
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {home && !first && (
+              <header className="desktop new-title">
+                <AgentAvatar identity={identity} size={36} />
+                <h1>New Thread</h1>
+                <Status />
+              </header>
+            )}
+            {!home && (
+              <div className="pinned" data-pinned={pinned}>
+                <Button
+                  className="back phone"
+                  aria-label={count ? 'Threads, ' + count + ' need you' : 'Threads'}
+                  onClick={homePage}
+                >
+                  <svg width="20" height="22" aria-hidden="true" viewBox="0 0 20 22">
+                    <path d="m14 3-8 8 8 8" stroke="currentColor" strokeWidth="2" fill="none" />
+                  </svg>
+                  {count > 0 && <span>{count > 9 ? '9+' : count}</span>}
+                </Button>
+                {pinned && <div aria-hidden="true">{header}</div>}
+              </div>
+            )}
+            <Composer
+              field={field}
+              name={identity.name}
+              draft={draft}
+              onDraft={updateDraft}
+              onSend={() => void act('send')}
+              onStop={() => void act('stop')}
+              pending={!ready || busy.has(key)}
+              active={state}
+              error={errors.get(key) || rowErrors.get(key)}
+              home={home && phone}
+            />
+          </>
+        )}
+      </div>
+    </main>
+  );
 }

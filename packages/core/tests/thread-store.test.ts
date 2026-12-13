@@ -220,3 +220,67 @@ test("a Thread's messages carry the sequence number of the event that recorded e
     { sequence: 5, role: 'assistant', text: 'Hello from Odin.' },
   ]);
 });
+
+test('the list and transcript agree on a retry cut off twice and only show this Agent', async () => {
+  const view = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.executeAll(openTurn);
+      yield* store.execute({ _tag: 'RecoverRun', runId: 'r1', retryRunId: 'r2' });
+      yield* store.execute({ _tag: 'RecoverRun', runId: 'r2', retryRunId: 'r3' });
+      yield* store.rebuildProjections;
+      expect(yield* store.chatView('Mira', 't1')).toEqual({ threads: [], transcript: [] });
+      return yield* store.chatView('Odin', 't1');
+    }),
+  );
+  const latest = {
+    inputId: 'i1',
+    text: 'Hello?',
+    runId: 'r2',
+    status: 'cut-off',
+    startedAt: expect.any(String),
+    endedAt: expect.any(String),
+    restartedAt: expect.any(String),
+  };
+  expect(view.threads).toEqual([
+    { threadId: 't1', title: 'Hello?', activityAt: expect.any(String), latest },
+  ]);
+  expect(view.transcript).toEqual([{ ...latest, replies: [] }]);
+});
+
+test('a list row keeps its first title and offers the latest message after a stopped retry', async () => {
+  await withStore(recordTurn);
+  const view = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.executeAll([
+        {
+          _tag: 'ReceiveInput',
+          inputId: 'i2',
+          threadId: 't1',
+          principal: owner,
+          input: { kind: 'chat', text: 'Follow up' },
+        },
+        { _tag: 'StartRun', runId: 'r2', threadId: 't1', inputId: 'i2' },
+        { _tag: 'RecoverRun', runId: 'r2', retryRunId: 'r3' },
+        { _tag: 'RecordAssistantMessage', messageId: 'm2', runId: 'r3', text: 'Partial.' },
+        { _tag: 'StopRun', runId: 'r3', principal: owner },
+      ]);
+      return yield* store.chatView('Odin');
+    }),
+  );
+  expect(view.transcript).toEqual([]);
+  expect(view.threads).toMatchObject([
+    {
+      title: 'Hello?',
+      latest: {
+        text: 'Follow up',
+        status: 'stopped',
+        runId: 'r3',
+        restartedAt: expect.any(String),
+      },
+    },
+  ]);
+  expect(view.threads[0]?.latest).not.toHaveProperty('replies');
+});

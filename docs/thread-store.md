@@ -129,13 +129,27 @@ Recovery is a step of the Odin server's own opening of the store, not of opening
 
 ## Loading a Thread
 
-`GET /api/chat?threadId=<thread id>` answers with JSON that the chat client uses to restore a Thread, for example after a reload:
+`GET /api/chat?threadId=<thread id>` returns a JSON snapshot for API clients. The chat page itself restores a Thread through [the live Thread list and transcript](#the-live-thread-list-and-transcript). The snapshot contains the following fields.
 
 - `messages`: the Thread's stored messages in log order, as chat messages with one text part each. A message's id is the sequence number of the event that recorded it, as a string.
 - `activeRun`: `{ "runId": <id> }` for the Thread's `running` Run, or `null`. The client follows that Run as [Following a Run](#following-a-run) says.
 - `interrupts`: always `null`. Odin has no Approvals yet.
 
-A Thread that does not exist answers with no messages and no `activeRun`, because a new chat page names its Thread before its first message. Loading a Thread reads the configuration to find the database file, but it starts no Run of its own, so it does not need the model key. When the load is the request that opens the store, recovery at boot may start retries first. A configuration file that is missing or not valid is answered with 500 and the message that says what to fix.
+A Thread that does not exist answers with no messages and no `activeRun`, because the first accepted message opens a Thread. Loading a Thread reads the configuration to find the database file, but it starts no Run of its own, so it does not need the model key. When the load is the request that opens the store, recovery at boot may start retries first. A configuration file that is missing or not valid is answered with 500 and the message that says what to fix.
+
+## The live Thread list and transcript
+
+`GET /api/threads` reads the configured Agent's chat Threads. Add `?threadId=<id>` to include one transcript. The response is JSON with two arrays from the same committed view of the log.
+
+- `threads` has one row per Thread with a chat Run, newest activity first by event sequence. Each row has `threadId`, `title` (first Input text), `activityAt` (when the latest Run started or ended) and `latest` (the latest exchange without reply text). The list uses the latest Input text for Send again, even when it differs from the title.
+- `transcript` has one exchange per chat Input that started a Run, in Input order, for the selected Thread only. With no selection, an unknown Thread or one belonging to another Agent, this array is empty.
+
+An exchange has `inputId`, `text` (the owner's message), `runId`, `startedAt` and `status`. The transcript adds `replies`, the recorded assistant message texts in order. Times are ISO timestamps from the event envelopes. A retry replaces the first attempt for its Input and adds `restartedAt`, the time recovery recorded the first failure. The latest attempt supplies the Run id, start time and outcome.
+
+- A running Run is `thinking` until its first nonempty text delta, then `replying`. This distinction lives in server memory. Partial text comes only from [following the Run](#following-a-run).
+- An ended exchange has `endedAt` and a status of `completed`, `stopped`, `failed` or `cut-off`. The last is a retry interrupted by a second restart, identified by recovery's second-interruption reason. Other failures, including a retry that cannot start, are `failed` with a `reason`. Only completed and stopped Runs have recorded replies.
+
+The page refreshes this view while open and after actions. It follows only the selected active Run, rejoining from the beginning on a switch or reload. It discards live text when the stored outcome or a replacement Run arrives. A lost connection alone never signals failure of the Run. Stop names both the Thread and its current Run. Send again submits a fresh chat Input with a new Run id on the same Thread. A refused submission keeps the draft and shows the server's explanation.
 
 ## The database file
 

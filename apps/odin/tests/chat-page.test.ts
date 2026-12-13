@@ -24,21 +24,16 @@ function pageUrl(path: string): URL {
   return new URL(path, url);
 }
 
-test('the chat page names a new Thread in its URL, so a reload keeps the Thread', async () => {
+test('home keeps its own URL and cannot submit an unhydrated draft', async () => {
   const response = await fetch(pageUrl('/chat'), { redirect: 'manual' });
-
-  expect(response.status).toBeGreaterThanOrEqual(300);
-  expect(response.status).toBeLessThan(400);
-  const location = new URL(response.headers.get('location') ?? '', pageUrl('/'));
-  expect(location.pathname).toBe('/chat');
-  expect(location.searchParams.get('thread')).toMatch(
-    /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/,
-  );
+  expect(response.status).toBe(200);
+  const html = await response.text();
+  expect(html).toContain('Loading Threads');
+  expect(html).not.toContain('<form');
 });
 
-test('the chat page keeps the Thread its URL names, without a redirect', async () => {
+test('a Thread URL loads the chat window without a redirect', async () => {
   const response = await fetch(pageUrl('/chat?thread=thread-from-url'), { redirect: 'manual' });
-
   expect(response.status).toBe(200);
-  expect(await response.text()).toContain('<h1>Chat</h1>');
+  expect(await response.text()).toContain('Loading Threads');
 });

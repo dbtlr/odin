@@ -44,7 +44,9 @@ The repository is a pnpm workspace. [Vite+](https://viteplus.dev) (`vp`) runs fo
    ODIN_MODEL_API_KEY=<your key> pnpm dev
    ```
 
-   Open `/chat` on the address the server prints to talk to the Agent.
+   Open `/chat` on the address the server prints. Send a message to start a Thread. On desktop, choose **New Thread** to start another. On a phone, return to the list and write in the field at the bottom.
+
+   Switching Threads leaves each Run going. Open a Thread again to follow its reply. **Stop** keeps the reply so far. **Send again** sends another copy of the last message in that Thread. Unsent drafts stay in the tab while switching Threads and disappear on reload.
 
 Run the checks before you push:
 

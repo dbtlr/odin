@@ -46,3 +46,9 @@ export {
   threadStoreLayer,
   type ThreadMessage,
 } from './thread-store/store.ts';
+export type {
+  ChatView,
+  Exchange,
+  ThreadSummary,
+  TranscriptEntry,
+} from './thread-store/chat-view.ts';

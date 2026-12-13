@@ -1,0 +1,180 @@
+import type { ChatView } from '@odin/core';
+import { fetchServerSentEvents } from '@tanstack/ai-react';
+import { Schema } from 'effect';
+import { useCallback, useEffect, useState } from 'react';
+
+const exchange = {
+  inputId: Schema.String,
+  text: Schema.String,
+  runId: Schema.String,
+  startedAt: Schema.String,
+  restartedAt: Schema.optional(Schema.String),
+  endedAt: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String),
+  status: Schema.Literals(['thinking', 'replying', 'completed', 'stopped', 'failed', 'cut-off']),
+};
+const decodeView = Schema.decodeUnknownSync(
+  Schema.Struct({
+    threads: Schema.Array(
+      Schema.Struct({
+        threadId: Schema.String,
+        title: Schema.String,
+        activityAt: Schema.String,
+        latest: Schema.Struct(exchange),
+      }),
+    ),
+    transcript: Schema.Array(Schema.Struct({ ...exchange, replies: Schema.Array(Schema.String) })),
+  }),
+);
+const isExplanation = Schema.is(Schema.Struct({ error: Schema.String }));
+async function checked(response: Response) {
+  if (!response.ok) {
+    const problem: unknown = await response.json().catch(() => null);
+    throw new Error(
+      isExplanation(problem)
+        ? problem.error
+        : 'The server returned ' + response.status + '. Try again.',
+    );
+  }
+  return response;
+}
+
+// Non-loopback HTTP pages have getRandomValues but no randomUUID.
+export function chatId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
+export async function startMessage(threadId: string, text: string) {
+  const response = await checked(
+    await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        threadId,
+        runId: chatId(),
+        messages: [{ id: chatId(), role: 'user', content: text }],
+        tools: [],
+        context: [],
+        state: {},
+        forwardedProps: {},
+      }),
+    }),
+  );
+  // Detach from delivery only. The selected Run has a single reader, whether
+  // started here, by another tab, or by recovery.
+  void response.body?.cancel().catch(() => undefined);
+}
+export async function stopReply(threadId: string, runId: string) {
+  await checked(
+    await fetch('/api/chat/cancel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId, runId }),
+    }),
+  );
+}
+export function explanation(error: unknown) {
+  return error instanceof Error ? error.message : 'Could not reach the server. Try again.';
+}
+
+interface Snapshot extends ChatView {
+  readonly selected?: string;
+}
+export function useThreads(selected?: string) {
+  const [snapshot, setSnapshot] = useState<Snapshot>();
+  const [error, setError] = useState<string>();
+  const [revision, setRevision] = useState(0);
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    let tag: string | null = null;
+    async function load() {
+      try {
+        const query = selected === undefined ? '' : '?threadId=' + encodeURIComponent(selected);
+        const response = await fetch('/api/threads' + query, {
+          signal,
+          cache: 'no-store',
+          headers: tag ? { 'If-None-Match': tag } : undefined,
+        });
+        if (response.status !== 304) {
+          await checked(response);
+          const view = decodeView(await response.json());
+          if (signal.aborted) {
+            return;
+          }
+          tag = response.headers.get('etag');
+          setSnapshot({ ...view, selected });
+        }
+        if (!signal.aborted) {
+          setError(undefined);
+        }
+      } catch (error_) {
+        if (!signal.aborted) {
+          setError(explanation(error_));
+        }
+      }
+      if (!signal.aborted) {
+        timer = window.setTimeout(() => void load(), 1500);
+      }
+    }
+    void load();
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [selected, revision, refresh]);
+  return {
+    view: snapshot?.selected === selected ? snapshot : undefined,
+    rows: snapshot?.threads,
+    error,
+    refresh,
+  };
+}
+
+const connection = fetchServerSentEvents('/api/chat');
+
+// Joining by Run id isolates late chunks from a Thread the owner just left.
+// Abort detaches this reader, never the model request.
+export function useLiveReply(runId: string | undefined, refresh: () => void) {
+  const [live, setLive] = useState<{ id: string; text: string }>();
+  useEffect(() => {
+    if (!runId) {
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    async function follow(id: string) {
+      let text = '';
+      try {
+        for await (const chunk of connection.joinRun(id, signal)) {
+          if (signal.aborted) {
+            return;
+          }
+          if (chunk.type === 'TEXT_MESSAGE_CONTENT') {
+            text += chunk.delta;
+            setLive({ id, text });
+          }
+        }
+      } catch {
+        // Re-read the durable outcome. A restart can have replaced this Run.
+      }
+      if (!signal.aborted) {
+        refresh();
+        timer = window.setTimeout(() => void follow(id), 2000);
+      }
+    }
+    void follow(runId);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [runId, refresh]);
+  return live?.id === runId ? live?.text : undefined;
+}

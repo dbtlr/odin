@@ -28,6 +28,9 @@ _Avoid_: Engine, runtime, backend
 One line of work for one Agent, bound to one Workspace. An Agent's Threads run at the same time and share its memory.
 _Avoid_: Conversation, chat, session
 
+**Topic**:
+A subject the owner uses to group one Agent's Threads. Each Thread belongs to one Topic or is **Unfiled**. The owner can pin a Thread to keep it handy across moves. Filing and pinning leave the Thread's Workspace and the Agent's access unchanged.
+
 **Workspace**:
 A directory on Odin's host together with the secrets, tools, and Connections that a Thread bound to it may use.
 _Avoid_: Project, repo, checkout

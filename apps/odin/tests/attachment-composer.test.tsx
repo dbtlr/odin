@@ -154,3 +154,29 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+test('a file that cannot be read is refused and later picks still work', async () => {
+  render(<Draft />);
+  const broken = text('gone.txt');
+  vi.spyOn(broken, 'arrayBuffer').mockRejectedValueOnce(
+    new DOMException('gone', 'NotReadableError'),
+  );
+  const pick = user();
+  await pick.upload(picker(), broken);
+  await pick.upload(picker(), text('next.txt'));
+  expect(await screen.findByRole('button', { name: 'Remove next.txt' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Remove gone.txt' })).toBeNull();
+});
+
+test('a file that cannot be read is named in its refusal', async () => {
+  render(<Draft />);
+  const broken = text('gone.txt');
+  vi.spyOn(broken, 'arrayBuffer').mockRejectedValueOnce(
+    new DOMException('gone', 'NotReadableError'),
+  );
+  await user().upload(picker(), [broken, text('kept.txt')]);
+  expect((await screen.findByRole('alert')).textContent).toBe(
+    "!gone.txt couldn't be read. Attach it again.",
+  );
+  expect(screen.getByRole('button', { name: 'Remove kept.txt' })).toBeTruthy();
+});

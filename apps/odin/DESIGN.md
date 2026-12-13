@@ -295,6 +295,7 @@ A refused file never joins the tray. Its sentence sits under the composer, led b
 - "notes.txt is 1.2 MB. Text files can be up to 200 KB."
 - "data.txt can't be attached. Text files must be UTF-8 text."
 - "A file's name can't be used. Rename it and attach it again."
+- "gone.txt couldn't be read. Attach it again." for a file that moved or vanished after it was picked.
 - "A message can carry 4 attachments." for the files beyond the fourth.
 
 The sentence clears on the next pick, a removal, or a send.

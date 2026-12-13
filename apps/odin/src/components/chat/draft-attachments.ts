@@ -35,7 +35,17 @@ export async function readPicked({
   const refusals: Array<Refusal> = [];
   let tooMany = false;
   for (const file of files) {
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    let bytes: Uint8Array<ArrayBuffer>;
+    try {
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } catch {
+      // The file moved or vanished after it was picked. Refuse it and read on.
+      refusals.push({
+        text: `${file.name} couldn't be read. Attach it again.`,
+        name: attachmentName(file.name),
+      });
+      continue;
+    }
     const checked = classifyAttachment(file.name, bytes, agentName);
     if (!checked.ok) {
       refusals.push({ text: checked.reason, name: attachmentName(file.name) });

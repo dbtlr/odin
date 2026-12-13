@@ -122,3 +122,35 @@ test('a running Run keeps the tiles, hides their remove discs and turns attach o
     true,
   );
 });
+
+test('picks that overlap keep their order and explain the files past the fourth', async () => {
+  const { act } = await import('@testing-library/react');
+  render(<Draft />);
+  const first = [text('a.txt'), text('b.txt'), text('c.txt')];
+  const gate = deferred<ArrayBuffer>();
+  const bytes = await first[0].arrayBuffer();
+  vi.spyOn(first[0], 'arrayBuffer').mockReturnValueOnce(gate.promise);
+  const pick = user();
+  await pick.upload(picker(), first);
+  await pick.upload(picker(), [text('d.txt'), text('e.txt'), text('f.txt')]);
+  await act(async () => gate.resolve(bytes));
+  await waitFor(() =>
+    expect(screen.queryAllByRole('alert').map((alert) => alert.textContent)).toEqual([
+      '!A message can carry 4 attachments.',
+    ]),
+  );
+  const tray = screen.getByRole('list', { name: 'Attachments' });
+  expect(
+    within(tray)
+      .getAllByRole('button')
+      .map((disc) => disc.getAttribute('aria-label')),
+  ).toEqual(['Remove a.txt', 'Remove b.txt', 'Remove c.txt', 'Remove d.txt']);
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}

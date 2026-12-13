@@ -154,3 +154,43 @@ test('an attachment-titled Thread keeps its extension in the list and names the 
     screen.getByRole('heading', { level: 1, name: 'Screenshot 2026-12-13 at 09.41.png' }),
   ).toBeTruthy();
 });
+
+test('a file still being read when the message is sent stays in the draft', async () => {
+  const { act } = await import('@testing-library/react');
+  const posts: Array<{ messages: Array<{ content: unknown }> }> = [];
+  const user = await openChat(posts);
+  const normalFetch = globalThis.fetch;
+  const reply = deferred<Response>();
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/api/chat') {
+      posts.push(JSON.parse(String(init?.body)));
+      return reply.promise;
+    }
+    return normalFetch(url, init);
+  });
+  const field = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Message Mira' });
+  await waitFor(() => expect(field.disabled).toBe(false));
+  await user.type(field, 'See attached.');
+  const picker = document.querySelector<HTMLInputElement>('input[type=file]')!;
+  const file = new File(['Release notes'], 'notes.txt', { type: 'text/plain' });
+  const bytes = await file.arrayBuffer();
+  const gate = deferred<ArrayBuffer>();
+  vi.spyOn(file, 'arrayBuffer').mockReturnValueOnce(gate.promise);
+  await user.upload(picker, file);
+  await user.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(posts).toHaveLength(1));
+  await act(async () => gate.resolve(bytes));
+  await screen.findByRole('list', { name: 'Attachments' });
+  await act(async () => reply.resolve(new Response(null, { status: 200 })));
+  await waitFor(() => expect(field.value).toBe(''));
+  expect(newestContent(posts)).toBe('See attached.');
+  expect(screen.getByRole('button', { name: 'Remove notes.txt' })).toBeTruthy();
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}

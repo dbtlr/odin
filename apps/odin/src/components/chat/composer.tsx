@@ -106,20 +106,30 @@ export function Composer({
       (target.next ? discs.current.get(target.next) : textarea.current)?.focus();
     }
   });
-  async function add(files: ReadonlyArray<File>) {
+  // Picks are read one after another, so a later pick counts the files an
+  // earlier one added before React renders them, and keeps pick order.
+  const held = useRef(attachments.length);
+  useLayoutEffect(() => {
+    held.current = attachments.length;
+  }, [attachments]);
+  const reading = useRef(Promise.resolve());
+  function add(files: ReadonlyArray<File>) {
     if (locked || !files.length) {
       return;
     }
     setRefusals([]);
-    const read = await readPicked({
-      files,
-      agentName: name,
-      room: maxAttachments - attachments.length,
+    reading.current = reading.current.then(async () => {
+      const read = await readPicked({
+        files,
+        agentName: name,
+        room: maxAttachments - held.current,
+      });
+      setRefusals(read.refusals);
+      if (read.accepted.length) {
+        held.current += read.accepted.length;
+        onAttachments((old) => [...old, ...read.accepted]);
+      }
     });
-    setRefusals(read.refusals);
-    if (read.accepted.length) {
-      onAttachments((old) => [...old, ...read.accepted].slice(0, maxAttachments));
-    }
   }
   function remove(key: string) {
     const at = attachments.findIndex((attachment) => attachment.key === key);
@@ -136,14 +146,14 @@ export function Composer({
     const files = [...event.clipboardData.files];
     if (files.length) {
       event.preventDefault();
-      void add(files);
+      add(files);
     }
   }
   function dropped(event: DragEvent) {
     const files = [...event.dataTransfer.files];
     if (files.length) {
       event.preventDefault();
-      void add(files);
+      add(files);
     }
   }
   return (
@@ -207,7 +217,7 @@ export function Composer({
             onChange={(event) => {
               const files = [...(event.currentTarget.files ?? [])];
               event.currentTarget.value = '';
-              void add(files);
+              add(files);
             }}
           />
           <Field>

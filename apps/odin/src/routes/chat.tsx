@@ -239,6 +239,8 @@ function Chat() {
         if (!id && unavailable) {
           return;
         }
+        // A file still being read when Send was pressed joins the draft later; keep it.
+        const sent = new Set(attachments.map((attachment) => attachment.key));
         await startMessage({
           threadId: target,
           content: row
@@ -259,7 +261,10 @@ function Chat() {
             return next;
           };
           setDrafts(without);
-          setAttached(without);
+          setAttached((old) => {
+            const left = (old.get(id) ?? []).filter((attachment) => !sent.has(attachment.key));
+            return left.length ? new Map(old).set(id, left) : without(old);
+          });
           if (!id && current.current === undefined) {
             await navigate({ search: { thread: target } });
           }

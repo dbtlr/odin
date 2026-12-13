@@ -278,7 +278,7 @@ The owner may have the app open on more than one device. When a slip is answered
 
 #### Attachments
 
-The attach button opens the file picker for images and text files, several at a time; on a phone, the picker also offers the camera. At desktop width, pasting a file into the field or dropping one on the composer attaches it too. A message carries up to four attachments: images up to 5 MB and text files up to 200 KB (see [the Thread store](../../docs/thread-store.md#attachment-content)).
+The attach button opens the file picker for images and text files, several at a time; on a phone, the picker also offers the camera. Pasting a file into the field or dropping one on the composer attaches it too. A message carries up to four attachments: images up to 5 MB and text files up to 200 KB (see [the Thread store](../../docs/thread-store.md#attachment-content)).
 
 While the draft holds attachments, the capsule grows a tray above its field row. The tray's tiles start 14px inside the capsule's edge, sit 10px apart, are 64px tall with `--radius-sm` corners, and keep 6px above the field row. When they overflow, the tray scrolls sideways and the capsule's padding cuts the last tile, so a hidden tile still shows.
 
@@ -294,6 +294,7 @@ A refused file never joins the tray. Its sentence sits under the composer, led b
 - "clip.png is 48 MB. Images can be up to 5 MB."
 - "notes.txt is 1.2 MB. Text files can be up to 200 KB."
 - "data.txt can't be attached. Text files must be UTF-8 text."
+- "A file's name can't be used. Rename it and attach it again."
 - "A message can carry 4 attachments." for the files beyond the fourth.
 
 The sentence clears on the next pick, a removal, or a send.
@@ -390,7 +391,7 @@ With existing Threads, the empty desktop page shows the usual header with the av
 
 At desktop width, New Thread opens an empty Thread page with its composer focused. When already there, it just focuses the field. Sending opens the new Thread, titled by the message, with the Agent thinking, and its row joins Working.
 
-On a phone, the composer pinned at the bottom of home starts a new Thread: its placeholder reads "Message {name} to start a Thread", and while the owner writes, a hint above it reads "Sending starts a new Thread", led by a pen-on-square glyph. Sending opens the new Thread. The list scrolls under the composer, which sits on `list` with no fade, shadow, or hairline. The composer's focus ring is the same on home and in a Thread.
+On a phone, the composer pinned at the bottom of home starts a new Thread: its placeholder reads "Message {name} to start a Thread", and while the draft holds text or an attachment, a hint above it reads "Sending starts a new Thread", led by a pen-on-square glyph. Sending opens the new Thread. The list scrolls under the composer, which sits on `list` with no fade, shadow, or hairline. The composer's focus ring is the same on home and in a Thread.
 
 With no Threads yet, home shows "Start your first Thread" at `--text-title` in `--font-prose`, the note "Write a message below, or tap a sample to draft it.", and a few outlined sample messages. A sample fills and focuses the composer; it does not send.
 

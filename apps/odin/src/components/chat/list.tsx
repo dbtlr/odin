@@ -1,5 +1,7 @@
 import { TopicIcon } from './topic-icon.tsx';
-import type { Topic, ThreadSummary } from '@odin/core';
+import type { Topic } from '@odin/core';
+import type { AttachedSummary as ThreadSummary } from './attachment-rules.ts';
+import { MiddleCut } from './attachments.tsx';
 import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@ui-sdk/react/button';
@@ -63,7 +65,11 @@ export function ThreadList({ rows, topics, selected, retry, busy, errors }: List
                       aria-current={threadId === selected ? 'page' : undefined}
                     >
                       <span className="row-label">
-                        <span>{row.title}</span>
+                        {row.titleFromAttachment ? (
+                          <MiddleCut name={row.title} />
+                        ) : (
+                          <span>{row.title}</span>
+                        )}
                         {row.pinned && title !== 'Pinned' && (
                           <span className="active-pin" aria-label="Pinned">
                             <TopicIcon name="pin" />

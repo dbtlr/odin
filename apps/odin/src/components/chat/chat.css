@@ -7,6 +7,7 @@
 
 @import './theme.css';
 @import './topics.css';
+@import './attachments.css';
 
 .chat {
   @apply grid bg-column font-ui text-ink;
@@ -29,7 +30,7 @@
   cursor: default;
 }
 .chat :is(button, a):focus-visible,
-.composer:focus-within {
+.composer:has(textarea:focus) {
   outline: 2px solid var(--color-focus);
   outline-offset: 2px;
   box-shadow: 0 0 6px 5px var(--color-focus-halo);
@@ -402,9 +403,8 @@
 .composer {
   position: relative;
   display: flex;
-  align-items: flex-end;
-  padding: 8px 8px 8px 22px;
-  gap: 12px;
+  flex-direction: column;
+  padding: 8px;
   background: var(--color-composer);
   border-radius: var(--radius-xl);
 }
@@ -444,7 +444,7 @@
   margin: 12px 0 0 8px;
   align-items: baseline;
 }
-.notice span {
+.notice > span:first-child {
   display: inline-grid;
   place-items: center;
   width: 17px;

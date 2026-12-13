@@ -98,6 +98,8 @@ const SectionRow = Schema.Struct({
   section: Schema.String,
   revision: Schema.String,
 });
+// SQLite NOCASE only folds ASCII letters.
+const topicOrder = new Intl.Collator('en');
 const TopicRow = Schema.Struct({ id: Schema.String, name: Schema.String, revision: Schema.String });
 const FilingRow = Schema.Struct({
   threadId: Schema.String,
@@ -179,7 +181,7 @@ export const makeThreadStore = Effect.gen(function* () {
   const topics = (agentId: string, newId?: string) =>
     rows(
       TopicRow,
-      sql`SELECT id,name,revision FROM topics WHERE agent_id=${agentId} OR id=${newId ?? null} ORDER BY name COLLATE NOCASE, id`,
+      sql`SELECT id,name,revision FROM topics WHERE agent_id=${agentId} OR id=${newId ?? null}`,
     );
   const input = (id: string) =>
     Effect.map(
@@ -448,7 +450,9 @@ export const makeThreadStore = Effect.gen(function* () {
     sql
       .withTransaction(
         Effect.gen(function* () {
-          const directory = yield* topics(name);
+          const directory = (yield* topics(name)).toSorted(
+            (a, b) => topicOrder.compare(a.name, b.name) || a.id.localeCompare(b.id),
+          );
           const filings = yield* rows(
             FilingRow,
             sql`SELECT f.thread_id AS threadId,f.topic_id AS topicId,f.pinned FROM thread_filing f JOIN threads t ON t.id=f.thread_id WHERE t.agent_name=${name}`,

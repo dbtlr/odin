@@ -142,17 +142,23 @@ function Chat() {
   const visibleRows = filtered ? rows?.filter((row) => row.topicId === currentFilter) : rows;
   const hidden =
     rows?.filter((row) => row.topicId !== currentFilter && needsOwner(row.latest)).length ?? 0;
+  function changeFilter(id: string | null | undefined) {
+    if (!drafts.get('')?.trim()) {
+      setChoice(undefined);
+    }
+    setFilter(id);
+  }
   const controls = {
     phone,
     rows: rows ?? [],
     topics,
     refresh,
-    filter: setFilter,
+    filter: changeFilter,
     choose: setChoice,
     start: (id: string | null) => {
       setFilter(id);
-      setChoice(id);
       homePage();
+      setChoice(id);
     },
   };
   useEffect(() => {
@@ -192,6 +198,9 @@ function Chat() {
     if (home && !inSettings) {
       field.current?.focus();
     } else {
+      if (!drafts.get('')?.trim()) {
+        setChoice(undefined);
+      }
       void navigate({ search: {} });
     }
   }
@@ -365,7 +374,7 @@ function Chat() {
           identity && (
             <div className="topbar">
               {filtered ? (
-                <TopicBack clear={() => setFilter(undefined)} count={hidden} />
+                <TopicBack clear={() => changeFilter(undefined)} count={hidden} />
               ) : (
                 <>
                   <AgentAvatar identity={identity} size={24} />

@@ -305,3 +305,24 @@ test('a removed draft destination needs an explicit replacement and keeps unsent
   expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Keep this');
   expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(false);
 });
+
+test('leaving an empty Topic draft restores Unfiled but switching with text keeps the destination', async () => {
+  vi.stubGlobal('fetch', async () => snapshot());
+  const user = await openChat();
+  async function startInFleet() {
+    await user.click(await screen.findByRole('button', { name: 'All Threads' }));
+    await user.click(await screen.findByRole('button', { name: 'New Thread in Fleet' }));
+    await screen.findByRole('button', { name: 'Topic for new Thread: Fleet' });
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(false),
+    );
+  }
+  await startInFleet();
+  await user.click(screen.getByRole('button', { name: 'All Threads, 1 need you' }));
+  expect(screen.getByRole('button', { name: 'Topic for new Thread: Unfiled' })).toBeTruthy();
+  await startInFleet();
+  await user.type(screen.getByRole('textbox'), 'Backups');
+  await user.click(screen.getByRole('button', { name: 'All Threads, 1 need you' }));
+  expect(screen.getByRole('button', { name: 'Topic for new Thread: Fleet' })).toBeTruthy();
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Backups');
+});

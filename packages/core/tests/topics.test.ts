@@ -114,3 +114,21 @@ test('first filing is atomic and cannot refile an existing Thread on a later Inp
     }),
   );
 });
+
+test('the Topic directory sorts accented names alphabetically', async () => {
+  await withStore(start);
+  await withStore(
+    Effect.flatMap(ThreadStore, (store) =>
+      store.executeAll([
+        { ...create, topicId: 'z', name: 'Zebra' },
+        { ...create, topicId: 'e', name: 'Éclair' },
+        { ...create, topicId: 'a', name: 'Alpha' },
+      ]),
+    ),
+  );
+  expect((await withStore(read)).topics.map((topic) => topic.name)).toEqual([
+    'Alpha',
+    'Éclair',
+    'Zebra',
+  ]);
+});

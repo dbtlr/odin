@@ -13,13 +13,13 @@ modified: 2026-12-13
 
 The owner can attach images and text files to a chat Input. An image can be up to 5 MB. The model sees a Thread's attachments on every later Run of that Thread, including the retry that [recovery at boot](../thread-store.md#recovery-at-boot) starts, so the store must keep them for good.
 
-[ADR-0005](0005-replayable-event-log.md) keeps every event and rebuilds every projection from the log. An event that carried the bytes, as base64 the way an uploaded avatar does today, would make the log self-contained. But the log is read in full on every rebuild and every version upgrade, base64 adds a third to the size, and the projection that serves the transcript would hold a second copy.
+[ADR-0005](0005-replayable-event-log.md) keeps every event and rebuilds every projection from the log. An event that carried the bytes, as base64 the way an uploaded avatar does today, would make the log self-contained. But the log is read in full on every rebuild of the projections, base64 adds a third to the size, and the projection that serves the transcript would hold a second copy.
 
 ## Decision
 
 The Thread store keeps attachment bytes in a content table in its own SQLite database file. A row holds the bytes once, keyed by the SHA-256 hash of the bytes, with the content type the server checked. The row is written in the same transaction as the event that first names it, so an Input and its attachments commit or roll back together.
 
-- An event names an attachment by its hash, together with the file name, content type and size that the Input gave it. The log holds no bytes.
+- An event names an attachment by its hash, together with the file name the Input gave it and the content type and size the server checked. The log holds no bytes.
 - The content table is not a projection. It is never cleared or rebuilt. Rebuilding the projections reads the log alone, and the rebuilt projections name the same hashes.
 - The store never deletes a row. An attachment stays as long as the event that names it, which is for good.
 - Equal bytes are stored once, whichever Inputs and Threads name them.

@@ -140,9 +140,32 @@ describe('Receive Input', () => {
         threadId: 't1',
         inputId: 'i2',
         principal: owner,
-        input: { kind: 'chat', text: 'Hello?' },
+        input: { kind: 'chat', text: 'Hello?', attachments: [] },
       },
     ]);
+  });
+
+  test('names held content by its stored type and size, under the name the Input gives it', () => {
+    const id = 'ab'.repeat(32);
+    const state = {
+      ...stateWith(),
+      heldContent: new Map([[id, { contentType: 'image/png', size: 9 }]]),
+    };
+    const reuse = {
+      ...receive('i2'),
+      attachments: [{ kind: 'stored', id, name: 'again.png' }],
+    } as const;
+    expect(events(state, reuse)).toMatchObject([
+      { input: { attachments: [{ id, name: 'again.png', contentType: 'image/png', size: 9 }] } },
+    ]);
+  });
+
+  test('rejects reusing content the store does not hold', () => {
+    const reuse = {
+      ...receive('i2'),
+      attachments: [{ kind: 'stored', id: 'ab'.repeat(32), name: 'gone.png' }],
+    } as const;
+    expect(rejection(stateWith(), reuse)).toBe('AttachmentNotHeld');
   });
 
   test('rejects an unknown Thread', () => {

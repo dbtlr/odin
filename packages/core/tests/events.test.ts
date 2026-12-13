@@ -1,11 +1,17 @@
 import { Effect, Exit } from 'effect';
 import { expect, test } from 'vite-plus/test';
-import { decodeStoredEvent } from '../src/thread-store/events.ts';
+import { decodeStoredEvent, encodeEventPayload } from '../src/thread-store/events.ts';
 
 // One stored sample of every event type and version the store has written.
 // These rows are literal: they stand for data already in someone's log, so a
 // schema change that stops decoding one of them breaks the log (ADR-0005).
-const storedSamples = [
+const storedSamples: ReadonlyArray<{
+  readonly type: string;
+  readonly version: number;
+  readonly payload: string;
+  /** The current event the row decodes to, when an upgrade changes it. */
+  readonly decoded?: unknown;
+}> = [
   {
     type: 'TopicCreated',
     version: 1,
@@ -54,6 +60,19 @@ const storedSamples = [
     version: 1,
     payload:
       '{"_tag":"InputReceived","threadId":"t1","inputId":"i1","principal":{"kind":"owner"},"input":{"kind":"chat","text":"Hello?"}}',
+    // Version 1 had no attachments.
+    decoded: {
+      _tag: 'InputReceived',
+      threadId: 't1',
+      inputId: 'i1',
+      principal: { kind: 'owner' },
+      input: { kind: 'chat', text: 'Hello?', attachments: [] },
+    },
+  },
+  {
+    type: 'InputReceived',
+    version: 2,
+    payload: `{"_tag":"InputReceived","threadId":"t1","inputId":"i2","principal":{"kind":"owner"},"input":{"kind":"chat","text":"","attachments":[{"id":"${'ab'.repeat(32)}","name":"shot.png","contentType":"image/png","size":2048},{"id":"${'cd'.repeat(32)}","name":"cliproxy.log","contentType":"text/plain; charset=utf-8","size":12}]}}`,
   },
   {
     type: 'RunStarted',
@@ -83,11 +102,29 @@ const storedSamples = [
   },
 ];
 
-test.each(storedSamples)('decodes stored $type version $version', (sample) => {
+test.each(storedSamples)('decodes stored $type version $version', ({ decoded, ...sample }) => {
   const event = Effect.runSync(decodeStoredEvent({ sequence: 1, ...sample }));
 
   expect(event._tag).toBe(sample.type);
-  expect(event).toEqual(JSON.parse(sample.payload));
+  expect(event).toEqual(decoded ?? JSON.parse(sample.payload));
+});
+
+test('a new Input is written at version 2 with its attachments', () => {
+  const event = {
+    _tag: 'InputReceived',
+    threadId: 't1',
+    inputId: 'i1',
+    principal: { kind: 'owner' },
+    input: {
+      kind: 'chat',
+      text: 'See this.',
+      attachments: [{ id: 'ab'.repeat(32), name: 'a.png', contentType: 'image/png', size: 9 }],
+    },
+  } as const;
+  const stored = encodeEventPayload(event);
+
+  expect(stored.version).toBe(2);
+  expect(Effect.runSync(decodeStoredEvent({ sequence: 1, ...stored }))).toEqual(event);
 });
 
 test('refuses a version it has no decoder for', () => {

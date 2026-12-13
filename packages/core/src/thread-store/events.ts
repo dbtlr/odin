@@ -16,8 +16,20 @@ const StoredModelSelection = Schema.Struct({
 export const Principal = Schema.Struct({ kind: Schema.Literal('owner') });
 export type Principal = typeof Principal.Type;
 
-/** What an Input carries. Only a chat message exists so far. */
-export const InputContent = Schema.Struct({ kind: Schema.Literal('chat'), text: Schema.String });
+/** One Attachment as an event names it: its content id, never its bytes (ADR-0008). */
+const StoredAttachmentRef = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  contentType: Schema.String,
+  size: Schema.Number,
+});
+
+/** What an Input carries. Only a chat message exists so far: its text and its attachments in order. */
+export const InputContent = Schema.Struct({
+  kind: Schema.Literal('chat'),
+  text: Schema.String,
+  attachments: Schema.Array(StoredAttachmentRef),
+});
 export type InputContent = typeof InputContent.Type;
 
 export const AgentConfigured = Schema.TaggedStruct('AgentConfigured', {
@@ -105,6 +117,13 @@ export const ThreadOpened = Schema.TaggedStruct('ThreadOpened', {
   agentName: Schema.String,
 });
 
+const inputReceivedV1 = Schema.TaggedStruct('InputReceived', {
+  threadId: Schema.String,
+  inputId: Schema.String,
+  principal: Principal,
+  input: Schema.Struct({ kind: Schema.Literal('chat'), text: Schema.String }),
+});
+
 export const InputReceived = Schema.TaggedStruct('InputReceived', {
   threadId: Schema.String,
   inputId: Schema.String,
@@ -174,7 +193,7 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   TopicRemoved: 1,
   TopicRenamed: 1,
   ThreadOpened: 1,
-  InputReceived: 1,
+  InputReceived: 2,
   RunStarted: 1,
   AssistantMessageRecorded: 1,
   RunCompleted: 1,
@@ -211,6 +230,7 @@ function isOdinEventType(type: string): type is OdinEventType {
 }
 
 const decodeSectionV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(sectionV1));
+const decodeInputV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(inputReceivedV1));
 const decodeCurrent = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinEvent));
 
 /**
@@ -242,6 +262,12 @@ export function decodeStoredEvent({
         const { color: _color, ...value } = event.section.value;
         return { ...event, section: { kind: 'identity', value } };
       }),
+    );
+  }
+  if (type === 'InputReceived' && version === 1) {
+    return decodeInputV1(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, input: { ...event.input, attachments: [] } })),
     );
   }
   if (!isOdinEventType(type) || currentEventVersion[type] !== version) {

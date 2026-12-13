@@ -4,7 +4,7 @@ title: ADR-0005 - The Thread store's event log is fully replayable
 description: The Thread store keeps every event it records, and every projection can be rebuilt from the log. Event schemas are versioned and never break. Model text deltas are not events.
 status: proposed
 created: 2026-12-10
-modified: 2026-12-11
+modified: 2026-12-13
 ---
 
 # ADR-0005 - The Thread store's event log is fully replayable
@@ -40,3 +40,4 @@ The Thread store keeps every event it records. The log is the source of truth, a
 - 2026-12-10: A client that disconnects no longer ends a Run (ADR-0006), so only a crash, a restart, or a failure loses a Run's messages.
 - 2026-12-11: Recovery at boot retries a Run that a restart cut off, so recording parts of a Run while it is still going waits for Runs that call tools.
 - 2026-12-11: The owner can stop a Run. A stopped Run records its messages so far with Run stopped, so the reply the owner saw stays in the Thread.
+- 2026-12-13: Attachment bytes live in a content table beside the log, not in events ([ADR-0008](0008-attachment-content.md)). The content table is not a projection, so rebuilding the projections from the log still holds.

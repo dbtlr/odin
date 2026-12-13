@@ -39,6 +39,10 @@ _Avoid_: Project, repo, checkout
 Anything that makes a Thread act. Its kinds are a chat message, a Request, a Schedule firing, and a Trigger event.
 _Avoid_: Message, event, prompt
 
+**Attachment**:
+An image or a text file that the owner sends with a chat Input. It belongs to that Input and stays with its Thread, and the model sees it on every later Run of the Thread.
+_Avoid_: Upload, file, media
+
 **Run**:
 One execution of the agent loop, started by one Input.
 _Avoid_: Turn, job, task

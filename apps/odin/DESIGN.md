@@ -4,7 +4,7 @@ This is the design contract for the Odin web app. Read it before you design, bui
 
 The contract covers the window's layout, the inside of one Thread (its header, its transcript, and its composer), the list of Threads on desktop and on a phone, Settings for the Agent and browser, the installed app and its offline page. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
 
-The first working list and Thread view cover text chat. Controls appear with their features. Until attachments ship, omit the attach button. The gear opens settings. The text field starts 22px inside the capsule without the attach button.
+Controls appear with their features. The gear opens settings.
 
 ## Installed app and offline page
 
@@ -78,10 +78,10 @@ The table defines the contract for each role. The palettes above set its main co
 | `--color-slip`            | A slip that waits for the owner, the "Needs you" band, and the popover or bottom sheet that holds a slip opened from a row. It is the strongest tint in the window.                                                                                                                            | `ink`, `ink-muted` 4.5:1; `edge-control`, `focus` 3:1          |
 | `--color-media`           | Media panels: an image, a chart, or a file row. Quieter than `slip`.                                                                                                                                                                                                                           | `ink`, `ink-muted` 4.5:1; `edge-control`, `chart` 3:1          |
 | `--color-fold`            | A folded slip, an opened fold's body, and a reply's details. Quieter than `slip`.                                                                                                                                                                                                              | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1                   |
-| `--color-composer`        | The composer capsule.                                                                                                                                                                                                                                                                          | `ink`, `ink-muted` 4.5:1; `edge-control`, `action` 3:1         |
-| `--color-raised`          | Outlined buttons, row actions, text fields, a file's icon tile, and an identifier chip on a slip or in an opened fold.                                                                                                                                                                         | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1                   |
+| `--color-composer`        | The composer capsule, and the ring around a tray tile's remove disc.                                                                                                                                                                                                                           | `ink`, `ink-muted` 4.5:1; `edge-control`, `action` 3:1         |
+| `--color-raised`          | Outlined buttons, row actions, text fields, a file's icon tile, a file tile in the composer's tray, and an identifier chip on a slip or in an opened fold.                                                                                                                                     | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1                   |
 | `--color-code`            | An identifier chip in prose.                                                                                                                                                                                                                                                                   | `ink` 4.5:1                                                    |
-| `--color-ink`             | Text, the outcome glyph in an idle status line and in a row, a pressed row action's edge, and the edge of a field whose save was refused.                                                                                                                                                      | See each surface                                               |
+| `--color-ink`             | Text, the outcome glyph in an idle status line and in a row, a pressed row action's edge, the edge of a field whose save was refused, and a tray tile's remove disc, whose × is drawn in `column`.                                                                                             | See each surface                                               |
 | `--color-ink-muted`       | Secondary text and icons: meta, captions, notes, and placeholders.                                                                                                                                                                                                                             | See each surface                                               |
 | `--color-highlight`       | List bullets, the quote mark, the streaming caret, the thinking and replying glyphs in the status line, and the avatar's backing when no image is configured.                                                                                                                                  | 3:1 on `column` and `list`                                     |
 | `--color-on-highlight`    | A glyph or initial drawn on `highlight`.                                                                                                                                                                                                                                                       | 4.5:1 on `highlight`                                           |
@@ -132,14 +132,14 @@ The Agent's prose sets at a line height of 1.62. UI text sets at 1.45 to 1.5. He
 
 ### Radius
 
-| Token           | Value  | Use                                                                               |
-| --------------- | ------ | --------------------------------------------------------------------------------- |
-| `--radius-xs`   | 8px    | Theme swatches and the color picker swatch.                                       |
-| `--radius-sm`   | 12px   | Text fields, file icon tiles, the offline app mark and identifier chips.          |
-| `--radius-md`   | 20px   | Media panels, the owner's messages, attached images, and slip and Topic popovers. |
-| `--radius-lg`   | 24px   | Slips, an opened fold's body, and a reply's details.                              |
-| `--radius-xl`   | 30px   | The composer, and a bottom sheet's top corners.                                   |
-| `--radius-pill` | 9999px | Buttons, row actions, folds, the lamp, and other round controls.                  |
+| Token           | Value  | Use                                                                                  |
+| --------------- | ------ | ------------------------------------------------------------------------------------ |
+| `--radius-xs`   | 8px    | Theme swatches and the color picker swatch.                                          |
+| `--radius-sm`   | 12px   | Text fields, file icon tiles, tray tiles, the offline app mark and identifier chips. |
+| `--radius-md`   | 20px   | Media panels, the owner's messages, attached images, and slip and Topic popovers.    |
+| `--radius-lg`   | 24px   | Slips, an opened fold's body, and a reply's details.                                 |
+| `--radius-xl`   | 30px   | The composer, and a bottom sheet's top corners.                                      |
+| `--radius-pill` | 9999px | Buttons, row actions, folds, the lamp, and other round controls.                     |
 
 The Needs you band and the open row have square corners: they span the list's full width.
 
@@ -151,9 +151,9 @@ A Thread opens scrolled to its newest message, on desktop as on a phone. The Thr
 
 On a phone, home is the list and fills the screen on `list`. Opening a Thread replaces home, and the Thread fills the screen on `column` with 22px side margins.
 
-Every block inset in the transcript (a slip, a media panel, a link preview) spans the full reading column, so the column has one right edge.
+Every block inset in the transcript (a slip, a media panel, a link preview) spans the full reading column, so the column has one right edge. The owner's messages are not inset blocks: a pill and its attachments align to the column's right edge at their own widths.
 
-The transcript stacks its entries with a 30px gap on a phone and 34px at desktop width. Within an entry, parts stack 18px apart.
+The transcript stacks its entries with a 30px gap on a phone and 34px at desktop width. Within an entry, parts stack 18px apart, except in an owner message, whose attachments and pill stack 8px apart so they read as one message.
 
 Every control has a hit area of at least 44px by 44px. A quiet control, such as a fold, keeps its look and grows its hit area through padding.
 
@@ -163,11 +163,19 @@ This contract designs Threads that a chat Input started: the owner's own message
 
 ### Header
 
-The Agent's avatar sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600. It wraps when long and is clamped to three lines with an ellipsis; the full first message stays visible as the first message below. Under the title, the status line shows the Agent's state on one line of fixed height, so the header never shifts when the state changes. See [The Agent's avatar and status](#the-agents-avatar-and-status). The header opens the transcript and scrolls with it; on both layouts, a pinned bar repeats it in compact form once its title scrolls away (see [Layout](#layout) and [Inside a Thread on a phone](#inside-a-thread-on-a-phone)).
+The Agent's avatar sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600. The title is the first message's text, or, when the first message has only attachments, its first attachment's name. It wraps when long and is clamped to three lines with an ellipsis; the full first message stays visible as the first message below. Under the title, the status line shows the Agent's state on one line of fixed height, so the header never shifts when the state changes. See [The Agent's avatar and status](#the-agents-avatar-and-status). The header opens the transcript and scrolls with it; on both layouts, a pinned bar repeats it in compact form once its title scrolls away (see [Layout](#layout) and [Inside a Thread on a phone](#inside-a-thread-on-a-phone)).
 
 ### The owner's messages
 
-An owner message is a pill on the right, at most 84% of the column's width on a phone and 70% at desktop width. Its text is `--text-base` Geist on `owner-pill`. An attached image sits above the pill, right-aligned, 232px wide on a phone and 300px at desktop width, with `--radius-md` corners and no shadow.
+An owner message is a pill on the right, at most 84% of the column's width on a phone and 70% at desktop width. Its text is `--text-base` Geist on `owner-pill`. A message that has only attachments has no pill.
+
+The message's attachments stack above the pill, right-aligned and 8px apart, in the order the owner added them, images first and then files:
+
+- **One image** is 232px wide on a phone and 300px at desktop width. It keeps its aspect ratio up to a height of 1.5 times its width, and a taller image is cropped from the center to that height.
+- **Two or more images** form a grid of squares in the same width, two to a row with an 8px gap: 112px squares on a phone and 146px at desktop width, each cropped from the center. An odd last image sits at the right of its row.
+- **A text file** is the [file row](#media) with its Open button, 84% of the column's width on a phone and 300px at desktop width, so a usual name fits beside Open. A long name wraps. Several files stack 8px apart.
+
+Images have `--radius-md` corners, no frame, and no shadow, and keep their own colors. Tapping an image opens it at full size in a new tab, and Open opens a file's text in a new tab. An image that cannot be shown takes a file row instead, so the transcript never shows a broken image.
 
 ### The Agent's avatar and status
 
@@ -254,7 +262,7 @@ A Run cut off by one restart is retried once with the same Input. An Input shows
 
 The composer is a `composer` capsule with `--radius-xl` corners at the bottom of the Thread. As a message grows onto more lines, the attach and send buttons stay pinned to the capsule's bottom edge, 8px in, so send stays under the thumb. It holds a round attach button (on `raised`, with an `edge-control` ring), the message field, and a round send button in `action`. At rest, its field reads "Message {name}". At desktop width, an 18px fade from transparent to `column` sits above it, so the transcript reads as passing under it.
 
-Send is disabled until the page can handle a submission and the draft contains more than whitespace. Disabled Send keeps its 44px circle, with an `ink-muted` arrow on `control-off`. Enter sends and Shift+Enter inserts a line break. Choosing a sample fills and focuses the field without sending. Switching Threads keeps each draft on the page until sent. A draft belongs only to this tab and can be lost on reload.
+Send is disabled until the page can handle a submission and the draft contains more than whitespace or holds an attachment. Disabled Send keeps its 44px circle, with an `ink-muted` arrow on `control-off`. Enter sends and Shift+Enter inserts a line break. Choosing a sample fills and focuses the field without sending. Switching Threads keeps each draft on the page until sent. A draft belongs only to this tab and can be lost on reload.
 
 While a Run is running, the composer is locked, and the sentence in the field carries the locked state:
 
@@ -264,9 +272,31 @@ While a Run is running, the composer is locked, and the sentence in the field ca
 
 When the server does not accept a message, for example because the model key is not set or another device already started a Run, no Run starts: the message stays in the field, unsent, with the server's sentence under the composer, led by the ringed exclamation mark, and no owner pill or fold appears.
 
-In each, the attach button is disabled with the field, and the send button becomes a Stop button: a 44px-high pill in `action` with a 16px square glyph and the label "Stop" in `on-action`. Stop ends the Run, which then shows as a stopped reply; a Run that ends before the stop takes hold keeps its own outcome, and one whose stop cannot be recorded shows as failed. A slip still waiting when the owner stops the Run is retired unanswered: it folds to "You stopped before answering" with its kind's glyph, above the stopped reply.
+In each, the attach button is disabled with the field, on `control-off` with an `ink-muted` glyph and no ring, and the send button becomes a Stop button: a 44px-high pill in `action` with a 16px square glyph and the label "Stop" in `on-action`. Stop ends the Run, which then shows as a stopped reply; a Run that ends before the stop takes hold keeps its own outcome, and one whose stop cannot be recorded shows as failed. A slip still waiting when the owner stops the Run is retired unanswered: it folds to "You stopped before answering" with its kind's glyph, above the stopped reply.
 
 The owner may have the app open on more than one device. When a slip is answered on one, it folds on every other, and a popover or bottom sheet holding it closes.
+
+#### Attachments
+
+The attach button opens the file picker for images and text files, several at a time; on a phone, the picker also offers the camera. At desktop width, pasting a file into the field or dropping one on the composer attaches it too. A message carries up to four attachments: images up to 5 MB and text files up to 200 KB (see [the Thread store](../../docs/thread-store.md#attachment-content)).
+
+While the draft holds attachments, the capsule grows a tray above its field row. The tray's tiles start 14px inside the capsule's edge, sit 10px apart, are 64px tall with `--radius-sm` corners, and keep 6px above the field row. When they overflow, the tray scrolls sideways and the capsule's padding cuts the last tile, so a hidden tile still shows.
+
+- **An image tile** is a 64px square of the image, cropped from the center.
+- **A file tile** is on `raised`, at most 196px wide, with 11px padding before an 18px `ink-muted` file glyph and 36px after the text, clear of the remove disc. Its name is in `--font-mono` at `--text-sm`. A long name is cut in the middle so its extension stays ("docker-co….yml"). Under it, its kind and size read "Text, 38 KB" in `ink-muted`, as on the sent file row.
+- **The remove disc** sits 4px in from a tile's top right corner: a 22px `ink` disc with a 12px × in `column`, ringed 2px in `composer` so it shows on any image. It is a Button labelled "Remove {file name}" with a 44px hit area. The tile itself is not a control.
+
+Removing a tile moves focus to the next tile's remove disc, then the previous one's, then the field. While a Run runs, the tray keeps its tiles and hides their remove discs. The draft's attachments belong to the tab, like its text. When the server refuses a message, the tray keeps its tiles as the field keeps its text. The composer on phone home has the same tray.
+
+A refused file never joins the tray. Its sentence sits under the composer, led by the ringed exclamation mark, where a refused send shows, one line per refused file, with the file's name in `--font-mono`:
+
+- "report.pdf can't be attached. {name} takes images and text files."
+- "clip.png is 48 MB. Images can be up to 5 MB."
+- "notes.txt is 1.2 MB. Text files can be up to 200 KB."
+- "data.txt can't be attached. Text files must be UTF-8 text."
+- "A message can carry 4 attachments." for the files beyond the fourth.
+
+The sentence clears on the next pick, a removal, or a send.
 
 ## The list
 
@@ -307,7 +337,7 @@ Use the Settings Field and Input for “Topic name”. Disable Create Topic or S
 
 A row links to its Thread, in two lines, with 10px by 24px padding (10px by 22px on a phone). A row action is a separate button beside the link, never inside it. It has no card, tint, or divider of its own.
 
-1. The Thread's label, its first message, on one line with an ellipsis: `--text-base` at weight 500 at desktop width, `--text-lg` on a phone. The time of its latest activity sits at the right in `--text-sm` `ink-muted` with tabular figures: a clock time today, then "Yesterday", then a weekday within the past week, then a day and short month.
+1. The Thread's label, its first message, on one line with an ellipsis; when the first message has only attachments, its first attachment's name, cut in the middle so its extension stays: `--text-base` at weight 500 at desktop width, `--text-lg` on a phone. The time of its latest activity sits at the right in `--text-sm` `ink-muted` with tabular figures: a clock time today, then "Yesterday", then a weekday within the past week, then a day and short month.
 2. The state: the contract's glyph in a fixed 18px slot, and a short fixed phrase in `--text-sm` `ink-muted`. Waiting rows use the slip's heading for the kind ("Needs your approval", "Needs your answer", "Needs a secret") with the `lamp` disc. Outcome rows say "Reply failed", "Reply cut off", or "Reply stopped" with the outcome glyph in `ink`. Live rows say what the Agent is doing and for how long ("Thinking, 40s", "Replying, 2m") with the status line's dots. Finished rows say "Replied" with the ringed check. A Thread with a waiting slip shows the waiting phrase, even if an earlier Run in it failed.
 
 Rows never use the random status phrases, and their glyphs never move: only the open Thread's status line is animated. A row that needs the owner stands out by its band and its glyph, never by color.
@@ -424,7 +454,7 @@ The app builds these parts from ui-sdk components.
 
 | Part                                                                        | ui-sdk component                                                                            |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Slip buttons, choices, Open, Send again, attach, send, and Stop             | Button                                                                                      |
+| Slip buttons, choices, Open, Send again, attach, send, Stop, and remove     | Button                                                                                      |
 | "Something else…" and its free-answer field                                 | Collapsible, with a Field and an Input                                                      |
 | The secret field                                                            | Field, with a Password Input; its note is the Field's description                           |
 | The reveal toggle                                                           | Toggle, with a visible pressed state                                                        |

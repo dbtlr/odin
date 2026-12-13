@@ -92,9 +92,6 @@
 .setting.wide {
   max-width: none;
 }
-.setting.color {
-  max-width: 172px;
-}
 .setting [data-slot='field-label'],
 .chat .phrase-head h2 {
   padding: 0;
@@ -122,19 +119,43 @@
 .color-box {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
+  padding-inline: 4px 10px;
 }
 .color-box input {
+  flex: 1;
+  min-width: 0;
   border: 0;
   padding: 0;
-  min-height: 46px;
+  min-height: 44px;
   background: transparent;
 }
-.swatch {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
+.color-box input[type='color'] {
   flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 6px;
+  cursor: pointer;
+}
+.color-box input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.color-box input::-webkit-color-swatch {
+  border: 1.5px solid var(--color-edge-control);
+  border-radius: var(--radius-xs);
+}
+.color-box input::-moz-color-swatch {
+  border: 1.5px solid var(--color-edge-control);
+  border-radius: var(--radius-xs);
+}
+.color-box .ratio {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-ink-muted);
+}
+.setting[data-invalid] .ratio {
+  font-weight: 500;
+  color: var(--color-ink);
 }
 .setting .select {
   display: flex;
@@ -381,8 +402,5 @@
   .color-box input,
   .phrase-row input {
     font-size: var(--text-lg);
-  }
-  .setting.color {
-    max-width: 200px;
   }
 }

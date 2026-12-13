@@ -61,16 +61,12 @@ export const PhraseLists = Schema.Struct({
   'waiting.secret': phraseList,
 });
 
-/**
- * An Agent as the configuration file defines it. `avatar` and `color` are
- * checked only as text here: a bad value warns and falls back when the
- * Agent's identity is resolved (see agent-identity.ts), so it never stops a Run.
- */
 export const AgentConfig = Schema.Struct({
   name: Schema.NonEmptyString,
   instructions: Schema.NonEmptyString,
   model: ModelSelection,
   avatar: Schema.optionalKey(Schema.String),
+  // Older files can still include a color. Only the browser theme supplies it now.
   color: Schema.optionalKey(Schema.String),
   phrases: Schema.optionalKey(PhraseLists),
 });

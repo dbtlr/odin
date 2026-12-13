@@ -18,7 +18,6 @@ test('the settings response decodes, and its identity is what the chat page show
   expect(pageIdentityOf(settings)).toEqual({
     name: 'odin',
     initial: 'O',
-    color: '#3B32C4',
     avatarUrl: '/api/agent/avatar?revision=a',
   });
 });

@@ -1,3 +1,4 @@
+import { ThemeHead } from '../theme/head.tsx';
 import { HeadContent, Scripts, createRootRoute } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import type { ReactNode } from 'react';
@@ -10,7 +11,6 @@ export const Route = createRootRoute({
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },
       { title: 'Odin' },
-      { name: 'theme-color', content: '#f8f3f6' },
     ],
     links: [
       { rel: 'manifest', href: '/manifest.json' },
@@ -31,9 +31,10 @@ function RootDocument({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <HeadContent />
+        <ThemeHead />
       </head>
       <body>
         {children}

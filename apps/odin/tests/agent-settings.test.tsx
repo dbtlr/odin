@@ -11,6 +11,7 @@ import { sampleSettings } from './settings-fixture.ts';
 
 // jsdom lacks the popover and layout parts a Select opens with (ui-sdk testing guide).
 beforeAll(() => {
+  localStorage.setItem('odin.theme', JSON.stringify({ theme: 'Fjord' }));
   HTMLElement.prototype.showPopover = function () {};
   HTMLElement.prototype.hidePopover = function () {};
   Element.prototype.getAnimations = () => [];
@@ -99,7 +100,6 @@ async function open(path: string, phone = false) {
   router.update({ history: createMemoryHistory({ initialEntries: [path] }) });
   Route.options.loader = async () => ({
     name: 'Configured',
-    color: '#3B32C4',
     initial: 'C',
     avatarUrl: undefined,
   });
@@ -119,7 +119,7 @@ test('the gear opens Identity beside an index that sums up each section', async 
   const user = await open('/chat?thread=one');
   await user.click(await screen.findByRole('button', { name: 'Settings' }));
   expect(await screen.findByRole('heading', { level: 1, name: 'Identity' })).toBeTruthy();
-  expect((await row(/^Identity/)).textContent).toContain('odin, #3B32C4');
+  expect((await row(/^Identity/)).textContent).toContain('odin');
   expect((await row(/^Model/)).textContent).toContain('claude-opus-5-5 on Fleet gateway');
   expect((await row(/^Status phrases/)).textContent).toContain('1 phrase for thinking');
   expect((await row(/^Instructions/)).textContent).toContain('Answer briefly.');
@@ -146,9 +146,7 @@ test('a name draft survives leaving settings, and saving renames the Agent at on
   expect(kept.value).toBe('Mira');
 
   await user.click(screen.getByRole('button', { name: 'Save' }));
-  expect(posts).toEqual([
-    { section: 'identity', revision: 'a', value: { name: 'Mira', color: '#3B32C4' } },
-  ]);
+  expect(posts).toEqual([{ section: 'identity', revision: 'a', value: { name: 'Mira' } }]);
   expect((await screen.findByRole('status')).textContent).toMatch(/^Saved at \d\d:\d\d\./);
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   await user.click(screen.getByRole('link', { name: /^Threads/ }));
@@ -291,7 +289,6 @@ test('a chosen image previews until saved and submits as a data URL', async () =
   await waitFor(() => expect(posts).toHaveLength(1));
   expect(posts[0]?.value).toEqual({
     name: 'odin',
-    color: '#3B32C4',
     image: 'data:image/png;base64,cG5n',
   });
 });
@@ -597,4 +594,110 @@ test('revisiting a thinking Run keeps its phrase across Thread switches', async 
   await waitFor(() => expect(header()).toContain('Pondering'));
   await user.click(await row(/^Thread one/));
   await waitFor(() => expect(header()).toContain('Mulling'));
+});
+
+const hex = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Highlight' });
+
+test('Theme previews each draft separately and saves only readable highlights in this browser', async () => {
+  const posts = serve({ settings: sampleSettings, models: {} });
+  const user = await open('/chat?settings=identity&thread=one');
+  await user.click(await row(/^Theme/));
+  const click = async (name: string) => user.click(screen.getByRole('button', { name }));
+  const change = (value: string) => fireEvent.input(hex(), { target: { value } });
+  expect(hex().value).toBe('#1558AD');
+  await click('Ember Dark');
+  change('#90E0CC');
+  expect(document.documentElement.style.getPropertyValue('--highlight')).toBe('#90E0CC');
+  change('#111111');
+  expect(screen.getByRole('alert').textContent).toContain('contrast');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Use Ember' }).disabled).toBe(true);
+  expect(document.documentElement.style.getPropertyValue('--highlight')).toBe('#90E0CC');
+  await click('Fjord Light');
+  expect(hex().value).toBe('#1558AD');
+  await click('Ember Dark');
+  expect(hex().value).toBe('#111111');
+  change('#90E0CC');
+  await click('Use Ember');
+  expect(JSON.parse(localStorage.getItem('odin.theme') ?? 'null')).toEqual({
+    theme: 'Ember',
+    highlights: { Ember: '#90E0CC' },
+  });
+  change('nope');
+  expect(screen.getByRole('alert').textContent).toContain('six hex digits');
+  await click('Reset to default');
+  expect(hex().value).toBe('#FFB780');
+  await click('Discard');
+  expect(hex().value).toBe('#90E0CC');
+  await click('Reset to default');
+  await click('Save');
+  expect(screen.queryByRole('button', { name: 'Reset to default' })).toBeNull();
+  await user.click(screen.getByRole('link', { name: 'Settings' }));
+  expect((await row(/^Theme/)).textContent).toContain('Ember');
+  expect(posts).toHaveLength(0);
+});
+
+test('a change from another tab keeps the current preview intact until the owner leaves Theme', async () => {
+  localStorage.setItem('odin.theme', JSON.stringify({ theme: 'Linden' }));
+  serve({ settings: sampleSettings, models: {} });
+  const user = await open('/chat?settings=theme');
+  await user.click(await screen.findByRole('button', { name: 'Iris Dark' }));
+  fireEvent.input(hex(), { target: { value: '#90E0CC' } });
+  localStorage.setItem('odin.theme', JSON.stringify({ theme: 'Fjord' }));
+  fireEvent(window, new StorageEvent('storage', { key: 'odin.theme' }));
+  expect(document.documentElement.dataset.theme).toBe('Iris');
+  expect(document.documentElement.style.getPropertyValue('--highlight')).toBe('#90E0CC');
+  await user.click(screen.getByRole('link', { name: 'Settings' }));
+  await row(/^Theme.*Fjord/);
+  expect(document.documentElement.dataset.theme).toBe('Fjord');
+});
+
+test('keyboard focus returns to Highlight when a theme action disappears', async () => {
+  localStorage.setItem(
+    'odin.theme',
+    JSON.stringify({ theme: 'Fjord', highlights: { Fjord: '#0D47A1' } }),
+  );
+  serve({ settings: sampleSettings, models: {} });
+  const user = await open('/chat?settings=theme&thread=one');
+  async function activate(name: string) {
+    (await screen.findByRole('button', { name })).focus();
+    await user.keyboard('{Enter}');
+    expect.soft(document.activeElement === hex(), name).toBe(true);
+  }
+  await activate('Reset to default');
+  await activate('Save');
+  await user.click(screen.getByRole('button', { name: 'Iris Dark' }));
+  await activate('Use Iris');
+  await user.click(screen.getByRole('button', { name: 'Fjord Light' }));
+  await activate('Discard');
+});
+
+test('saving a highlight keeps another theme’s update even before its storage event arrives', async () => {
+  localStorage.setItem('odin.theme', JSON.stringify({ theme: 'Fjord' }));
+  serve({ settings: sampleSettings, models: {} });
+  const user = await open('/chat?settings=theme');
+  fireEvent.input(hex(), { target: { value: '#002244' } });
+  localStorage.setItem(
+    'odin.theme',
+    JSON.stringify({ theme: 'Iris', highlights: { Iris: '#90E0CC' } }),
+  );
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect(JSON.parse(localStorage.getItem('odin.theme') ?? 'null')).toEqual({
+    theme: 'Fjord',
+    highlights: { Iris: '#90E0CC', Fjord: '#002244' },
+  });
+});
+
+test('a failed write keeps other temporary highlights while the browser still returns old settings', async () => {
+  localStorage.setItem('odin.theme', JSON.stringify({ theme: 'Fjord' }));
+  serve({ settings: sampleSettings, models: {} });
+  const user = await open('/chat?settings=theme');
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Quota exceeded');
+  });
+  fireEvent.input(hex(), { target: { value: '#002244' } });
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await user.click(screen.getByRole('button', { name: 'Iris Dark' }));
+  await user.click(screen.getByRole('button', { name: 'Use Iris' }));
+  await user.click(screen.getByRole('button', { name: 'Fjord Light' }));
+  expect(hex().value).toBe('#002244');
 });

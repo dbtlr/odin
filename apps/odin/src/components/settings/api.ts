@@ -17,7 +17,6 @@ const AgentSettingsSchema = Schema.Struct({
   }),
   identity: Schema.Struct({
     name: Schema.String,
-    color: Schema.String,
     avatarUrl: Schema.optional(Schema.String),
   }),
   instructions: Schema.String,
@@ -46,7 +45,6 @@ const isProblem = Schema.is(
 
 export interface IdentityValue {
   readonly name: string;
-  readonly color: string;
   /** A replacement image as a data URL. Omitted, the saved image stays. */
   readonly image?: string;
 }
@@ -67,7 +65,7 @@ export function savedValue<S extends Section>(
   section: S,
 ): SectionValues[S] {
   const values: SectionValues = {
-    identity: { name: settings.identity.name, color: settings.identity.color },
+    identity: { name: settings.identity.name },
     instructions: settings.instructions,
     model: { provider: settings.model.provider, model: settings.model.model },
     phrases: settings.phrases,
@@ -160,7 +158,6 @@ export function pageIdentityOf(settings: AgentSettings): PageIdentity {
   return {
     name: settings.identity.name,
     initial: initialOf(settings.identity.name),
-    color: settings.identity.color,
     avatarUrl: avatarUrlOf(settings),
   };
 }

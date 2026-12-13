@@ -13,7 +13,6 @@ export const avatarPath = '/api/agent/avatar';
 export interface PageIdentity {
   readonly name: string;
   readonly initial: string;
-  readonly color: string;
   readonly avatarUrl: string | undefined;
 }
 
@@ -60,7 +59,6 @@ export const pageIdentity: Effect.Effect<PageIdentity | undefined> = savedIdenti
       identity && {
         name: identity.name,
         initial: identity.initial,
-        color: identity.color,
         avatarUrl: identity.avatarUrl,
       },
   ),

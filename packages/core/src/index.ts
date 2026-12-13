@@ -14,9 +14,6 @@ export {
   storeFilePath,
 } from './agent-config.ts';
 export {
-  checkColor,
-  contrastRatio,
-  defaultAgentColor,
   resolveAgentIdentity,
   type AgentAvatar,
   type AgentIdentity,

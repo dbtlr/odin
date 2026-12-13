@@ -51,21 +51,16 @@ interface SectionProps {
 
 function IdentitySection({ state, settings, refusal }: SectionProps) {
   const value = shownValue(state, settings, 'identity');
-  const color = /^#[0-9a-f]{3}(?:[0-9a-f]{3})?$/i.test(value.color)
-    ? value.color
-    : settings.identity.color;
   const imageError = refusal('image');
   const nameError = refusal('name');
-  const colorError = refusal('color');
   return (
     <>
       <div className="avatar-field">
-        <span style={{ '--color-agent': color }} className="avatar-preview">
+        <span className="avatar-preview">
           <AgentAvatar
             identity={{
               name: value.name,
               initial: initialOf(value.name),
-              color,
               avatarUrl: value.image ?? avatarUrlOf(settings),
             }}
             size={56}
@@ -99,18 +94,6 @@ function IdentitySection({ state, settings, refusal }: SectionProps) {
           Renaming {settings.identity.name} keeps all your Threads.
         </FieldDescription>
         {nameError && <Note kind="alert">{nameError}</Note>}
-      </Field>
-      <Field className="setting color" invalid={colorError ? true : undefined}>
-        <FieldLabel>Identity color</FieldLabel>
-        <span className="color-box">
-          <span aria-hidden="true" className="swatch" style={{ background: color }} />
-          <Input
-            value={value.color}
-            spellCheck={false}
-            onValueChange={(next) => state.edit('identity', { ...value, color: next })}
-          />
-        </span>
-        {colorError && <Note kind="alert">{colorError}</Note>}
       </Field>
     </>
   );
@@ -424,7 +407,7 @@ export function SectionPage({ section, state, phone, thread }: PageProps) {
 function fieldsOf(section: Section): ReadonlyArray<string> {
   switch (section) {
     case 'identity':
-      return ['name', 'color', 'image'];
+      return ['name', 'image'];
     case 'instructions':
       return ['instructions'];
     case 'model':

@@ -91,3 +91,25 @@ test('refuses a payload that does not match its stored type', () => {
 
   expect(Exit.isFailure(exit)).toBe(true);
 });
+
+test('upgrading a saved Identity discards only the old color and requires the original shape', () => {
+  const row = {
+    sequence: 8,
+    type: 'AgentSectionSaved',
+    version: 1,
+    payload:
+      '{"_tag":"AgentSectionSaved","agentId":"Odin","section":{"kind":"identity","value":{"name":"Mira","avatar":"old.svg","image":"data:image/png;base64,AA==","color":"#123456"}}}',
+  };
+  const upgraded = Effect.runSync(decodeStoredEvent(row));
+  expect(upgraded).toEqual({
+    _tag: 'AgentSectionSaved',
+    agentId: 'Odin',
+    section: {
+      kind: 'identity',
+      value: { name: 'Mira', avatar: 'old.svg', image: 'data:image/png;base64,AA==' },
+    },
+  });
+  const current = { ...row, payload: JSON.stringify(upgraded) };
+  expect(Exit.isFailure(Effect.runSyncExit(decodeStoredEvent(current)))).toBe(true);
+  expect(Effect.runSync(decodeStoredEvent({ ...current, version: 2 }))).toEqual(upgraded);
+});

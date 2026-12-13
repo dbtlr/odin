@@ -93,6 +93,8 @@ test('only failed chat navigations get offline Retry, without saving or replayin
   const html = await offline?.text();
   expect(html).toContain('Can’t reach Odin');
   expect(html).toContain('Retry');
+  expect(html).toContain('odin.theme');
+  expect(html).toContain('Iris');
   expect(html).toContain('data:font/woff2');
   expect(html).not.toContain('@theme');
   expect(html).not.toContain('private');

@@ -16,7 +16,7 @@ export const sectionTitles = {
 function summary(settings: AgentSettings, section: Section) {
   switch (section) {
     case 'identity':
-      return `${settings.identity.name}, ${settings.identity.color}`;
+      return settings.identity.name;
     case 'instructions':
       return settings.instructions.split('\n', 1)[0];
     case 'model':
@@ -43,7 +43,7 @@ export function refusedMarker(section: Section, save: SaveState & { kind: 'refus
   if (section === 'instructions') {
     return 'Not saved, instructions refused';
   }
-  return `Not saved, ${save.field === 'image' ? 'image' : save.field === 'color' ? 'color' : 'name'} refused`;
+  return `Not saved, ${save.field === 'image' ? 'image' : 'name'} refused`;
 }
 
 function marker(
@@ -64,13 +64,14 @@ function marker(
 }
 
 interface IndexProps {
+  readonly theme?: string;
   readonly state: AgentSettingsState;
   /** The open section's row at desktop width, or none on a phone. */
   readonly open?: Section;
   readonly thread?: string;
 }
 
-export function SettingsIndex({ state, open, thread }: IndexProps) {
+export function SettingsIndex({ state, open, thread, theme }: IndexProps) {
   const { settings, drafts, saves } = state;
   return (
     <nav aria-label="Settings" className="settings-index">
@@ -101,6 +102,14 @@ export function SettingsIndex({ state, open, thread }: IndexProps) {
           </div>
         );
       })}
+      <div className="thread-row">
+        <Link to="/chat" search={{ thread, settings: 'theme' }}>
+          <span className="row-label">
+            <span>Theme</span>
+          </span>
+          <span className="row-status">{theme ?? '…'}</span>
+        </Link>
+      </div>
     </nav>
   );
 }

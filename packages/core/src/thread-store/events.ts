@@ -28,16 +28,12 @@ export const AgentConfigured = Schema.TaggedStruct('AgentConfigured', {
 
 // Keep the stored shapes independent of server configuration and request validation.
 const strings = Schema.Array(Schema.String);
-export const AgentSection = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal('identity'),
-    value: Schema.Struct({
-      name: Schema.String,
-      color: Schema.String,
-      avatar: Schema.optionalKey(Schema.String),
-      image: Schema.optionalKey(Schema.String),
-    }),
-  }),
+const identity = {
+  name: Schema.String,
+  avatar: Schema.optionalKey(Schema.String),
+  image: Schema.optionalKey(Schema.String),
+};
+const otherSections = [
   Schema.Struct({ kind: Schema.Literal('instructions'), value: Schema.String }),
   Schema.Struct({
     kind: Schema.Literal('model'),
@@ -58,6 +54,20 @@ export const AgentSection = Schema.Union([
       'waiting.secret': strings,
     }),
   }),
+] as const;
+const sectionV1 = Schema.TaggedStruct('AgentSectionSaved', {
+  agentId: Schema.String,
+  section: Schema.Union([
+    Schema.Struct({
+      kind: Schema.Literal('identity'),
+      value: Schema.Struct({ ...identity, color: Schema.String }),
+    }),
+    ...otherSections,
+  ]),
+});
+export const AgentSection = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal('identity'), value: Schema.Struct(identity) }),
+  ...otherSections,
 ]);
 export type AgentSection = typeof AgentSection.Type;
 export const AgentSectionSaved = Schema.TaggedStruct('AgentSectionSaved', {
@@ -127,7 +137,7 @@ export type OdinEventType = OdinEvent['_tag'];
 /** The version each event type is written at. */
 export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   AgentConfigured: 1,
-  AgentSectionSaved: 1,
+  AgentSectionSaved: 2,
   ThreadOpened: 1,
   InputReceived: 1,
   RunStarted: 1,
@@ -165,6 +175,7 @@ function isOdinEventType(type: string): type is OdinEventType {
   return Object.hasOwn(currentEventVersion, type);
 }
 
+const decodeSectionV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(sectionV1));
 const decodeCurrent = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinEvent));
 
 /**
@@ -182,6 +193,22 @@ export function decodeStoredEvent({
   readonly version: number;
   readonly payload: string;
 }): Effect.Effect<OdinEvent, UndecodableEvent> {
+  const invalid = new UndecodableEvent({
+    sequence,
+    message: `Event ${sequence} is not a valid ${type} version ${version}`,
+  });
+  if (type === 'AgentSectionSaved' && version === 1) {
+    return decodeSectionV1(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => {
+        if (event.section.kind !== 'identity') {
+          return event;
+        }
+        const { color: _color, ...value } = event.section.value;
+        return { ...event, section: { kind: 'identity', value } };
+      }),
+    );
+  }
   if (!isOdinEventType(type) || currentEventVersion[type] !== version) {
     return Effect.fail(
       new UndecodableEvent({
@@ -190,10 +217,6 @@ export function decodeStoredEvent({
       }),
     );
   }
-  const invalid = new UndecodableEvent({
-    sequence,
-    message: `Event ${sequence} is not a valid ${type} version ${version}`,
-  });
   return decodeCurrent(payload).pipe(
     Effect.mapError(() => invalid),
     Effect.filterOrFail(

@@ -295,7 +295,7 @@ test('saving a display name preserves the original Thread owner and revisions ac
         _tag: 'SaveAgentSection',
         agentId: 'Odin',
         revision: null,
-        section: { kind: 'identity', value: { name: 'Mira', color: '#123456' } },
+        section: { kind: 'identity', value: { name: 'Mira' } },
       });
       return yield* store.sections;
     }),
@@ -325,7 +325,7 @@ test('a stale or foreign save cannot replace a newer section or affect an indepe
       }
       yield* store.execute({
         ...save,
-        section: { kind: 'identity', value: { name: 'O', color: '#111' } },
+        section: { kind: 'identity', value: { name: 'O' } },
       });
       yield* store.execute({
         ...save,

@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
 import { Reply } from '../src/components/chat/transcript.tsx';
 afterEach(cleanup);
-const identity = { name: 'Mira', initial: 'M', avatarUrl: undefined, color: '#3B32C4' };
+const identity = { name: 'Mira', initial: 'M', avatarUrl: undefined };
 const entry = {
   inputId: 'i',
   runId: 'r',

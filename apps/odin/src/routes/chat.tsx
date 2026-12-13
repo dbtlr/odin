@@ -1,3 +1,5 @@
+import { ThemeChooser } from '../theme/chooser.tsx';
+import { useTheme } from '../theme/use-theme.ts';
 import type { ThreadSummary } from '@odin/core';
 import { Button } from '@ui-sdk/react/button';
 import { Composer, Notice } from '../components/chat/composer.tsx';
@@ -24,19 +26,18 @@ import { Link, createFileRoute } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
 import { Effect, Option, Schema } from 'effect';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
 import { AgentAvatar } from '../components/agent-avatar.tsx';
 import { pageIdentity } from '../server/agent-identity.ts';
 import type { PageIdentity } from '../server/agent-identity.ts';
 
-// `settings` opens the Agent's settings: its index on a phone, or one section.
+// Theme is a browser preference and has its own editor outside the Agent sections.
 const ChatSearch = Schema.Struct({
   thread: Schema.optional(Schema.NonEmptyString),
-  settings: Schema.optional(Schema.Literals(['index', ...sections])),
+  settings: Schema.optional(Schema.Literals(['index', 'theme', ...sections])),
 });
 const decodeChatSearch = Schema.decodeUnknownOption(ChatSearch);
 
-// The Agent's name, avatar, and color (docs/configuration.md, "The Agent's identity"),
+// The Agent's name and avatar (docs/configuration.md, "The Agent's identity"),
 // for the first paint. The saved settings replace it once they load.
 const getAgentIdentity = createServerFn().handler(() => Effect.runPromise(pageIdentity));
 
@@ -47,14 +48,6 @@ export const Route = createFileRoute('/chat')({
   loader: () => getAgentIdentity(),
   component: Chat,
 });
-
-declare module 'react' {
-  // The chat UI's color tokens are CSS custom properties.
-  interface CSSProperties {
-    readonly '--color-agent'?: string;
-    readonly '--color-on-agent'?: string;
-  }
-}
 
 const samples = ['Help me plan my week', 'Draft a project update', 'Talk through a decision'];
 
@@ -86,6 +79,15 @@ function Welcome({
 function Chat() {
   const { thread: selected, settings: settingsView } = Route.useSearch();
   const navigate = Route.useNavigate();
+  const appearance = useTheme(settingsView === 'theme');
+  const destination = useRef<HTMLElement>(null);
+  const choosing = useRef(false);
+  useLayoutEffect(() => {
+    if (choosing.current && appearance.saved) {
+      destination.current?.focus({ preventScroll: true });
+    }
+    choosing.current = appearance.saved === null;
+  }, [appearance.saved]);
   const agentSettings = useAgentSettings();
   const { settings, reload: reloadSettings } = agentSettings;
   const loadedIdentity = Route.useLoaderData();
@@ -141,7 +143,7 @@ function Chat() {
     if (el && !home && keepBottom.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [live, latest?.runId, latest?.status, ready, home]);
+  }, [live, latest?.runId, latest?.status, ready, home, inSettings, appearance.saved]);
 
   function updateDraft(value: string) {
     setDrafts((old) => new Map(old).set(key, value));
@@ -197,10 +199,6 @@ function Chat() {
   const count =
     rows?.filter((row) => row.threadId !== selected && needsOwner(row.latest)).length ?? 0;
   const first = home && rows?.length === 0;
-  const style: CSSProperties | undefined = identity && {
-    '--color-agent': identity.color,
-    '--color-on-agent': '#FFFFFF',
-  };
   const title = open?.title ?? (home || ready ? 'New Thread' : 'Loading Thread…');
   const state = live && active === 'thinking' ? 'replying' : active;
   // A Run can stay active while the owner reads another Thread.
@@ -236,7 +234,24 @@ function Chat() {
     });
   }, [rows]);
   const phrase = picked?.phrase;
+  if (appearance.saved === null || settingsView === 'theme') {
+    return (
+      <ThemeChooser
+        destination={destination}
+        key={appearance.saved ? 'edit' : 'setup'}
+        thread={selected}
+        saved={appearance.saved ?? null}
+        save={appearance.save}
+        temporary={appearance.temporary}
+        identity={identity}
+      />
+    );
+  }
   const section = settingsView === 'index' ? (phone ? undefined : 'identity') : settingsView;
+  const warning = appearance.temporary && (
+    <Notice text="This browser couldn't save your theme. It applies until you reload." />
+  );
+  const listVisible = !phone || (inSettings ? !section : home);
   const needYou = rows?.filter((row) => needsOwner(row.latest)).length ?? 0;
   function openSettings() {
     void navigate({
@@ -260,10 +275,11 @@ function Chat() {
   return (
     <main
       className="chat"
+      ref={destination}
+      tabIndex={-1}
       data-home={inSettings ? undefined : home}
       data-first={!inSettings && first}
       data-settings={inSettings ? (section ? 'section' : 'index') : undefined}
-      style={style}
     >
       <aside>
         {inSettings ? (
@@ -285,7 +301,9 @@ function Chat() {
               </Button>
               {gear}
             </div>
+            {listVisible && warning}
             <SettingsIndex
+              theme={appearance.saved?.theme}
               state={agentSettings}
               open={phone ? undefined : section}
               thread={selected}
@@ -303,6 +321,7 @@ function Chat() {
             </div>
           )
         )}
+        {!inSettings && listVisible && warning}
         {inSettings ? null : rows ? (
           <ThreadList
             rows={rows}
@@ -416,6 +435,7 @@ function Chat() {
             />
           </>
         )}
+        {!listVisible && warning}
       </div>
     </main>
   );

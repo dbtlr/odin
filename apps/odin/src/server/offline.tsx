@@ -1,3 +1,4 @@
+import { ThemeHead } from '../theme/head.tsx';
 import { Button } from '@ui-sdk/react/button';
 import { renderToStaticMarkup } from 'react-dom/server';
 import styles from '../pwa/offline.css?inline';
@@ -8,12 +9,13 @@ import worker from '../pwa/worker.js?raw';
 const page =
   '<!doctype html>' +
   renderToStaticMarkup(
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <title>Can’t reach Odin</title>
         <style>{styles}</style>
+        <ThemeHead />
       </head>
       <body>
         <main>

@@ -63,6 +63,8 @@ const configure = Effect.flatMap(ThreadStore, (store) =>
   store.execute({ _tag: 'ConfigureAgent', agent }),
 );
 
+const url = (id: string) => `/api/attachments/${id}`;
+
 const contentOf = (id: string) =>
   Effect.flatMap(ThreadStore, (store) => store.attachmentContent(id));
 
@@ -219,4 +221,46 @@ test('an Input with no attachments has a message with none', async () => {
   );
 
   expect(messages).toEqual([{ sequence: 3, role: 'user', text: 'Plain.', attachments: [] }]);
+});
+
+test('a Thread opened with only attachments takes its title from the first one', async () => {
+  const view = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* configure;
+      yield* turn({ inputId: 'i1', runId: 'r1', attachments: [newLog, newImage] });
+      yield* store.execute({ _tag: 'CompleteRun', runId: 'r1' });
+      yield* turn({ inputId: 'i2', runId: 'r2', text: 'And this?', attachments: [newImage] });
+      return yield* store.chatView('Odin', 't1');
+    }),
+  );
+
+  const first = [
+    { ...newLog.ref, url: url(newLog.ref.id) },
+    { ...newImage.ref, url: url(newImage.ref.id) },
+  ];
+  const second = [{ ...newImage.ref, url: url(newImage.ref.id) }];
+  expect(view.threads).toMatchObject([
+    {
+      title: 'cliproxy.log',
+      titleFromAttachment: true,
+      latest: { inputId: 'i2', text: 'And this?', attachments: second },
+    },
+  ]);
+  expect(view.transcript).toMatchObject([
+    { inputId: 'i1', text: '', attachments: first },
+    { inputId: 'i2', text: 'And this?', attachments: second },
+  ]);
+});
+
+test('a Thread whose first Input has text takes its title from the text', async () => {
+  const view = await withStore(
+    Effect.gen(function* () {
+      yield* configure;
+      yield* turn({ inputId: 'i1', runId: 'r1', text: 'Look.', attachments: [newImage] });
+      return yield* Effect.flatMap(ThreadStore, (store) => store.chatView('Odin'));
+    }),
+  );
+
+  expect(view.threads).toMatchObject([{ title: 'Look.', titleFromAttachment: false }]);
 });

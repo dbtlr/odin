@@ -27,6 +27,7 @@ export {
   staleSection,
   decide,
   type AgentRecord,
+  type AttachmentInput,
   type Command,
   type RejectionRule,
   type RunRecord,
@@ -45,11 +46,13 @@ export {
   StoreError,
   ThreadStore,
   threadStoreLayer,
+  type AttachmentContent,
   type ThreadMessage,
 } from './thread-store/store.ts';
 export type {
   ChatView,
   Exchange,
+  ExchangeAttachment,
   ThreadSummary,
   TranscriptEntry,
 } from './thread-store/chat-view.ts';

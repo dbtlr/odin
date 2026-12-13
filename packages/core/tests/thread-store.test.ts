@@ -241,6 +241,7 @@ test('the list and transcript agree on a retry cut off twice and only show this 
   const latest = {
     inputId: 'i1',
     text: 'Hello?',
+    attachments: [],
     runId: 'r2',
     status: 'cut-off',
     startedAt: expect.any(String),
@@ -253,6 +254,7 @@ test('the list and transcript agree on a retry cut off twice and only show this 
       topicId: null,
       pinned: false,
       title: 'Hello?',
+      titleFromAttachment: false,
       activityAt: expect.any(String),
       latest,
     },

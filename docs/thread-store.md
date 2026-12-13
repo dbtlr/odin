@@ -71,7 +71,7 @@ Identity contains the editable name, color and optional image (the original file
 - `GET /api/agent/models?provider=<name>` returns the model ids from a configured provider. Both this request and a Model save use the server's endpoint and key pairing.
 - `POST /api/agent/settings` takes one section and its expected revision as JSON. An omitted replacement image keeps the saved one. A successful save returns the current settings. A stale revision returns 409. A validation or provider failure returns an explanation and leaves the previous values committed. The server never sends a test chat message.
 
-The settings response has the following shape. The revision strings are opaque. The optional `identity.avatarUrl` points to a remote image or the server's avatar route. A Model saved through chat also has a `checkedAt` ISO timestamp.
+The settings response has the following shape. The revision strings are opaque. The optional `identity.avatarUrl` points to a remote image or the server's avatar route. A Model saved through Settings also has a `checkedAt` ISO timestamp.
 
 ```json
 {

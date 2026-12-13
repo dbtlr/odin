@@ -78,4 +78,14 @@ export const threadStoreMigrations = Migrator.fromRecord({
     yield* sql`CREATE TABLE topics (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, name TEXT NOT NULL, revision TEXT NOT NULL)`;
     yield* sql`CREATE TABLE thread_filing (thread_id TEXT PRIMARY KEY, topic_id TEXT, pinned INTEGER NOT NULL DEFAULT 0)`;
   }),
+
+  // Attachment bytes live in a content table that is not a projection: no
+  // rebuild clears it, and no row is ever deleted (ADR-0008). A message names
+  // its attachments as JSON refs; every earlier message has none, so the
+  // default needs no rebuild.
+  '0004_attachments': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE attachment_content (id TEXT PRIMARY KEY, content_type TEXT NOT NULL, bytes BLOB NOT NULL)`;
+    yield* sql`ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'`;
+  }),
 });

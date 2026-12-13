@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { ThreadStore, threadStoreLayer } from '@odin/core';
+import type { AttachmentInput } from '@odin/core';
 import { Effect, Schema } from 'effect';
 import { createServer } from 'vite-plus';
 import type { ViteDevServer } from 'vite-plus';
@@ -428,7 +430,14 @@ const ThreadHydration = Schema.Struct({
     Schema.Struct({
       id: Schema.String,
       role: Schema.String,
-      parts: Schema.Array(Schema.Struct({ type: Schema.String, content: Schema.String })),
+      parts: Schema.Array(
+        Schema.Struct({
+          type: Schema.String,
+          content: Schema.optional(Schema.String),
+          source: Schema.optional(Schema.Struct({ type: Schema.String, value: Schema.String })),
+          metadata: Schema.optional(Schema.Struct({ name: Schema.String })),
+        }),
+      ),
     }),
   ),
   activeRun: Schema.NullOr(Schema.Struct({ runId: Schema.String })),
@@ -449,7 +458,7 @@ async function loadThread(threadId: string): Promise<typeof ThreadHydration.Type
 function textsOf(thread: typeof ThreadHydration.Type): Array<{ role: string; text: string }> {
   return thread.messages.map(({ role, parts }) => ({
     role,
-    text: parts.map(({ content }) => content).join(''),
+    text: parts.map(({ content }) => content ?? '').join(''),
   }));
 }
 
@@ -766,6 +775,7 @@ async function restartWithRunCutOff(turn: {
   readonly threadId: string;
   readonly runId: string;
   readonly text: string;
+  readonly attachments?: ReadonlyArray<AttachmentInput>;
 }): Promise<void> {
   await app.close();
   await recordRunningTurn(turn);
@@ -780,10 +790,12 @@ async function recordRunningTurn({
   threadId,
   runId,
   text,
+  attachments,
 }: {
   readonly threadId: string;
   readonly runId: string;
   readonly text: string;
+  readonly attachments?: ReadonlyArray<AttachmentInput>;
 }): Promise<void> {
   const agent = {
     name: 'Odin',
@@ -807,6 +819,7 @@ async function recordRunningTurn({
           inputId: `${runId}-input`,
           principal: { kind: 'owner' },
           input: { kind: 'chat', text },
+          attachments,
         },
         { _tag: 'StartRun', threadId, runId, inputId: `${runId}-input` },
       ]);
@@ -1203,3 +1216,309 @@ test('filing uses the hosted Agent and a refused first Topic sends no model requ
     ]),
   });
 }, 30_000);
+
+// Chat Attachments (docs/thread-store.md, "A chat message" and "Reading an attachment").
+
+const pngBytes = Buffer.concat([
+  Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'),
+  Buffer.from('a tiny picture'),
+]);
+const logText = 'GET /v1/models 200\nGET /v1/chat 502\n';
+const contentId = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+
+/** A new attachment part, as the chat page sends one. */
+function newPart(kind: 'image' | 'document', name: string, bytes: Buffer, mimeType?: string) {
+  return {
+    type: kind,
+    source: {
+      type: 'data',
+      value: bytes.toString('base64'),
+      mimeType: mimeType ?? (kind === 'image' ? 'image/png' : 'text/plain'),
+    },
+    metadata: { name },
+  };
+}
+
+/** A stored attachment part, as Send again sends one. */
+function storedPart(kind: 'image' | 'document', name: string, id: string) {
+  return {
+    type: kind,
+    source: { type: 'url', value: `/api/attachments/${id}` },
+    metadata: { name },
+  };
+}
+
+const imageUrlPart = {
+  type: 'image_url',
+  image_url: { url: `data:image/png;base64,${pngBytes.toString('base64')}`, detail: 'auto' },
+};
+const logBlock = {
+  type: 'text',
+  text: `<attachment name="cliproxy.log">\n${logText}\n</attachment>`,
+};
+
+test('a message with attachments sends the model its text, its text files, then its images', async () => {
+  const response = await postChat({
+    threadId: 'attach-send',
+    runId: 'attach-send-1',
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', content: 'What failed?' },
+          newPart('image', 'shot.png', pngBytes),
+          newPart('document', 'cliproxy.log', Buffer.from(logText)),
+        ],
+      },
+    ],
+  });
+  await response.text();
+
+  expect(response.status).toBe(200);
+  expect(conversationOf(modelRequests.at(-1))).toEqual([
+    {
+      role: 'user',
+      content: [{ type: 'text', text: 'What failed?' }, logBlock, imageUrlPart],
+    },
+  ]);
+});
+
+test('the bytes decide an attachment kind, never the part type or claimed type', async () => {
+  const response = await postChat({
+    threadId: 'attach-kind',
+    runId: 'attach-kind-1',
+    messages: [
+      {
+        role: 'user',
+        content: [newPart('image', 'cliproxy.log', Buffer.from(logText), 'image/png')],
+      },
+    ],
+  });
+  await response.text();
+
+  expect(response.status).toBe(200);
+  // The model adapter sends a lone text part as plain content.
+  expect(conversationOf(modelRequests.at(-1))).toEqual([{ role: 'user', content: logBlock.text }]);
+  const read = await fetch(appUrl(`/api/attachments/${contentId(Buffer.from(logText))}`));
+  expect(read.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+});
+
+test.each([
+  [
+    'a file that is neither an image nor text',
+    [newPart('document', 'report.pdf', Buffer.from('255044462d312e37e2e3cfd300', 'hex'))],
+    "report.pdf can't be attached. Odin takes images and text files.",
+  ],
+  [
+    'an image over 5 MB',
+    [newPart('image', 'clip.png', Buffer.concat([pngBytes, Buffer.alloc(6 * 1024 * 1024)]))],
+    'clip.png is 6.0 MB. Images can be up to 5 MB.',
+  ],
+  [
+    'five attachments',
+    Array.from({ length: 5 }, (_, i) => newPart('document', `${i}.txt`, Buffer.from('hi'))),
+    'A message can carry 4 attachments.',
+  ],
+  [
+    'a name with a control character',
+    [newPart('document', 'bad\nname.txt', Buffer.from('hi'))],
+    "A file's name can't be used. Rename it and attach it again.",
+  ],
+])('%s is refused with 400 and calls no model', async (_case, parts, sentence) => {
+  const before = modelRequests.length;
+  const response = await postChat({
+    threadId: 'attach-refused',
+    runId: 'attach-refused-1',
+    messages: [{ role: 'user', content: [{ type: 'text', content: 'See.' }, ...parts] }],
+  });
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: sentence });
+  expect(modelRequests).toHaveLength(before);
+  expect((await loadThread('attach-refused')).messages).toEqual([]);
+});
+
+test.each([
+  [
+    'an attachment part of another type',
+    { type: 'audio', source: { type: 'data', value: 'AA==' } },
+  ],
+  ['an attachment part with no name', { type: 'image', source: { type: 'data', value: 'AA==' } }],
+  [
+    'a part that is not base64',
+    {
+      type: 'image',
+      source: { type: 'data', value: '%%%', mimeType: 'image/png' },
+      metadata: { name: 'a.png' },
+    },
+  ],
+  ['a stored part with a malformed id', storedPart('image', 'a.png', 'ABC')],
+  [
+    'a stored part at another route',
+    {
+      type: 'image',
+      source: { type: 'url', value: 'https://example.com/a.png' },
+      metadata: { name: 'a.png' },
+    },
+  ],
+])('%s is refused with 400 and calls no model', async (_case, part) => {
+  const before = modelRequests.length;
+  const response = await postChat({
+    threadId: 'attach-shape',
+    runId: 'attach-shape-1',
+    messages: [{ role: 'user', content: [{ type: 'text', content: 'See.' }, part] }],
+  });
+
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: expect.any(String) });
+  expect(modelRequests).toHaveLength(before);
+});
+
+test('a message with neither text nor an attachment is refused with 400', async () => {
+  const response = await postChat({
+    threadId: 'attach-empty',
+    runId: 'attach-empty-1',
+    messages: [{ role: 'user', content: [] }],
+  });
+
+  expect(response.status).toBe(400);
+});
+
+test('a message of attachments alone is accepted', async () => {
+  const response = await postChat({
+    threadId: 'attach-alone',
+    runId: 'attach-alone-1',
+    messages: [{ role: 'user', content: [newPart('image', 'shot.png', pngBytes)] }],
+  });
+  await response.text();
+
+  expect(response.status).toBe(200);
+  expect(conversationOf(modelRequests.at(-1))).toEqual([{ role: 'user', content: [imageUrlPart] }]);
+});
+
+test('Send again reuses held content by its id, and an id the store does not hold is refused', async () => {
+  const first = await postChat({
+    threadId: 'attach-again',
+    runId: 'attach-again-1',
+    messages: [{ role: 'user', content: [newPart('image', 'shot.png', pngBytes)] }],
+  });
+  await first.text();
+  const before = modelRequests.length;
+
+  const missing = await postChat({
+    threadId: 'attach-again',
+    runId: 'attach-again-2',
+    messages: [{ role: 'user', content: [storedPart('image', 'gone.png', 'ef'.repeat(32))] }],
+  });
+  expect(missing.status).toBe(409);
+  expect(modelRequests).toHaveLength(before);
+
+  const again = await postChat({
+    threadId: 'attach-again',
+    runId: 'attach-again-3',
+    messages: [{ role: 'user', content: [storedPart('image', 'shot.png', contentId(pngBytes))] }],
+  });
+  await again.text();
+  expect(again.status).toBe(200);
+  expect(conversationOf(modelRequests.at(-1))).toEqual([
+    { role: 'user', content: [imageUrlPart] },
+    { role: 'assistant', content: replyParts.join('') },
+    { role: 'user', content: [imageUrlPart] },
+  ]);
+});
+
+test('loading a Thread gives a message one stored part per attachment', async () => {
+  const response = await postChat({
+    threadId: 'attach-load',
+    runId: 'attach-load-1',
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', content: 'Both.' },
+          newPart('document', 'cliproxy.log', Buffer.from(logText)),
+          newPart('image', 'shot.png', pngBytes),
+        ],
+      },
+    ],
+  });
+  await response.text();
+
+  const thread = await loadThread('attach-load');
+  expect(thread.messages[0]?.parts).toEqual([
+    { type: 'text', content: 'Both.' },
+    storedPart('document', 'cliproxy.log', contentId(Buffer.from(logText))),
+    storedPart('image', 'shot.png', contentId(pngBytes)),
+  ]);
+});
+
+test('a retry at boot sends the model the Input attachments again', async () => {
+  const release = holdNextReply('before answering');
+  await restartWithRunCutOff({
+    threadId: 'attach-retry',
+    runId: 'attach-retry-1',
+    text: 'Still there?',
+    attachments: [
+      {
+        kind: 'new',
+        ref: {
+          id: contentId(pngBytes),
+          name: 'shot.png',
+          contentType: 'image/png',
+          size: pngBytes.length,
+        },
+        bytes: new Uint8Array(pngBytes),
+      },
+      {
+        kind: 'new',
+        ref: {
+          id: contentId(Buffer.from(logText)),
+          name: 'cliproxy.log',
+          contentType: 'text/plain; charset=utf-8',
+          size: Buffer.byteLength(logText),
+        },
+        bytes: new Uint8Array(Buffer.from(logText)),
+      },
+    ],
+  });
+  await loadThread('attach-retry');
+  release();
+  await loadSettledThread('attach-retry');
+
+  expect(conversationOf(modelRequests.at(-1))).toEqual([
+    { role: 'user', content: [{ type: 'text', text: 'Still there?' }, logBlock, imageUrlPart] },
+  ]);
+});
+
+test('an attachment is read by its content id with its stored type, never sniffed, cached for good', async () => {
+  const response = await postChat({
+    threadId: 'attach-read',
+    runId: 'attach-read-1',
+    messages: [
+      {
+        role: 'user',
+        content: [
+          newPart('image', 'shot.png', pngBytes),
+          newPart('document', 'cliproxy.log', Buffer.from(logText)),
+        ],
+      },
+    ],
+  });
+  await response.text();
+
+  const image = await fetch(appUrl(`/api/attachments/${contentId(pngBytes)}`));
+  expect(image.status).toBe(200);
+  expect(image.headers.get('content-type')).toBe('image/png');
+  expect(image.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(image.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');
+  expect(Buffer.from(await image.arrayBuffer())).toEqual(pngBytes);
+
+  const log = await fetch(appUrl(`/api/attachments/${contentId(Buffer.from(logText))}`));
+  expect(log.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+  expect(log.headers.get('x-content-type-options')).toBe('nosniff');
+  expect(await log.text()).toBe(logText);
+
+  expect((await fetch(appUrl(`/api/attachments/${'0'.repeat(64)}`))).status).toBe(404);
+  expect((await fetch(appUrl('/api/attachments/not-an-id'))).status).toBe(400);
+  expect((await fetch(appUrl(`/api/attachments/${'A'.repeat(64)}`))).status).toBe(400);
+});

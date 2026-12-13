@@ -70,7 +70,7 @@ async function chatPage(): Promise<string> {
   return response.text();
 }
 
-test('the chat page shows the configured name, avatar file, and color', async () => {
+test('the chat page shows the configured name and avatar file while ignoring a legacy color', async () => {
   await startWithAgent((configDirectory) => ({
     avatar: join(configDirectory, 'avatar.svg'),
     color: '#0B6E4F',
@@ -82,7 +82,7 @@ test('the chat page shows the configured name, avatar file, and color', async ()
   const main = /<main[\s\S]*<\/main>/.exec(html)?.[0] ?? '';
   expect(main).toContain('Mira');
   expect(main).not.toContain('Odin');
-  expect(html).toMatch(/--color-agent:\s*#0B6E4F/);
+  expect(html).not.toContain('#0B6E4F');
   expect(html).toContain('src="/api/agent/avatar"');
 
   const avatar = await get('/api/agent/avatar');
@@ -91,24 +91,22 @@ test('the chat page shows the configured name, avatar file, and color', async ()
   expect(await avatar.text()).toBe(svg);
 });
 
-test('an avatar URL goes to the page as it is, with the default color', async () => {
+test('an avatar URL goes to the page as it is', async () => {
   await startWithAgent(() => ({ avatar: 'https://images.example/mira.png' }));
 
   const html = await chatPage();
 
   expect(html).toContain('src="https://images.example/mira.png"');
-  expect(html).toMatch(/--color-agent:\s*#3B32C4/);
   expect((await get('/api/agent/avatar')).status).toBe(404);
 });
 
-test('with no avatar and a bad color, the page shows the initial on the default color', async () => {
+test('a legacy color cannot hide the initial when there is no avatar', async () => {
   await startWithAgent(() => ({ color: 'teal' }));
 
   const html = await chatPage();
 
   expect(html).toMatch(/data-agent-initial[^>]*>M</);
   expect(html).not.toContain('<img');
-  expect(html).toMatch(/--color-agent:\s*#3B32C4/);
   expect((await get('/api/agent/avatar')).status).toBe(404);
 });
 

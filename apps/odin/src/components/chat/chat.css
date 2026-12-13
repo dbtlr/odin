@@ -332,7 +332,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--color-agent);
+  background: var(--color-highlight);
 }
 .prose ol {
   list-style: decimal;
@@ -361,7 +361,7 @@
   display: inline-block;
   width: 0.5em;
   height: 1em;
-  background: var(--color-agent);
+  background: var(--color-highlight);
   vertical-align: text-bottom;
   animation: blink 1s steps(2) infinite;
 }
@@ -464,7 +464,7 @@
   justify-content: space-between;
 }
 .dots i {
-  background: var(--color-agent);
+  background: var(--color-highlight);
   width: 5px;
   height: 5px;
   border-radius: 50%;

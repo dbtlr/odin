@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect } from 'effect';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { contrastRatio, defaultAgentColor, resolveAgentIdentity } from '../src/index.ts';
+import { resolveAgentIdentity } from '../src/index.ts';
 import type { AgentConfig } from '../src/index.ts';
 
 const agent = {
@@ -35,13 +35,12 @@ function resolve(overrides: Partial<AgentConfig>, cwd: string) {
   return Effect.runPromise(resolveAgentIdentity({ agent: { ...agent, ...overrides }, cwd }));
 }
 
-test('an Agent with no avatar or color shows its initial on the default color', async () => {
+test('an Agent without an avatar shows its initial', async () => {
   const { identity, warnings } = await resolve({}, await workingDirectory());
 
   expect(identity).toEqual({
     name: 'Odin',
     initial: 'O',
-    color: defaultAgentColor,
     avatar: undefined,
   });
   expect(warnings).toEqual([]);
@@ -145,60 +144,7 @@ test('an avatar path that is a directory warns and falls back to the initial', a
   expect(warnings[0]).toContain('agent.avatar');
 });
 
-test.each(['#0B6E4F', '#333'])('a readable color %s becomes the Agent color', async (color) => {
-  const { identity, warnings } = await resolve({ color }, await workingDirectory());
-
-  expect(identity.color).toBe(color);
-  expect(warnings).toEqual([]);
-});
-
-test.each(['blue', '3B32C4', '#3B32C', '#3B32C4FF', ''])(
-  'a malformed color %j warns with the field and falls back to the default',
-  async (color) => {
-    const { identity, warnings } = await resolve({ color }, await workingDirectory());
-
-    expect(identity.color).toBe(defaultAgentColor);
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain('agent.color');
-  },
-);
-
-test('a color too light to read on the column warns with the contrast and falls back', async () => {
-  const { identity, warnings } = await resolve({ color: '#88CCFF' }, await workingDirectory());
-
-  expect(identity.color).toBe(defaultAgentColor);
-  expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toContain('agent.color');
-  expect(warnings[0]).toContain('3:1');
-});
-
-test('a color that passes on the column but not under white text still falls back', async () => {
-  // #888888 reads on the column at about 3.4:1, but white text on it is about 3.5:1.
-  expect(contrastRatio('#888888', '#FDFAF9')).toBeGreaterThanOrEqual(3);
-  expect(contrastRatio('#FFFFFF', '#888888')).toBeLessThan(4.5);
-
-  const { identity, warnings } = await resolve({ color: '#888888' }, await workingDirectory());
-
-  expect(identity.color).toBe(defaultAgentColor);
-  expect(warnings[0]).toContain('4.5:1');
-});
-
-test('a bad avatar and a bad color each warn', async () => {
-  const { warnings } = await resolve(
-    { avatar: 'missing.png', color: 'teal' },
-    await workingDirectory(),
-  );
-
-  expect(warnings).toHaveLength(2);
-});
-
-test('the default color meets both contrast floors', () => {
-  expect(contrastRatio(defaultAgentColor, '#FDFAF9')).toBeGreaterThanOrEqual(3);
-  expect(contrastRatio('#FFFFFF', defaultAgentColor)).toBeGreaterThanOrEqual(4.5);
-});
-
-test('contrast is the WCAG ratio, the same in either order', () => {
-  expect(contrastRatio('#000000', '#FFFFFF')).toBeCloseTo(21, 5);
-  expect(contrastRatio('#FFFFFF', '#000000')).toBeCloseTo(21, 5);
-  expect(contrastRatio('#777', '#777777')).toBeCloseTo(1, 5);
+test('legacy color settings have no effect on the resolved identity', async () => {
+  const cwd = await workingDirectory();
+  expect(await resolve({ color: 'teal' }, cwd)).toEqual(await resolve({}, cwd));
 });

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createAgent } from '@ui-sdk/react/agent';
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
 import { render, screen, waitFor, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -8,6 +9,7 @@ import { Route } from '../src/routes/chat.tsx';
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   vi.unstubAllGlobals();
 });
 
@@ -32,7 +34,10 @@ function snapshot(status: string = 'stopped') {
   ];
   return Response.json({ threads, transcript: [{ ...latest, replies: ['First answer'] }] });
 }
-async function openChat() {
+async function openChat(firstUse = false) {
+  if (!firstUse) {
+    localStorage.setItem('odin.theme', JSON.stringify({ theme: 'Fjord' }));
+  }
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},
@@ -44,7 +49,6 @@ async function openChat() {
   // The memory router mounts in a div and has no server function transport.
   Route.options.loader = async () => ({
     name: 'Mira',
-    color: '#3B32C4',
     initial: 'M',
     avatarUrl: undefined,
   });
@@ -108,4 +112,38 @@ test('a browser without randomUUID submits the first message with client ids', a
       messages: [expect.objectContaining({ content: 'New message', id: expect.any(String) })],
     }),
   );
+});
+
+test('the first theme choice opens the requested Thread and survives a reload without following the device', async () => {
+  const agent = createAgent();
+  vi.stubGlobal('fetch', async () => snapshot());
+  const user = await openChat(true);
+  const iris = await screen.findByRole('button', { name: 'Iris Dark' });
+  iris.focus();
+  await user.keyboard('{Enter}');
+  expect(iris.getAttribute('aria-pressed')).toBe('true');
+  expect(agent.snapshot().map((item) => item.label)).toContain('Use Iris');
+  await user.click(screen.getByRole('button', { name: 'Use Iris' }));
+  await screen.findByText('First answer');
+  cleanup();
+  await openChat(true);
+  await screen.findByText('First answer');
+  expect(document.documentElement.dataset.theme).toBe('Iris');
+});
+
+test('if preferences cannot be saved, chat still opens in the chosen theme with a warning', async () => {
+  vi.stubGlobal('fetch', async () => snapshot());
+  const write = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Storage blocked');
+  });
+  try {
+    const user = await openChat(true);
+    await user.click(await screen.findByRole('button', { name: 'Ember Dark' }));
+    await user.click(screen.getByRole('button', { name: 'Use Ember' }));
+    await screen.findByText('First answer');
+    expect(document.documentElement.dataset.theme).toBe('Ember');
+    expect(screen.getByRole('alert').textContent).toContain('until you reload');
+  } finally {
+    write.mockRestore();
+  }
 });

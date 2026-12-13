@@ -38,11 +38,11 @@ export function initializeSettings(store: Store, { agent }: OdinConfig) {
     if (Option.isSome(yield* store.hostedId)) {
       return;
     }
-    const { identity, warnings } = yield* resolveAgentIdentity({ agent, cwd: process.cwd() });
+    const { warnings } = yield* resolveAgentIdentity({ agent, cwd: process.cwd() });
     for (const warning of warnings) {
       console.error(warning);
     }
-    const initial = { name: agent.name, color: identity.color };
+    const initial = { name: agent.name };
     const seed: Array<AgentSection> = [
       {
         kind: 'identity',

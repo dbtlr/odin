@@ -10,9 +10,9 @@ import { providers, readSettings } from './settings-store.ts';
 import type { SavedSettings } from './settings-store.ts';
 
 function publicSettings(config: OdinConfig, saved: SavedSettings, avatarUrl: string | undefined) {
-  const { name, color } = saved.identity;
+  const { name } = saved.identity;
   return {
-    identity: { name, color, avatarUrl },
+    identity: { name, avatarUrl },
     revisions: saved.revisions,
     instructions: saved.instructions,
     model: saved.model,

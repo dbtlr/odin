@@ -2,7 +2,7 @@ import type { PageIdentity } from '../server/agent-identity.ts';
 
 /**
  * The Agent's avatar: the configured image, or else the Agent's initial on
- * its color. The name always sits beside it, so the avatar is decorative.
+ * the theme highlight. The name always sits beside it, so the avatar is decorative.
  * The round slot, its sizes, and its states are the chat UI's to style.
  */
 export function AgentAvatar({
@@ -21,8 +21,8 @@ export function AgentAvatar({
         ...slot,
         display: 'inline-grid',
         placeItems: 'center',
-        background: 'var(--color-agent)',
-        color: 'var(--color-on-agent)',
+        background: 'var(--color-highlight)',
+        color: 'var(--color-on-highlight)',
         fontSize: size / 2,
       }}
     >

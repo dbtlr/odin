@@ -2,7 +2,7 @@
 export const sampleSettings = {
   providers: ['Default', 'Fleet gateway'],
   revisions: { identity: 'a', instructions: 'b', model: 'c', phrases: 'd' },
-  identity: { name: 'odin', color: '#3B32C4', avatarUrl: '/api/agent/avatar' },
+  identity: { name: 'odin', avatarUrl: '/api/agent/avatar' },
   instructions: 'Answer briefly.',
   model: {
     provider: 'Fleet gateway',

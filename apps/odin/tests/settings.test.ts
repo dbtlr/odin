@@ -112,7 +112,6 @@ const decode = Schema.decodeUnknownSync(
     }),
     identity: Schema.Struct({
       name: Schema.String,
-      color: Schema.String,
       avatarUrl: Schema.optional(Schema.String),
     }),
     instructions: Schema.String,
@@ -133,7 +132,7 @@ async function settings() {
 test('the first open seeds all sections, dropping overlong phrases without losing the list', async () => {
   const current = await settings();
   expect(current).toMatchObject({
-    identity: { name: 'Odin', color: '#3B32C4' },
+    identity: { name: 'Odin' },
     instructions: 'Be brief.',
     providers: ['Default', 'Gateway'],
     model: { provider: 'Default', model: 'initial' },
@@ -185,7 +184,7 @@ test('Identity applies a rename and uploaded image to chat, retaining both after
   const { revisions } = await settings();
   const png =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
-  const next = { name: 'Mira', color: '#163754', image: 'data:image/png;base64,' + png };
+  const next = { name: 'Mira', image: 'data:image/png;base64,' + png };
   for (const value of [
     { ...next, color: '#fff' },
     { ...next, image: 'file.png' },
@@ -204,9 +203,9 @@ test('Identity applies a rename and uploaded image to chat, retaining both after
   expect(Buffer.from(await image.arrayBuffer()).toString('base64')).toBe(png);
   const page = await (await request('/chat')).text();
   expect(page).toContain('Mira');
-  expect(page).toContain('#163754');
+  expect(page).toContain('/api/agent/avatar');
   const revision = updated.revisions.identity;
-  expect((await save('identity', revision, { name: 'Vega', color: next.color })).status).toBe(200);
+  expect((await save('identity', revision, { name: 'Vega' })).status).toBe(200);
   expect((await settings()).identity.avatarUrl).toBeTruthy();
 });
 
@@ -285,9 +284,7 @@ test('a renamed Agent answers the original Thread with saved settings and recove
   expect(await response.text()).toContain('RUN_FINISHED');
   expect(requests.at(-1)?.body).toContain('Use lists.');
   expect(requests.at(-1)?.body).toContain('"model":"m1"');
-  expect(
-    (await save('identity', revisions.identity, { name: 'Nova', color: '#123456' })).status,
-  ).toBe(200);
+  expect((await save('identity', revisions.identity, { name: 'Nova' })).status).toBe(200);
   const decodeList = Schema.decodeUnknownSync(
     Schema.Struct({
       threads: Schema.Array(
@@ -379,9 +376,11 @@ test('a removed saved provider blocks a new Run and preserves the saved model', 
   expect(body).toContain('The saved provider Gateway is unavailable.');
 });
 
-test('surrounding spaces in a pasted identity color are ignored', async () => {
+test('Identity is independent of theme preferences', async () => {
+  const response = await request('/api/agent/settings');
+  expect(await response.json()).toMatchObject({ identity: { name: 'Odin' } });
   const { revisions } = await settings();
-  const result = await save('identity', revisions.identity, { name: 'Odin', color: ' #3B32C4 ' });
-  expect(result.status).toBe(200);
-  expect(decode(await result.json()).identity.color).toBe('#3B32C4');
+  expect(
+    (await save('identity', revisions.identity, { name: 'Odin', color: '#3B32C4' })).status,
+  ).toBe(400);
 });

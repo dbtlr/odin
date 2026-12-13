@@ -1,4 +1,4 @@
-import { checkColor, PhraseLists } from '@odin/core';
+import { PhraseLists } from '@odin/core';
 import type { AgentSection, OdinConfig } from '@odin/core';
 import { Effect, Schema } from 'effect';
 import { uploadedAvatar } from './avatar-upload.ts';
@@ -17,7 +17,6 @@ const changes = Schema.Union([
     revision: Schema.String,
     value: Schema.Struct({
       name: Schema.String,
-      color: Schema.String,
       image: Schema.optionalKey(Schema.String),
     }),
   }),
@@ -75,19 +74,10 @@ export function validate(
       }
       case 'identity': {
         const { name, image } = edit.value;
-        const color = edit.value.color.trim();
         if (!name.trim()) {
           return yield* new Refused({
             field: 'name',
             message: 'Enter a name. The saved name is unchanged.',
-          });
-        }
-        const checked = checkColor(color);
-        if (checked._tag === 'Warning') {
-          return yield* new Refused({
-            field: 'color',
-            message:
-              'Use a darker three- or six-digit hex color such as #3B32C4. The saved color is unchanged.',
           });
         }
         if (image !== undefined && !uploadedAvatar(image)) {
@@ -98,8 +88,8 @@ export function validate(
         }
         const value =
           image === undefined
-            ? { ...saved.identity, name: name.trim(), color }
-            : { name: name.trim(), color, image };
+            ? { ...saved.identity, name: name.trim() }
+            : { name: name.trim(), image };
         return { kind: edit.section, value };
       }
       case 'instructions':

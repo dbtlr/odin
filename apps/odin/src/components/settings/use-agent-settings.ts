@@ -25,24 +25,14 @@ export type ModelList =
   | { readonly kind: 'ready'; readonly models: ReadonlyArray<string> }
   | { readonly kind: 'failed'; readonly error: string };
 
-const hex = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
-
 /** A problem Save would refuse before reaching the server. */
 export function localProblem<S extends Section>(
   section: S,
   value: SectionValues[S],
 ): { readonly field: string; readonly error: string } | undefined {
   const values = { [section]: value } as Partial<SectionValues>;
-  if (values.identity) {
-    if (!values.identity.name.trim()) {
-      return { field: 'name', error: 'Give the Agent a name to save.' };
-    }
-    if (!hex.test(values.identity.color.trim())) {
-      return {
-        field: 'color',
-        error: 'Use # and then three or six hex digits, such as #3B32C4.',
-      };
-    }
+  if (values.identity && !values.identity.name.trim()) {
+    return { field: 'name', error: 'Give the Agent a name to save.' };
   }
   if (values.instructions !== undefined && !values.instructions.trim()) {
     return { field: 'instructions', error: 'Write instructions to save.' };

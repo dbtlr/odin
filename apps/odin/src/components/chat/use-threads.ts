@@ -1,3 +1,4 @@
+import type { FilingEdit } from '../../filing.ts';
 import type { ChatView } from '@odin/core';
 import { fetchServerSentEvents } from '@tanstack/ai-react';
 import { Schema } from 'effect';
@@ -15,9 +16,14 @@ const exchange = {
 };
 const decodeView = Schema.decodeUnknownSync(
   Schema.Struct({
+    topics: Schema.Array(
+      Schema.Struct({ id: Schema.String, name: Schema.String, revision: Schema.String }),
+    ),
     threads: Schema.Array(
       Schema.Struct({
         threadId: Schema.String,
+        topicId: Schema.NullOr(Schema.String),
+        pinned: Schema.Boolean,
         title: Schema.String,
         activityAt: Schema.String,
         latest: Schema.Struct(exchange),
@@ -46,7 +52,23 @@ export function chatId() {
   ).join('');
 }
 
-export async function startMessage(threadId: string, text: string) {
+export async function editFiling(edit: FilingEdit) {
+  const response = await checked(
+    await fetch('/api/threads', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(edit),
+    }),
+  );
+  if (edit.action === 'create') {
+    return Schema.decodeUnknownSync(Schema.Struct({ topicId: Schema.String }))(
+      await response.json(),
+    ).topicId;
+  }
+  return undefined;
+}
+
+export async function startMessage(threadId: string, text: string, topicId?: string) {
   const response = await checked(
     await fetch('/api/chat', {
       method: 'POST',
@@ -58,7 +80,7 @@ export async function startMessage(threadId: string, text: string) {
         tools: [],
         context: [],
         state: {},
-        forwardedProps: {},
+        forwardedProps: { topicId },
       }),
     }),
   );
@@ -132,6 +154,7 @@ export function useThreads(selected?: string) {
   return {
     view: snapshot?.selected === selected ? snapshot : undefined,
     rows: snapshot?.threads,
+    topics: snapshot?.topics ?? [],
     error,
     refresh,
   };

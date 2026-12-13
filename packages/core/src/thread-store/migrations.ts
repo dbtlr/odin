@@ -72,4 +72,10 @@ export const threadStoreMigrations = Migrator.fromRecord({
       section TEXT PRIMARY KEY, agent_id TEXT NOT NULL, event_id TEXT NOT NULL
     )`;
   }),
+
+  '0003_topics': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE topics (id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, name TEXT NOT NULL, revision TEXT NOT NULL)`;
+    yield* sql`CREATE TABLE thread_filing (thread_id TEXT PRIMARY KEY, topic_id TEXT, pinned INTEGER NOT NULL DEFAULT 0)`;
+  }),
 });

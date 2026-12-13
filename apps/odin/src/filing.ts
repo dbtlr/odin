@@ -1,0 +1,21 @@
+import { Schema } from 'effect';
+
+const topic = { topicId: Schema.NonEmptyString, revision: Schema.NonEmptyString };
+const destination = Schema.NullOr(Schema.NonEmptyString);
+export const FilingEdit = Schema.Union([
+  Schema.Struct({ action: Schema.Literal('create'), name: Schema.String }),
+  Schema.Struct({ action: Schema.Literal('rename'), ...topic, name: Schema.String }),
+  Schema.Struct({ action: Schema.Literal('remove'), ...topic }),
+  Schema.Struct({
+    action: Schema.Literal('pin'),
+    threadId: Schema.NonEmptyString,
+    pinned: Schema.Boolean,
+  }),
+  Schema.Struct({
+    action: Schema.Literal('move'),
+    threadId: Schema.NonEmptyString,
+    from: destination,
+    topicId: destination,
+  }),
+]);
+export type FilingEdit = typeof FilingEdit.Type;

@@ -98,6 +98,15 @@ const SectionRow = Schema.Struct({
   section: Schema.String,
   revision: Schema.String,
 });
+const TopicRow = Schema.Struct({ id: Schema.String, name: Schema.String, revision: Schema.String });
+const FilingRow = Schema.Struct({
+  threadId: Schema.String,
+  topicId: Schema.NullOr(Schema.String),
+  pinned: Schema.Number,
+});
+function filingOf(row: typeof FilingRow.Type | undefined) {
+  return { topicId: row?.topicId ?? null, pinned: row?.pinned === 1 };
+}
 const ThreadRow = Schema.Struct({ id: Schema.String, agent_name: Schema.String });
 const InputRow = Schema.Struct({
   id: Schema.String,
@@ -167,6 +176,11 @@ export const makeThreadStore = Effect.gen(function* () {
       first(ThreadRow, sql`SELECT id, agent_name FROM threads WHERE id = ${id}`),
       Option.map((row): ThreadRecord => ({ id: row.id, agentName: row.agent_name })),
     );
+  const topics = (agentId: string, newId?: string) =>
+    rows(
+      TopicRow,
+      sql`SELECT id,name,revision FROM topics WHERE agent_id=${agentId} OR id=${newId ?? null} ORDER BY name COLLATE NOCASE, id`,
+    );
   const input = (id: string) =>
     Effect.map(
       first(InputRow, sql`SELECT id, thread_id, run_id FROM inputs WHERE id = ${id}`),
@@ -209,7 +223,7 @@ export const makeThreadStore = Effect.gen(function* () {
       const agentName =
         command._tag === 'ConfigureAgent'
           ? command.agent.name
-          : command._tag === 'SaveAgentSection'
+          : 'agentId' in command
             ? command.agentId
             : command._tag === 'OpenThread'
               ? command.agentName
@@ -242,6 +256,18 @@ export const makeThreadStore = Effect.gen(function* () {
         }
       }
       return {
+        topics:
+          'topicId' in command && agentName !== undefined
+            ? yield* topics(agentName, command._tag === 'CreateTopic' ? command.topicId : undefined)
+            : [],
+        filing: filingOf(
+          command._tag === 'MoveThread' || command._tag === 'SetThreadPin'
+            ? (yield* rows(
+                FilingRow,
+                sql`SELECT thread_id AS threadId, topic_id AS topicId, pinned FROM thread_filing WHERE thread_id=${command.threadId}`,
+              ))[0]
+            : undefined,
+        ),
         sections:
           command._tag === 'SaveAgentSection'
             ? yield* rows(
@@ -273,6 +299,28 @@ export const makeThreadStore = Effect.gen(function* () {
           ON CONFLICT (name) DO UPDATE SET instructions = excluded.instructions, model = excluded.model
         `.pipe(Effect.asVoid);
       }
+      case 'TopicRenamed':
+        return sql`UPDATE topics SET name=${event.name},revision=${eventId} WHERE id=${event.topicId}`.pipe(
+          Effect.asVoid,
+        );
+      case 'TopicRemoved':
+        return Effect.gen(function* () {
+          yield* sql`UPDATE thread_filing SET topic_id=NULL WHERE topic_id=${event.topicId}`;
+          yield* sql`DELETE FROM topics WHERE id=${event.topicId}`;
+        });
+      case 'TopicCreated':
+        return sql`INSERT INTO topics(id,agent_id,name,revision) VALUES(${event.topicId},${event.agentId},${event.name},${eventId})`.pipe(
+          Effect.asVoid,
+        );
+      case 'ThreadMoved':
+        return Effect.gen(function* () {
+          yield* sql`UPDATE topics SET revision=${eventId} WHERE id=${event.topicId} OR id=(SELECT topic_id FROM thread_filing WHERE thread_id=${event.threadId})`;
+          yield* sql`INSERT INTO thread_filing(thread_id,topic_id) VALUES (${event.threadId},${event.topicId}) ON CONFLICT(thread_id) DO UPDATE SET topic_id=excluded.topic_id`;
+        });
+      case 'ThreadPinSet':
+        return sql`INSERT INTO thread_filing(thread_id,pinned) VALUES (${event.threadId},${Number(event.pinned)}) ON CONFLICT(thread_id) DO UPDATE SET pinned=excluded.pinned`.pipe(
+          Effect.asVoid,
+        );
       case 'ThreadOpened':
         return sql`INSERT INTO threads (id, agent_name) VALUES (${event.threadId}, ${event.agentName})`.pipe(
           Effect.asVoid,
@@ -397,8 +445,15 @@ export const makeThreadStore = Effect.gen(function* () {
   // A single SQLite snapshot. For other Threads, only the title and
   // latest exchange are needed. Never load their assistant text.
   const chatView = (name: string, selected?: string) =>
-    Effect.map(
-      readEvents(sql`
+    sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const directory = yield* topics(name);
+          const filings = yield* rows(
+            FilingRow,
+            sql`SELECT f.thread_id AS threadId,f.topic_id AS topicId,f.pinned FROM thread_filing f JOIN threads t ON t.id=f.thread_id WHERE t.agent_name=${name}`,
+          );
+          const log = yield* readEvents(sql`
     WITH visible AS (
       SELECT id, 'thread:' || id AS stream,
         (SELECT MIN(sequence) FROM messages WHERE thread_id = threads.id AND role = 'user') AS first_input,
@@ -409,13 +464,22 @@ export const makeThreadStore = Effect.gen(function* () {
     WHERE v.id = ${selected ?? null} OR e.sequence = v.first_input
       OR (e.sequence >= v.last_input AND e.type != 'AssistantMessageRecorded')
     ORDER BY e.sequence
-  `),
-      (log) => chatViewOf(log, selected),
-    );
+  `);
+          return chatViewOf(
+            log,
+            selected,
+            directory,
+            new Map(filings.map((row) => [row.threadId, filingOf(row)])),
+          );
+        }),
+      )
+      .pipe(Effect.catchTag('SqlError', (error) => Effect.fail(toStoreError(error))));
 
   const rebuildProjections: Effect.Effect<void, StoreError> = sql
     .withTransaction(
       Effect.gen(function* () {
+        yield* sql`DELETE FROM topics`;
+        yield* sql`DELETE FROM thread_filing`;
         yield* sql`DELETE FROM agent_sections`;
         yield* sql`DELETE FROM agents`;
         yield* sql`DELETE FROM threads`;

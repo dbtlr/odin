@@ -1,10 +1,12 @@
-import type { ThreadSummary } from '@odin/core';
+import { TopicIcon } from './topic-icon.tsx';
+import type { Topic, ThreadSummary } from '@odin/core';
 import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@ui-sdk/react/button';
 import { activity, activeState, Glyph, needsOwner, outcome } from './status.tsx';
 
 interface ListProps {
+  readonly topics: ReadonlyArray<Topic>;
   readonly rows: ReadonlyArray<ThreadSummary>;
   readonly selected?: string;
   readonly retry: (row: ThreadSummary) => void;
@@ -12,10 +14,11 @@ interface ListProps {
   readonly errors: ReadonlyMap<string, string>;
 }
 
-export function ThreadList({ rows, selected, retry, busy, errors }: ListProps) {
+export function ThreadList({ rows, topics, selected, retry, busy, errors }: ListProps) {
   const groups = {
     'Needs you': [] as Array<ThreadSummary>,
     Working: [] as Array<ThreadSummary>,
+    Pinned: [] as Array<ThreadSummary>,
     Earlier: [] as Array<ThreadSummary>,
   };
   for (const row of rows) {
@@ -23,7 +26,9 @@ export function ThreadList({ rows, selected, retry, busy, errors }: ListProps) {
       ? 'Needs you'
       : activeState(row.latest)
         ? 'Working'
-        : 'Earlier';
+        : row.pinned
+          ? 'Pinned'
+          : 'Earlier';
     groups[key].push(row);
   }
   const working = groups.Working.length > 0;
@@ -47,6 +52,7 @@ export function ThreadList({ rows, selected, retry, busy, errors }: ListProps) {
               <h2>{title}</h2>
               {group.map((row) => {
                 const { threadId, latest } = row;
+                const topic = topics.find((t) => t.id === row.topicId);
                 const action = needsOwner(latest);
                 const error = errors.get(threadId);
                 return (
@@ -58,12 +64,18 @@ export function ThreadList({ rows, selected, retry, busy, errors }: ListProps) {
                     >
                       <span className="row-label">
                         <span>{row.title}</span>
+                        {row.pinned && title !== 'Pinned' && (
+                          <span className="active-pin" aria-label="Pinned">
+                            <TopicIcon name="pin" />
+                          </span>
+                        )}
                         <time dateTime={row.activityAt}>{activity(row.activityAt)}</time>
                       </span>
                       {(!error || !action) && (
                         <span className="row-status" data-action={action}>
                           <Glyph entry={latest} />
                           {outcome(latest)}
+                          {topic && <span className="row-topic">· {topic.name}</span>}
                         </span>
                       )}
                       {error && (

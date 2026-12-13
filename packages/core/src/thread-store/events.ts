@@ -75,6 +75,31 @@ export const AgentSectionSaved = Schema.TaggedStruct('AgentSectionSaved', {
   section: AgentSection,
 });
 
+const TopicCreated = Schema.TaggedStruct('TopicCreated', {
+  agentId: Schema.String,
+  topicId: Schema.String,
+  name: Schema.String,
+});
+const ThreadMoved = Schema.TaggedStruct('ThreadMoved', {
+  threadId: Schema.String,
+  topicId: Schema.NullOr(Schema.String),
+});
+const ThreadPinSet = Schema.TaggedStruct('ThreadPinSet', {
+  threadId: Schema.String,
+  pinned: Schema.Boolean,
+});
+
+const TopicRemoved = Schema.TaggedStruct('TopicRemoved', {
+  agentId: Schema.String,
+  topicId: Schema.String,
+});
+
+const TopicRenamed = Schema.TaggedStruct('TopicRenamed', {
+  agentId: Schema.String,
+  topicId: Schema.String,
+  name: Schema.String,
+});
+
 export const ThreadOpened = Schema.TaggedStruct('ThreadOpened', {
   threadId: Schema.String,
   agentName: Schema.String,
@@ -123,6 +148,11 @@ export const RunFailed = Schema.TaggedStruct('RunFailed', {
 export const OdinEvent = Schema.Union([
   AgentConfigured,
   AgentSectionSaved,
+  TopicCreated,
+  ThreadMoved,
+  ThreadPinSet,
+  TopicRemoved,
+  TopicRenamed,
   ThreadOpened,
   InputReceived,
   RunStarted,
@@ -138,6 +168,11 @@ export type OdinEventType = OdinEvent['_tag'];
 export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   AgentConfigured: 1,
   AgentSectionSaved: 2,
+  TopicCreated: 1,
+  ThreadMoved: 1,
+  ThreadPinSet: 1,
+  TopicRemoved: 1,
+  TopicRenamed: 1,
   ThreadOpened: 1,
   InputReceived: 1,
   RunStarted: 1,
@@ -149,7 +184,7 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
 
 /** The stream an event belongs to: its Agent's, or its Thread's. */
 export function streamIdOf(event: OdinEvent): string {
-  if (event._tag === 'AgentSectionSaved') {
+  if ('agentId' in event) {
     return `agent:${event.agentId}`;
   }
   return event._tag === 'AgentConfigured' ? `agent:${event.name}` : `thread:${event.threadId}`;

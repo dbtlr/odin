@@ -191,10 +191,12 @@ async function startApp(): Promise<ViteDevServer> {
 
 /** Posts one chat request, as the chat page's client does, with `messages` as the client's history. */
 function postChat({
+  topicId,
   threadId,
   runId,
   messages,
 }: {
+  readonly topicId?: unknown;
   readonly threadId: string;
   readonly runId: string;
   readonly messages: ReadonlyArray<{ readonly role: string; readonly content: unknown }>;
@@ -213,7 +215,7 @@ function postChat({
       tools: [],
       context: [],
       state: {},
-      forwardedProps: {},
+      forwardedProps: { topicId },
     }),
   });
 }
@@ -1146,3 +1148,58 @@ test('saving instructions during a reply changes only the next Run', async () =>
     await setInstructions(instructions);
   }
 });
+
+test('filing uses the hosted Agent and a refused first Topic sends no model request', async () => {
+  const threadId = 'filing';
+  const url = appUrl('/api/threads?threadId=' + threadId);
+  const change = (body: unknown) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  expect((await change({ action: 'pin', pinned: 'yes' })).status).toBe(400);
+  const created = await change({ action: 'create', name: 'Fleet', agentId: 'Other' });
+  expect(created.status).toBe(200);
+  const { topicId } = Schema.decodeUnknownSync(Schema.Struct({ topicId: Schema.String }))(
+    await created.json(),
+  );
+  const send = (topic: unknown) =>
+    postChat({
+      threadId,
+      runId: 'filing-run',
+      messages: [{ role: 'user', content: 'Backups' }],
+      topicId: topic,
+    });
+  const before = modelRequests.length;
+  expect((await send(123)).status).toBe(400);
+  expect((await send('gone')).status).toBe(409);
+  expect(modelRequests).toHaveLength(before);
+  const response = await send(topicId);
+  expect(response.status).toBe(200);
+  await response.text();
+  const first = await fetch(url);
+  expect(await first.json()).toMatchObject({
+    topics: [{ id: topicId, name: 'Fleet' }],
+    threads: expect.arrayContaining([
+      expect.objectContaining({ threadId: 'filing', topicId, pinned: false }),
+    ]),
+  });
+  expect((await change({ action: 'pin', threadId: 'filing', pinned: true })).status).toBe(200);
+  const next = await fetch(url, { headers: { 'If-None-Match': first.headers.get('etag')! } });
+  expect(next.status).toBe(200);
+  const view = Schema.decodeUnknownSync(
+    Schema.Struct({ topics: Schema.Array(Schema.Struct({ revision: Schema.String })) }),
+  )(await next.json());
+  const revision = view.topics[0].revision;
+  expect((await change({ action: 'rename', topicId, name: 'Ops', revision })).status).toBe(200);
+  expect((await change({ action: 'remove', topicId, revision })).status).toBe(409);
+  expect(
+    (await change({ action: 'move', threadId: 'filing', from: topicId, topicId: null })).status,
+  ).toBe(200);
+  expect(await (await fetch(url)).json()).toMatchObject({
+    threads: expect.arrayContaining([
+      expect.objectContaining({ threadId: 'filing', topicId: null, pinned: true }),
+    ]),
+  });
+}, 30_000);

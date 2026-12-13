@@ -6,6 +6,7 @@
 @import '@fontsource-variable/newsreader/wght-italic.css';
 
 @import './theme.css';
+@import './topics.css';
 
 .chat {
   @apply grid bg-column font-ui text-ink;

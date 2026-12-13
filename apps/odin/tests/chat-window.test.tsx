@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { createAgent } from '@ui-sdk/react/agent';
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
-import { render, screen, waitFor, cleanup } from '@testing-library/react';
+import { within, render, screen, waitFor, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { setupPopups } from './popup-fixture.ts';
+import { beforeAll, afterEach, expect, test, vi } from 'vite-plus/test';
 import { getRouter } from '../src/router.tsx';
 import { Route } from '../src/routes/chat.tsx';
 
+beforeAll(setupPopups);
 afterEach(() => {
   cleanup();
   localStorage.clear();
@@ -24,15 +26,28 @@ const latest = {
 };
 function snapshot(status: string = 'stopped') {
   const threads = [
-    { threadId: 'one', title: 'First question', activityAt: stamp, latest },
+    {
+      threadId: 'one',
+      pinned: true,
+      topicId: 'fleet',
+      title: 'First question',
+      activityAt: stamp,
+      latest,
+    },
     {
       threadId: 'two',
+      pinned: true,
+      topicId: null,
       title: 'Second question',
       activityAt: stamp,
       latest: { ...latest, status, runId: 'r2', inputId: 'i2', text: 'Follow-up' },
     },
   ];
-  return Response.json({ threads, transcript: [{ ...latest, replies: ['First answer'] }] });
+  return Response.json({
+    topics: [{ id: 'fleet', name: 'Fleet', revision: 'r' }],
+    threads,
+    transcript: [{ ...latest, replies: ['First answer'] }],
+  });
 }
 async function openChat(firstUse = false) {
   if (!firstUse) {
@@ -148,4 +163,145 @@ test('if preferences cannot be saved, chat still opens in the chosen theme with 
   } finally {
     write.mockRestore();
   }
+});
+
+test('the inbox gives attention priority over pins and exposes the pinned Thread actions', async () => {
+  const edits: Array<unknown> = [];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    if (init?.method === 'POST') {
+      edits.push(JSON.parse(String(init.body)));
+      return Response.json({});
+    }
+    return snapshot();
+  });
+  const user = await openChat();
+  await screen.findByRole('heading', { name: 'Pinned' });
+  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual([
+    'Needs you',
+    'Pinned',
+  ]);
+  expect(screen.getAllByRole('link')).toHaveLength(2);
+  expect(screen.getByRole('link', { name: /First question/ }).textContent).toContain('Fleet');
+  await user.click(screen.getByRole('button', { name: 'Unpin' }));
+  expect(edits).toEqual([{ action: 'pin', threadId: 'one', pinned: false }]);
+});
+
+test('filtering counts only hidden attention and cancelling removal sends nothing', async () => {
+  const calls: Array<unknown> = [];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    if (init?.method === 'POST') {
+      calls.push(init.body);
+    }
+    return snapshot();
+  });
+  const agent = createAgent();
+  const user = await openChat();
+  await user.click(await screen.findByRole('button', { name: 'All Threads' }));
+  expect(agent.snapshot().map((item) => item.label)).toContain('New Thread in Fleet');
+  await user.click(await screen.findByRole('button', { name: 'Show Fleet' }));
+  expect(screen.queryByRole('link', { name: /Second question/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'All Threads, 1 need you' })).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Manage Fleet' }));
+  await user.click(await screen.findByRole('button', { name: 'Remove Topic' }));
+  expect(screen.getByText(/1 Thread will move to Unfiled/)).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Keep Fleet' }));
+  expect(calls).toEqual([]);
+});
+
+test('starting from a Topic preselects it and a refusal keeps the draft and destination', async () => {
+  const post = vi.fn();
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (url === '/api/chat') {
+      post(JSON.parse(String(init.body)));
+      return Response.json({ error: 'Test refusal' }, { status: 409 });
+    }
+    return snapshot();
+  });
+  const user = await openChat();
+  await user.click(await screen.findByRole('button', { name: 'All Threads' }));
+  await user.click(await screen.findByRole('button', { name: 'New Thread in Fleet' }));
+  await screen.findByRole('button', { name: 'Topic for new Thread: Fleet' });
+  await waitFor(() =>
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(false),
+  );
+  await user.type(screen.getByRole('textbox'), 'New message{Enter}');
+  await screen.findByText('Test refusal');
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('New message');
+  expect(post).toHaveBeenCalledWith(
+    expect.objectContaining({ forwardedProps: { topicId: 'fleet' } }),
+  );
+});
+
+test('creating from Move files this Thread and renaming uses the displayed revision', async () => {
+  const changes: Array<unknown> = [];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    if (init?.method === 'POST') {
+      changes.push(JSON.parse(String(init.body)));
+      return Response.json({ topicId: 'ops' });
+    }
+    return snapshot();
+  });
+  const user = await openChat();
+  await user.click(await screen.findByRole('button', { name: 'Move to Topic: Fleet' }));
+  await user.click(
+    within(await screen.findByRole('dialog')).getByRole('button', { name: 'New Topic' }),
+  );
+  await user.type(await screen.findByRole('textbox', { name: 'Topic name' }), 'Ops');
+  await user.click(screen.getByRole('button', { name: 'Create Topic' }));
+  await waitFor(() =>
+    expect(changes).toEqual([
+      { action: 'create', name: 'Ops' },
+      { action: 'move', threadId: 'one', from: 'fleet', topicId: 'ops' },
+    ]),
+  );
+  await user.click(screen.getByRole('button', { name: 'All Threads' }));
+  await user.click(await screen.findByRole('button', { name: 'Manage Fleet' }));
+  await user.click(await screen.findByRole('button', { name: 'Rename Topic' }));
+  const field = await screen.findByRole('textbox', { name: 'Topic name' });
+  await user.clear(field);
+  await user.type(field, 'Machines');
+  await user.click(screen.getByRole('button', { name: 'Save name' }));
+  expect(changes.at(-1)).toEqual({
+    action: 'rename',
+    topicId: 'fleet',
+    revision: 'r',
+    name: 'Machines',
+  });
+});
+
+test('a refused pin is only reported on the Thread it names', async () => {
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) =>
+    init?.method === 'POST'
+      ? Response.json({ error: 'Pin unavailable.' }, { status: 409 })
+      : snapshot(),
+  );
+  const user = await openChat();
+  await user.click(await screen.findByRole('button', { name: 'Unpin' }));
+  await screen.findByText('Pin unavailable.');
+  await user.click(screen.getByRole('link', { name: /Second question/ }));
+  await screen.findByRole('heading', { name: 'Second question' });
+  expect(screen.queryByText('Pin unavailable.')).toBeNull();
+});
+
+test('a removed draft destination needs an explicit replacement and keeps unsent text', async () => {
+  let removed = false;
+  vi.stubGlobal('fetch', async () =>
+    removed ? Response.json({ threads: [], topics: [], transcript: [] }) : snapshot(),
+  );
+  const user = await openChat();
+  await user.click(await screen.findByRole('button', { name: 'All Threads' }));
+  await user.click(await screen.findByRole('button', { name: 'New Thread in Fleet' }));
+  await screen.findByRole('button', { name: 'Topic for new Thread: Fleet' });
+  await waitFor(() =>
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox').disabled).toBe(false),
+  );
+  await user.type(screen.getByRole('textbox'), 'Keep this');
+  removed = true;
+  window.dispatchEvent(new Event('focus'));
+  await screen.findByText(/Choose a destination before sending/);
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(true);
+  await user.click(screen.getByRole('button', { name: 'Topic for new Thread: Choose Topic' }));
+  await user.click(await screen.findByRole('button', { name: 'Unfiled' }));
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Keep this');
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send' }).disabled).toBe(false);
 });

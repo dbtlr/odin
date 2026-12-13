@@ -230,7 +230,11 @@ test('the list and transcript agree on a retry cut off twice and only show this 
       yield* store.execute({ _tag: 'RecoverRun', runId: 'r1', retryRunId: 'r2' });
       yield* store.execute({ _tag: 'RecoverRun', runId: 'r2', retryRunId: 'r3' });
       yield* store.rebuildProjections;
-      expect(yield* store.chatView('Mira', 't1')).toEqual({ threads: [], transcript: [] });
+      expect(yield* store.chatView('Mira', 't1')).toEqual({
+        topics: [],
+        threads: [],
+        transcript: [],
+      });
       return yield* store.chatView('Odin', 't1');
     }),
   );
@@ -244,7 +248,14 @@ test('the list and transcript agree on a retry cut off twice and only show this 
     restartedAt: expect.any(String),
   };
   expect(view.threads).toEqual([
-    { threadId: 't1', title: 'Hello?', activityAt: expect.any(String), latest },
+    {
+      threadId: 't1',
+      topicId: null,
+      pinned: false,
+      title: 'Hello?',
+      activityAt: expect.any(String),
+      latest,
+    },
   ]);
   expect(view.transcript).toEqual([{ ...latest, replies: [] }]);
 });

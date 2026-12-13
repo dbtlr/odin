@@ -331,7 +331,7 @@ The gear opens the Agent's settings, an editor for its configuration. It follows
 
 ### The index
 
-The index has the Settled view's top bar ("‹ Threads" with its `count` disc, New Thread at desktop width, and the gear) and its title style, reading "Settings". While settings is open, the gear is in `ink` with nothing behind it. Four rows follow, in the list's row style: Identity, Instructions, Model, and Status phrases. Each row's second line sums up its section's current value in `ink-muted` ("Odin, the two ravens, #3B32C4", "claude-sonnet-5-5 on gateway.example", "8 phrases for thinking, replying and waiting"), or the opening of the instructions, cut with an ellipsis.
+The index has the Settled view's top bar ("‹ Threads" with its `count` disc, New Thread at desktop width, and the gear) and its title style, reading "Settings". While settings is open, the gear is in `ink` with nothing behind it. Four rows follow, in the list's row style: Identity, Instructions, Model, and Status phrases. Each row's second line sums up its section's current value in `ink-muted` ("Odin, #3B32C4", "claude-sonnet-5-5 on Fleet gateway", "8 phrases for thinking, replying and waiting"), or the opening of the instructions, cut with an ellipsis.
 
 When a section has an unsaved edit, its row's second line becomes a marker in `ink` at weight 500, led by a glyph: a pen and "Edited, not saved", or the ringed exclamation mark and "Not saved, model unavailable". The marker is `ink`, not a row state's `ink-muted`, because it is work the owner has left undone.
 

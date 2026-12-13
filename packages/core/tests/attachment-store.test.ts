@@ -3,6 +3,7 @@ import { Effect, Exit, Option } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { expect, test } from 'vite-plus/test';
 import type { AttachmentInput } from '../src/thread-store/decider.ts';
+import { threadModelMessages } from '../src/thread-store/model-messages.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { agent, owner, tempStoreRunner } from './fixtures.ts';
 
@@ -263,4 +264,41 @@ test('a Thread whose first Input has text takes its title from the text', async 
   );
 
   expect(view.threads).toMatchObject([{ title: 'Look.', titleFromAttachment: false }]);
+});
+
+test('the model sees each message text, then its text files as named blocks, then its images', async () => {
+  const messages = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* configure;
+      yield* turn({ inputId: 'i1', runId: 'r1', text: 'Hi.', attachments: [] });
+      yield* store.executeAll([
+        { _tag: 'RecordAssistantMessage', runId: 'r1', messageId: 'm1', text: 'Hello.' },
+        { _tag: 'CompleteRun', runId: 'r1' },
+      ]);
+      yield* turn({ inputId: 'i2', runId: 'r2', text: 'Look.', attachments: [newImage, newLog] });
+      yield* store.execute({ _tag: 'CompleteRun', runId: 'r2' });
+      yield* turn({ inputId: 'i3', runId: 'r3', attachments: [newLog] });
+      return yield* threadModelMessages('t1');
+    }),
+  );
+
+  const image = {
+    type: 'image',
+    source: {
+      type: 'data',
+      value: Buffer.from(pngBytes).toString('base64'),
+      mimeType: 'image/png',
+    },
+  };
+  const logBlock = {
+    type: 'text',
+    content: '<attachment name="cliproxy.log">\none\ntwo\n\n</attachment>',
+  };
+  expect(messages).toEqual([
+    { role: 'user', content: 'Hi.' },
+    { role: 'assistant', content: 'Hello.' },
+    { role: 'user', content: [{ type: 'text', content: 'Look.' }, logBlock, image] },
+    { role: 'user', content: [logBlock] },
+  ]);
 });

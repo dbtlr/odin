@@ -41,6 +41,7 @@ export {
   type RunStop,
   type RunStopResult,
 } from './thread-store/record-run.ts';
+export { threadModelMessages } from './thread-store/model-messages.ts';
 export { recoverRuns } from './thread-store/recovery.ts';
 export {
   StoreError,

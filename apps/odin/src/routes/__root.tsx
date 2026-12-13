@@ -1,4 +1,5 @@
 import { HeadContent, Scripts, createRootRoute } from '@tanstack/react-router';
+import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 
 export const Route = createRootRoute({
@@ -9,12 +10,26 @@ export const Route = createRootRoute({
       { charSet: 'utf-8' },
       { name: 'viewport', content: 'width=device-width, initial-scale=1' },
       { title: 'Odin' },
+      { name: 'theme-color', content: '#f8f3f6' },
+    ],
+    links: [
+      { rel: 'manifest', href: '/manifest.json' },
+      { rel: 'apple-touch-icon', href: '/icons/apple-touch.png' },
+      { rel: 'icon', href: '/icons/tab.svg', type: 'image/svg+xml' },
     ],
   }),
   shellComponent: RootDocument,
 });
 
 function RootDocument({ children }: { children: ReactNode }) {
+  useEffect(() => {
+    if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+      void navigator.serviceWorker.register('/sw.js').catch((error: unknown) => {
+        console.error('Odin could not register its offline page.', error);
+      });
+    }
+  }, []);
+
   return (
     <html lang="en">
       <head>

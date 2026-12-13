@@ -5,54 +5,8 @@
 @import '@fontsource-variable/newsreader';
 @import '@fontsource-variable/newsreader/wght-italic.css';
 
-@theme static {
-  --color-column: #fdfaf9;
-  --color-list: #f8f3f6;
-  --color-slip: #ebe0e8;
-  --color-media: #f5eef2;
-  --color-fold: #f3ecf0;
-  --color-composer: #f3ecf0;
-  --color-raised: #ffffff;
-  --color-code: #efe7ec;
-  --color-ink: #1d1a26;
-  --color-ink-muted: #5e5766;
-  --color-agent: #3b32c4;
-  --color-on-agent: #ffffff;
-  --color-action: #3b32c4;
-  --color-on-action: #ffffff;
-  --color-focus: #3b32c4;
-  --color-chart: #3b32c4;
-  --color-owner-pill: #e8e5fa;
-  --color-on-owner-pill: #2a2380;
-  --color-lamp: #1d1a26;
-  --color-on-lamp: #ffffff;
-  --color-count: #1d1a26;
-  --color-on-count: #ffffff;
-  --color-edge-control: #776f7f;
-  --color-control-off: #e6dee3;
-  --color-control-pressed: #d2c8d1;
-  --color-scrim: #1d1a2661;
-  --color-halo: color-mix(in srgb, var(--color-agent) 42%, transparent);
-  --color-focus-halo: color-mix(in srgb, var(--color-focus) 22%, transparent);
-  --text-xs: 12px;
-  --text-sm: 13.5px;
-  --text-base: 15px;
-  --text-lg: 17px;
-  --text-xl: 18px;
-  --text-prose-wide: 18.5px;
-  --text-title-bar: 16px;
-  --text-title: 20px;
-  --text-title-wide: 24px;
-  --radius-sm: 12px;
-  --radius-md: 20px;
-  --radius-lg: 24px;
-  --radius-xl: 30px;
-  --radius-pill: 9999px;
+@import './theme.css';
 
-  --font-ui: 'Geist Variable', sans-serif;
-  --font-mono: 'Geist Mono Variable', monospace;
-  --font-prose: 'Newsreader Variable', serif;
-}
 .chat {
   @apply grid bg-column font-ui text-ink;
   font-size: var(--text-base);
@@ -471,18 +425,6 @@
 .composer textarea::placeholder {
   color: var(--color-ink-muted);
   opacity: 1;
-}
-.solid {
-  background: var(--color-action);
-  color: var(--color-on-action);
-  height: 44px;
-  justify-content: center;
-  border-radius: var(--radius-pill);
-  font-weight: 600;
-}
-.solid:disabled {
-  color: var(--color-ink-muted);
-  background: var(--color-control-off);
 }
 .stop {
   padding-inline: 16px;

@@ -8,6 +8,7 @@
     "dev": "vp dev",
     "build": "vp build",
     "preview": "vp preview",
+    "start": "node src/serve.ts",
     "test": "vp test"
   },
   "dependencies": {
@@ -24,7 +25,8 @@
     "effect": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
-    "react-markdown": "catalog:"
+    "react-markdown": "catalog:",
+    "srvx": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/vite": "catalog:",

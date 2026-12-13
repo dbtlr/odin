@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { sections } from './api.ts';
 import type { AgentSettings, Section } from './api.ts';
 import { Alert, Pen, Still } from './glyphs.tsx';
-import { phrasesSummary } from './phrases.ts';
+import { phrasesSummary } from '../../status-phrases.ts';
 import type { AgentSettingsState, SaveState } from './use-agent-settings.ts';
 
 export const sectionTitles = {

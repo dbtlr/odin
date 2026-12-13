@@ -169,7 +169,7 @@ test('independent drafts survive a restart and a stale save leaves the new text 
   expect(invalid.status).toBe(400);
   const valid = await save('phrases', revisions.phrases, {
     ...phrases,
-    thinking: [family.repeat(30)],
+    thinking: [' ' + family.repeat(30) + ' ', '  '],
   });
   expect(valid.status).toBe(200);
   await app.close();

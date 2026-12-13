@@ -86,7 +86,15 @@ function IdentitySection({ state, settings, refusal }: SectionProps) {
           onValueChange={(files) => {
             const [file] = files;
             if (file) {
-              void readDataUrl(file).then((image) => state.edit('identity', { ...value, image }));
+              void readDataUrl(file).then(
+                (image) => state.edit('identity', { ...value, image }),
+                () =>
+                  state.refuse(
+                    'identity',
+                    'image',
+                    'Could not read this image. Choose another file.',
+                  ),
+              );
             }
           }}
           onReject={() =>
@@ -141,6 +149,10 @@ function InstructionsSection({ state, settings, refusal }: SectionProps) {
   );
 }
 
+function ModelId({ id }: { readonly id: string }) {
+  return <span className="model-id">{id}</span>;
+}
+
 function ModelSection({ state, settings, refusal }: SectionProps) {
   const value = shownValue(state, settings, 'model');
   const name = settings.identity.name;
@@ -158,40 +170,53 @@ function ModelSection({ state, settings, refusal }: SectionProps) {
   const models = value.model && !listed.includes(value.model) ? [...listed, value.model] : listed;
   const save = state.saves.model;
   const error = refusal(['model', 'provider']);
-  const keeps = `${name} keeps using ${live.model}.`;
+  const current = <ModelId id={live.model + '.'} />;
   let note: ReactNode;
   if (error) {
+    const suffix = live.model + '.';
     note = (
       <Note kind="alert">
-        {error} {keeps}
+        {error.endsWith(suffix) ? (
+          <>
+            {error.slice(0, -suffix.length)}
+            {current}
+          </>
+        ) : (
+          error
+        )}
       </Note>
     );
   } else if (list?.kind === 'failed') {
     note = (
       <Note kind="alert">
-        {value.provider} can’t list its models. {list.error} Check the server’s provider
-        configuration and key, or choose another provider. {keeps}
+        {list.error} {name} keeps using {current}
       </Note>
     );
   } else if (unlisted) {
     const retained = value.model === live.model && value.provider === live.provider;
     note = (
       <Note kind="alert">
-        {value.provider} {retained ? 'no longer lists' : 'doesn’t list'} {value.model}. Choose
-        another. {name} still uses {live.model}.
+        {value.provider} {retained ? 'no longer lists' : 'doesn’t list'}{' '}
+        <ModelId id={value.model + '.'} /> Choose another. {name} still uses {current}
       </Note>
     );
   } else if (save?.kind === 'saved' && !state.drafts.model) {
     note = (
       <Note kind="done">
-        Saved at {clock(save.at)}. {name} will use {live.model}.
+        Saved at {clock(save.at)}. {name} will use {current}
       </Note>
     );
   } else {
     note = (
       <Note kind="info">
-        Using {live.model}
-        {value.provider === live.provider ? '' : ` on ${live.provider}`}.
+        Using{' '}
+        {value.provider === live.provider ? (
+          current
+        ) : (
+          <>
+            <ModelId id={live.model} /> on {live.provider}.
+          </>
+        )}
         {live.checkedAt ? ` Checked at ${clock(live.checkedAt)}.` : ''}
       </Note>
     );

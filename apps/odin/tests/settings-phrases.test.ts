@@ -8,7 +8,7 @@ import {
   phrasesSummary,
   savedPhrases,
   warnings,
-} from '../src/components/settings/phrases.ts';
+} from '../src/status-phrases.ts';
 
 test('a joined emoji counts as one character toward the 30-character limit', () => {
   expect(phraseLength('👩‍👩‍👧 home')).toBe(6);

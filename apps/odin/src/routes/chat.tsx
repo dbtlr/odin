@@ -16,7 +16,7 @@ import '../components/chat/chat.css';
 import '../components/settings/settings.css';
 import { pageIdentityOf, sections } from '../components/settings/api.ts';
 import { Back, Gear } from '../components/settings/glyphs.tsx';
-import { emptyPhrases, phraseFor } from '../components/settings/phrases.ts';
+import { emptyPhrases, phraseFor } from '../status-phrases.ts';
 import { SectionPage } from '../components/settings/section-page.tsx';
 import { SettingsIndex } from '../components/settings/settings-index.tsx';
 import { useAgentSettings } from '../components/settings/use-agent-settings.ts';

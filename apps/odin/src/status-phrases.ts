@@ -71,11 +71,22 @@ export function warnings(phrases: Phrases): ReadonlyArray<BuiltIn> {
   );
 }
 
-export function savedPhrases(phrases: Phrases): Phrases {
-  return mapPhrases((key) => usable(phrases[key]));
+export function savedPhrases(
+  phrases: Partial<Phrases>,
+  onLong?: (key: PhraseKey) => void,
+): Phrases {
+  return mapPhrases((key) =>
+    usable(phrases[key] ?? []).filter((text) => {
+      if (!phraseProblem(text)) {
+        return true;
+      }
+      onLong?.(key);
+      return false;
+    }),
+  );
 }
 
-export function mapPhrases(each: (key: PhraseKey) => ReadonlyArray<string>): Phrases {
+function mapPhrases(each: (key: PhraseKey) => ReadonlyArray<string>): Phrases {
   return {
     thinking: each('thinking'),
     replying: each('replying'),

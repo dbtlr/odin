@@ -150,7 +150,7 @@
 .setting .select[data-open] .chevron {
   transform: rotate(180deg);
 }
-.chat :is(.setting, .phrase-field)[data-invalid] :is(input, textarea, .select),
+.chat :is(.setting:not(.color), .phrase-field)[data-invalid] :is(input, textarea, .select),
 .chat .setting[data-invalid] .color-box {
   border: 2px solid var(--color-ink);
 }
@@ -161,7 +161,7 @@
   outline-offset: 2px;
   box-shadow: 0 0 6px 5px var(--color-focus-halo);
 }
-.chat .color-box input:focus-visible {
+.chat .setting .color-box input:focus-visible {
   outline: none;
   box-shadow: none;
 }
@@ -170,7 +170,11 @@
   border: 1px solid var(--color-edge-control);
   border-radius: var(--radius-sm);
   padding: 6px;
-  min-width: var(--anchor-width, 240px);
+  width: var(--anchor-width, 240px);
+  max-width: calc(100vw - 2 * var(--side));
+  max-height: min(320px, var(--available-height, 320px));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   color: var(--color-ink);
   font-size: var(--text-base);
   z-index: 10;
@@ -219,8 +223,18 @@
 .note[data-kind='done'] {
   color: var(--color-ink);
 }
-.note span {
-  overflow-wrap: break-word;
+.note > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.model-id {
+  display: inline-block;
+  vertical-align: top;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.avatar-field + :is(.hint-line, .note) {
+  margin-top: -16px;
 }
 .settings-page > .note,
 .load-error {
@@ -335,6 +349,12 @@
   }
 }
 @media (width < 1024px) {
+  .chat .topbar .gear {
+    margin-left: auto;
+  }
+  .chat .back-link {
+    padding-inline: 0;
+  }
   .chat[data-settings='index'] aside {
     flex: 1;
   }

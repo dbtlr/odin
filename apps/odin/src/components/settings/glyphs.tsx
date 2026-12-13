@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import type { PhraseKey } from './phrases.ts';
+import type { PhraseKey } from '../../status-phrases.ts';
 
 function Icon({ size = 18, children }: { readonly size?: number; readonly children: ReactNode }) {
   return (

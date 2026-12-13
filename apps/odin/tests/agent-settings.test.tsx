@@ -348,3 +348,58 @@ test('a save that cannot reach the server keeps the draft and says so in the ind
   expect((await row(/^Instructions/)).textContent).toContain('Not saved, server unreachable');
   expect(field.value).toBe('Answer briefly. Use lists.');
 });
+
+test('a refused Model save shows the server explanation once and keeps the chosen model', async () => {
+  const error =
+    'Fleet gateway no longer lists this model. Choose another. The saved model is still claude-opus-5-5.';
+  serve({
+    settings: sampleSettings,
+    models: { 'Fleet gateway': ['claude-opus-5-5', 'claude-sonnet-5-5'] },
+    save: () => Response.json({ error, field: 'model' }, { status: 400 }),
+  });
+  const user = await open('/chat?settings=model');
+  await user.click(await screen.findByRole('combobox', { name: 'Model' }));
+  await user.click(await screen.findByRole('option', { name: 'claude-sonnet-5-5' }));
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  expect((await screen.findByRole('alert')).textContent).toBe(error);
+  expect(screen.getByRole('combobox', { name: 'Model' }).textContent).toContain(
+    'claude-sonnet-5-5',
+  );
+});
+
+test('a delayed reply to an earlier save keeps a later save to another section visible', async () => {
+  let finish: ((r: Response) => void) | undefined;
+  const early = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const first = {
+    ...sampleSettings,
+    instructions: 'Say hello.',
+    revisions: { ...sampleSettings.revisions, instructions: 'new-instructions' },
+  };
+  const second = {
+    ...first,
+    identity: { ...first.identity, name: 'Freya' },
+    revisions: { ...first.revisions, identity: 'new-identity' },
+  };
+  serve({
+    settings: sampleSettings,
+    models: {},
+    save: ({ section }) => (section === 'instructions' ? early : Response.json(second)),
+  });
+  const user = await open('/chat?settings=instructions');
+  const input = await screen.findByRole('textbox', { name: 'Instructions' });
+  await user.clear(input);
+  await user.type(input, 'Say hello.');
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await user.click(await row(/^Identity/));
+  const name = await screen.findByRole('textbox', { name: 'Name' });
+  await user.clear(name);
+  await user.type(name, 'Freya');
+  await user.click(screen.getByRole('button', { name: 'Save' }));
+  await row(/^Identity.*Freya/);
+  finish?.(Response.json(first));
+  await row(/^Instructions.*Say hello/);
+  await waitFor(() => expect(screen.queryByText('Saving…')).toBeNull());
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Name' }).value).toBe('Freya');
+});

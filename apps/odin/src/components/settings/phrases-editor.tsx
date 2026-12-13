@@ -5,8 +5,8 @@ import { useState } from 'react';
 import { savedValue } from './api.ts';
 import type { AgentSettings } from './api.ts';
 import { Alert, Pen, Remove, StateGlyph } from './glyphs.tsx';
-import { phraseKeys, phraseLabels, phraseProblem } from './phrases.ts';
-import type { PhraseKey, Phrases } from './phrases.ts';
+import { phraseKeys, phraseLabels, phraseProblem, warnings } from '../../status-phrases.ts';
+import type { PhraseKey, Phrases } from '../../status-phrases.ts';
 import { shownValue } from './use-agent-settings.ts';
 import type { AgentSettingsState } from './use-agent-settings.ts';
 
@@ -27,15 +27,15 @@ function AtRest({ list, phrases }: { readonly list: PhraseKey; readonly phrases:
   if (usable.length > 0) {
     return (
       <ul className="phrases">
-        {usable.map((phrase) => (
-          <li key={phrase}>
+        {usable.map((phrase, position) => (
+          <li key={`${position}-${phrase}`}>
             <Phrase list={list} text={phrase} />
           </li>
         ))}
       </ul>
     );
   }
-  return list.startsWith('waiting.') ? (
+  return !warnings(phrases).some((key) => key === list) ? (
     <p className="fallback">None, so it uses the general waiting phrases</p>
   ) : (
     <p className="fallback warning">

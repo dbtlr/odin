@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchModels, fetchSettings, saveSection, savedValue } from './api.ts';
 import type { AgentSettings, Section, SectionValues } from './api.ts';
-import { phraseKeys, phraseProblem } from './phrases.ts';
+import { phraseKeys, phraseProblem } from '../../status-phrases.ts';
 
 /** An unsaved edit, with the revision it was made against so a stale save is refused. */
 export interface Draft<S extends Section = Section> {
@@ -140,7 +140,17 @@ export function useAgentSettings() {
     const outcome = await saveSection(section, draft.revision, draft.value);
     if (outcome.kind === 'saved') {
       saved.current++;
-      setSettings(outcome.settings);
+      // Other sections may have committed while this response was in transit.
+      const next = outcome.settings;
+      setSettings((old) =>
+        old
+          ? {
+              ...old,
+              [section]: next[section],
+              revisions: { ...old.revisions, [section]: next.revisions[section] },
+            }
+          : next,
+      );
       setLoadError(undefined);
       setDrafts((old) => ({ ...old, [section]: undefined }));
       setSave(section, {

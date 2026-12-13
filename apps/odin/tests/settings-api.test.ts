@@ -78,3 +78,11 @@ test('a provider that cannot list models explains why', async () => {
   await expect(fetchModels('Fleet gateway')).rejects.toThrow('GATEWAY_MODEL_KEY is not set.');
   expect(calls).toHaveBeenCalledWith('/api/agent/models?provider=Fleet%20gateway');
 });
+
+test('an uploaded avatar keeps its one revision when the server already included it', () => {
+  const avatarUrl = '/api/agent/avatar?revision=a';
+  expect(
+    pageIdentityOf({ ...sampleSettings, identity: { ...sampleSettings.identity, avatarUrl } })
+      .avatarUrl,
+  ).toBe(avatarUrl);
+});

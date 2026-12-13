@@ -1,6 +1,7 @@
 import { resolveAgentIdentity, StoreError } from '@odin/core';
-import type { AgentSection, OdinConfig, AgentConfig, PhraseLists, ThreadStore } from '@odin/core';
+import type { AgentSection, OdinConfig, AgentConfig, ThreadStore } from '@odin/core';
 import { Effect, Option } from 'effect';
+import { savedPhrases } from '../status-phrases.ts';
 
 type Value<K extends AgentSection['kind']> = Extract<AgentSection, { kind: K }>['value'];
 export type SavedSettings = { readonly [K in AgentSection['kind']]: Value<K> } & {
@@ -32,39 +33,6 @@ export function runtimeAgent(config: OdinConfig, saved: SavedSettings): AgentCon
   };
 }
 
-const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
-export function tooLong(phrase: string) {
-  let n = 0;
-  for (const _ of segmenter.segment(phrase)) {
-    if (++n > 30) {
-      return true;
-    }
-  }
-  return false;
-}
-
-export function phrasesOf(input: typeof PhraseLists.Type = {}): SavedSettings['phrases'] {
-  function list(key: keyof typeof input) {
-    return (input[key] ?? []).filter((phrase) => {
-      if (tooLong(phrase)) {
-        console.error(
-          'agent.phrases.' + key + ' contains a phrase longer than 30 characters. Skipping it.',
-        );
-        return false;
-      }
-      return phrase.trim() !== '';
-    });
-  }
-  return {
-    thinking: list('thinking'),
-    replying: list('replying'),
-    waiting: list('waiting'),
-    'waiting.approval': list('waiting.approval'),
-    'waiting.question': list('waiting.question'),
-    'waiting.secret': list('waiting.secret'),
-  };
-}
-
 export function initializeSettings(store: Store, { agent }: OdinConfig) {
   return Effect.gen(function* () {
     if (Option.isSome(yield* store.hostedId)) {
@@ -82,7 +50,14 @@ export function initializeSettings(store: Store, { agent }: OdinConfig) {
       },
       { kind: 'instructions', value: agent.instructions },
       { kind: 'model', value: { provider: 'Default', model: agent.model.model } },
-      { kind: 'phrases', value: phrasesOf(agent.phrases) },
+      {
+        kind: 'phrases',
+        value: savedPhrases(agent.phrases ?? {}, (key) =>
+          console.error(
+            'agent.phrases.' + key + ' contains a phrase longer than 30 characters. Skipping it.',
+          ),
+        ),
+      },
     ];
     yield* store.executeAll([
       { _tag: 'ConfigureAgent', agent },

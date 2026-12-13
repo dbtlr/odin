@@ -1,7 +1,7 @@
 // The browser side of the Agent settings API (docs/thread-store.md, "Agent settings").
 import { Schema } from 'effect';
 import type { PageIdentity } from '../../server/agent-identity.ts';
-import type { Phrases } from './phrases.ts';
+import type { Phrases } from '../../status-phrases.ts';
 
 export const sections = ['identity', 'instructions', 'model', 'phrases'] as const;
 export type Section = (typeof sections)[number];
@@ -151,8 +151,8 @@ export function initialOf(name: string) {
 /** The avatar's address. The server's own route gains the revision, so a new image shows at once. */
 export function avatarUrlOf(settings: AgentSettings) {
   const url = settings.identity.avatarUrl;
-  return url?.startsWith('/')
-    ? `${url}${url.includes('?') ? '&' : '?'}revision=${encodeURIComponent(settings.revisions.identity)}`
+  return url === '/api/agent/avatar'
+    ? `${url}?revision=${encodeURIComponent(settings.revisions.identity)}`
     : url;
 }
 

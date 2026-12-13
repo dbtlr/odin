@@ -3,7 +3,7 @@ import type { AgentSection, OdinConfig } from '@odin/core';
 import { Effect, Schema } from 'effect';
 import { uploadedAvatar } from './avatar-upload.ts';
 import { listModels, Refused } from './model-list.ts';
-import { phrasesOf, tooLong } from './settings-store.ts';
+import { phraseProblem, savedPhrases } from '../status-phrases.ts';
 import type { SavedSettings } from './settings-store.ts';
 
 const changes = Schema.Union([
@@ -111,7 +111,7 @@ export function validate(
         return { kind: edit.section, value: edit.value };
       case 'phrases':
         for (const [field, items] of Object.entries(edit.value)) {
-          if (items.some(tooLong)) {
+          if (items.some(phraseProblem)) {
             return yield* new Refused({
               field,
               message:
@@ -119,7 +119,7 @@ export function validate(
             });
           }
         }
-        return { kind: edit.section, value: phrasesOf(edit.value) };
+        return { kind: edit.section, value: savedPhrases(edit.value) };
     }
   });
 }

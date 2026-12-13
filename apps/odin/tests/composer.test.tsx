@@ -18,6 +18,8 @@ test('a competing Run locks a refused draft without replacing it', async () => {
         name="Mira"
         draft={draft}
         onDraft={setDraft}
+        attachments={[]}
+        onAttachments={() => {}}
         onSend={send}
         onStop={stop}
         active={busy ? 'thinking' : undefined}

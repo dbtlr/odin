@@ -4,8 +4,8 @@ import {
   attachmentName,
   classifyAttachment,
   tooManyAttachments,
-} from './attachment-rules.ts';
-import type { ExchangeAttachment } from './attachment-rules.ts';
+} from '@odin/core/attachments';
+import type { ExchangeAttachment } from '@odin/core';
 
 // A file the owner added to an unsent draft. Its bytes stay in the tab until sent.
 export interface DraftAttachment {

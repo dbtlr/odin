@@ -8,7 +8,7 @@ import {
 
 import { ThemeChooser } from '../theme/chooser.tsx';
 import { useTheme } from '../theme/use-theme.ts';
-import type { AttachedSummary } from '../components/chat/attachment-rules.ts';
+import type { ThreadSummary } from '@odin/core';
 import { OwnerMessage } from '../components/chat/attachments.tsx';
 import { draftContent, storedContent } from '../components/chat/draft-attachments.ts';
 import type { DraftAttachment } from '../components/chat/draft-attachments.ts';
@@ -219,7 +219,7 @@ function Chat() {
       void navigate({ search: {} });
     }
   }
-  async function act(action: 'send' | 'stop' | 'again', row?: AttachedSummary) {
+  async function act(action: 'send' | 'stop' | 'again', row?: ThreadSummary) {
     const id = row?.threadId ?? key;
     if (busy.has(id)) {
       return;

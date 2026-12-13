@@ -3,7 +3,7 @@ import { Field } from '@ui-sdk/react/field';
 import { Textarea } from '@ui-sdk/react/textarea';
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ClipboardEvent, DragEvent, ReactNode, RefObject } from 'react';
-import { maxAttachments } from './attachment-rules.ts';
+import { maxAttachments } from '@odin/core/attachments';
 import { PaperClip, Tray } from './attachments.tsx';
 import { readPicked } from './draft-attachments.ts';
 import type { DraftAttachment, Refusal } from './draft-attachments.ts';

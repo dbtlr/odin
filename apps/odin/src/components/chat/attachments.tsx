@@ -1,7 +1,7 @@
 import { Button } from '@ui-sdk/react/button';
 import { useCallback, useState } from 'react';
-import { formatSize } from './attachment-rules.ts';
-import type { ExchangeAttachment } from './attachment-rules.ts';
+import { formatSize } from '@odin/core/attachments';
+import type { ExchangeAttachment } from '@odin/core';
 import type { DraftAttachment } from './draft-attachments.ts';
 
 function Glyph({ size, children }: { readonly size: number; readonly children: React.ReactNode }) {

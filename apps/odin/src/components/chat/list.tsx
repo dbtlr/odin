@@ -1,6 +1,5 @@
 import { TopicIcon } from './topic-icon.tsx';
-import type { Topic } from '@odin/core';
-import type { AttachedSummary as ThreadSummary } from './attachment-rules.ts';
+import type { ThreadSummary, Topic } from '@odin/core';
 import { MiddleCut } from './attachments.tsx';
 import { useEffect, useState } from 'react';
 import { Link } from '@tanstack/react-router';

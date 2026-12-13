@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  ConfigError,
   StoreError,
   ThreadStore,
   makeRunStop,
@@ -27,6 +28,7 @@ import {
 } from '@tanstack/ai';
 import type { ModelMessage, UIMessage } from '@tanstack/ai';
 import { Context, Data, Effect, Exit, Layer, Option, Schema, Scope, Stream } from 'effect';
+import { initializeSettings, readSettings, runtimeAgent } from './settings-store.ts';
 import { loadConfig } from './config.ts';
 
 // The Thread store stays open for the life of the server process.
@@ -70,7 +72,7 @@ const owner = { kind: 'owner' } as const;
  * (docs/thread-store.md, "Recovery at boot"). Requests wait for the recovery.
  * A failed open is tried again by the next request.
  */
-function threadStoreFor(
+export function threadStoreFor(
   config: OdinConfig,
 ): Effect.Effect<Context.Context<ThreadStore>, StoreError> {
   const file = storeFilePath({ config, cwd: process.cwd() });
@@ -92,26 +94,40 @@ function threadStoreFor(
 function openAndRecover(config: OdinConfig, file: string) {
   return Effect.gen(function* () {
     const scope = yield* Scope.fork(serverScope);
-    const storeContext = yield* Layer.buildWithScope(threadStoreLayer({ file }), scope);
-    const retries = yield* recoverRuns({
-      agent: config.agent,
-      newRunId: () => {
-        const runId = randomUUID();
-        ownRuns.add(runId);
-        return runId;
-      },
-      ownRuns,
-    }).pipe(
-      Effect.provideContext(storeContext),
-      // A failed recovery fails the open and closes the store it opened.
-      Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
-    );
-    yield* Effect.forEach(retries, (retry) => startRetry({ config, retry, storeContext }), {
-      concurrency: 'unbounded',
-      discard: true,
-    });
-    return storeContext;
+    return yield* Effect.gen(function* () {
+      const storeContext = yield* Layer.buildWithScope(threadStoreLayer({ file }), scope);
+      const store = Context.get(storeContext, ThreadStore);
+      yield* initializeSettings(store, config);
+      const saved = yield* readSettings(store);
+      const agent = runtimeAgent(config, saved);
+      const retries = yield* recoverRuns({
+        agent,
+        newRunId: () => {
+          const runId = randomUUID();
+          ownRuns.add(runId);
+          return runId;
+        },
+        ownRuns,
+      }).pipe(Effect.provideContext(storeContext));
+      yield* Effect.forEach(
+        retries,
+        (retry) => startRetry({ agent, provider: saved.model.provider, retry, storeContext }),
+        {
+          concurrency: 'unbounded',
+          discard: true,
+        },
+      );
+      return storeContext;
+    }).pipe(Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))));
   });
+}
+
+function missingProvider(name: string) {
+  return (
+    'The saved provider ' +
+    name +
+    ' is unavailable. Restore it on the server or choose another provider in Settings.'
+  );
 }
 
 /**
@@ -120,24 +136,29 @@ function openAndRecover(config: OdinConfig, file: string) {
  * recorded as failed with what to fix.
  */
 function startRetry({
-  config,
+  agent,
+  provider,
   retry,
   storeContext,
 }: {
-  readonly config: OdinConfig;
+  readonly agent: AgentConfig | undefined;
+  readonly provider: string;
   readonly retry: RunRecord;
   readonly storeContext: Context.Context<ThreadStore>;
 }): Effect.Effect<void> {
   return Effect.gen(function* () {
     const store = yield* ThreadStore;
-    const { agent } = config;
+    if (!agent) {
+      yield* store.execute({ _tag: 'FailRun', runId: retry.id, reason: missingProvider(provider) });
+      return;
+    }
     const thread = yield* store.thread(retry.threadId);
     const owner = Option.getOrUndefined(thread)?.agentName;
     if (owner !== agent.name) {
       yield* store.execute({
         _tag: 'FailRun',
         runId: retry.id,
-        reason: `Thread ${retry.threadId} belongs to the Agent ${String(owner)}, but the configured Agent is ${agent.name}. Configure ${String(owner)} to answer it.`,
+        reason: `Thread ${retry.threadId} belongs to the Agent ${String(owner)}, but the hosted Agent has id ${agent.name}.`,
       });
       return;
     }
@@ -278,12 +299,16 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
     }
     yield* checkRunId(params.runId);
     const config = yield* loadConfig;
-    const adapter = yield* textAdapterFor({ model: config.agent.model, env: process.env });
     const storeContext = yield* threadStoreFor(config);
+    const saved = yield* readSettings(Context.get(storeContext, ThreadStore));
+    const agent = runtimeAgent(config, saved);
+    if (!agent) {
+      return yield* new ConfigError({ message: missingProvider(saved.model.provider) });
+    }
+    const adapter = yield* textAdapterFor({ model: agent.model, env: process.env });
 
     return yield* Effect.gen(function* () {
       const store = yield* ThreadStore;
-      const { agent } = config;
       const { threadId, runId } = params;
       const inputId = randomUUID();
       // Recorded before Start Run, so that recovery never takes this live Run
@@ -504,15 +529,19 @@ export function respondToThreads(request: Request): Effect.Effect<Response> {
     const store = Context.get(context, ThreadStore);
     // Read the marker before the view, so a racing commit can cause an
     // extra refresh but can never mark stale data as current.
+    const id = yield* store.hostedId;
+    if (Option.isNone(id)) {
+      return yield* new StoreError({ message: 'The Agent has no settings.' });
+    }
     const revision = yield* store.revision;
     const tag = createHash('sha256')
-      .update(JSON.stringify([config.agent.name, selected, revision, ...replying]))
+      .update(JSON.stringify([id.value, selected, revision, ...replying]))
       .digest('hex');
     const headers = { 'Cache-Control': 'private, no-cache', ETag: '"' + tag + '"' };
     if (request.headers.get('If-None-Match') === headers.ETag) {
       return new Response(null, { status: 304, headers });
     }
-    const view = yield* store.chatView(config.agent.name, selected);
+    const view = yield* store.chatView(id.value, selected);
     return Response.json(
       {
         threads: view.threads.map((row) => ({ ...row, latest: liveStatus(row.latest) })),

@@ -1,6 +1,6 @@
 # The Thread store
 
-The Thread store records Odin's Agents, Threads, Inputs, and Runs. It lives in `@odin/core` and keeps its data in one SQLite database file. The decisions behind it are [ADR-0002](decisions/0002-odin-owns-the-thread-store.md) and [ADR-0005](decisions/0005-replayable-event-log.md).
+The Thread store records Odin's Agents, Topics, Threads, filing, pins, Inputs and Runs. It lives in `@odin/core` and keeps its data in one SQLite database file. The decisions behind it are [ADR-0002](decisions/0002-odin-owns-the-thread-store.md) and [ADR-0005](decisions/0005-replayable-event-log.md).
 
 In this document an **event** is a record in the store's log. It is not an Input, and it is not a Trigger's external event. A **message** is an entry in the conversation the model sees. Its role is `user` or `assistant`, which are the model's role names; the Agent's replies have the `assistant` role.
 

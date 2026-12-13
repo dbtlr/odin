@@ -85,6 +85,9 @@
 .tile-text .middle-cut {
   font-family: var(--font-mono);
   color: var(--color-ink);
+  /* Whole mono cells, so the ellipsis meets the extension without a gap: the
+     196px tile leaves room for 14 after its padding, glyph and gap. */
+  max-width: calc(14ch + 0.25px);
 }
 
 /* A 44px hit area centred on the 22px disc, which sits 4px in from the corner. */

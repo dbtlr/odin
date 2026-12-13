@@ -149,7 +149,7 @@ export function Composer({
   return (
     <div className="composer-wrap">
       {destination}
-      {home && draft && (
+      {home && (draft || attachments.length > 0) && (
         <p className="hint">
           <svg
             width="18"

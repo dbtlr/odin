@@ -1,6 +1,6 @@
 # Configuration
 
-The Odin server initializes its Agent from a JSON configuration file. The file holds no secrets: it names the environment variable that holds each secret.
+Environment variables configure the built server’s listener and expected origin. The Odin server initializes its Agent from a JSON configuration file. The file holds no secrets: it names the environment variable that holds each secret.
 
 ## Serving the built app
 

@@ -6,7 +6,7 @@ Odin is a self-hosted server that hosts persistent Agents. Its first Agent opera
 
 - [Glossary](docs/glossary.md): the domain model and its terms.
 - [Decisions](docs/decisions/README.md): the Architecture Decision Records.
-- [Configuration](docs/configuration.md): the configuration file and its Agent.
+- [Configuration](docs/configuration.md): server startup, phone access, offline behavior and Agent configuration.
 - [Thread store](docs/thread-store.md): how Odin records Agents, Threads, Inputs, Runs, and their events.
 
 ## Install Odin on a phone

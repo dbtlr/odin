@@ -92,7 +92,8 @@ export function Glyph({ entry }: { readonly entry: Exchange }) {
     </svg>
   );
 }
-export function Status({ entry }: { readonly entry?: Exchange }) {
+/** The open Thread's status line. `phrase` is the one picked for the live state. */
+export function Status({ entry, phrase }: { readonly entry?: Exchange; readonly phrase?: string }) {
   if (!entry) {
     return <span className="status" />;
   }
@@ -102,9 +103,7 @@ export function Status({ entry }: { readonly entry?: Exchange }) {
     <span className="status" data-needs={needsOwner(entry)}>
       {entry.status !== 'completed' && <Glyph entry={entry} />}
       {live
-        ? live === 'thinking'
-          ? 'Thinking…'
-          : 'Replying…'
+        ? (phrase ?? (live === 'thinking' ? 'Thinking…' : 'Replying…'))
         : entry.status === 'completed'
           ? 'Last reply at ' + time
           : 'Last ' + outcome(entry).toLowerCase() + ' at ' + time}

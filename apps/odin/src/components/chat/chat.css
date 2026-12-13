@@ -173,9 +173,10 @@
   display: flex;
   flex-direction: column;
 }
+.chat aside > .notice,
 .page > .notice {
   margin: 12px auto;
-  max-width: 600px;
+  width: min(600px, 100% - 2 * var(--side));
 }
 .reading {
   overflow-y: auto;

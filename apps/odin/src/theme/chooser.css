@@ -138,14 +138,6 @@
 .chooser .theme-controls .setting {
   max-width: none;
 }
-.chat:has(.theme-warning) {
-  grid-template-rows: auto minmax(0, 1fr);
-}
-.theme-warning {
-  grid-column: 1/-1;
-  padding: 8px var(--side);
-  background: var(--color-slip);
-}
 @media (width >= 1024px) {
   .theme-controls .setting {
     margin-top: 24px;

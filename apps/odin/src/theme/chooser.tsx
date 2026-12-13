@@ -3,7 +3,7 @@ import { Back } from '../components/settings/glyphs.tsx';
 import { Note } from '../components/settings/section-page.tsx';
 import { Highlight } from './highlight.tsx';
 import { Button } from '@ui-sdk/react/button';
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Reply } from '../components/chat/transcript.tsx';
 import type { PageIdentity } from '../server/agent-identity.ts';
 import { applyTheme, highlightCheck, palettes, themeNames } from './palette.ts';
@@ -30,6 +30,7 @@ interface Props {
   readonly save: (value: Preference) => void;
 }
 export function ThemeChooser({ identity, saved, save, thread, temporary }: Props) {
+  const input = useRef<HTMLInputElement>(null);
   const [theme, choose] = useState<Theme>(saved?.theme ?? 'Fjord');
   const [drafts, setDrafts] = useState<Partial<Record<Theme, { value: string; preview: string }>>>(
     {},
@@ -68,10 +69,12 @@ export function ThemeChooser({ identity, saved, save, thread, temporary }: Props
     save({ theme, highlights });
     setDrafts({ ...drafts, [theme]: undefined });
     setConfirmed(true);
+    input.current?.focus();
   }
   function discard() {
     setDrafts({});
     choose(saved?.theme ?? 'Fjord');
+    input.current?.focus();
     setConfirmed(false);
   }
   return (
@@ -146,6 +149,7 @@ export function ThemeChooser({ identity, saved, save, thread, temporary }: Props
       <div className="theme-controls">
         {saved && (
           <Highlight
+            input={input}
             theme={theme}
             value={value}
             preview={preview}

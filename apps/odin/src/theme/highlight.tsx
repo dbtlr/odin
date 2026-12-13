@@ -1,12 +1,13 @@
 import { Button } from '@ui-sdk/react/button';
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
-import { useRef } from 'react';
+import type { RefObject } from 'react';
 import { Note } from '../components/settings/section-page.tsx';
 import { palettes } from './palette.ts';
 import type { Theme, highlightCheck } from './palette.ts';
 
 interface Props {
+  readonly input: RefObject<HTMLInputElement | null>;
   readonly theme: Theme;
   readonly value: string;
   readonly preview: string;
@@ -14,8 +15,7 @@ interface Props {
   readonly canReset: boolean;
   readonly edit: (value: string) => void;
 }
-export function Highlight({ theme, value, preview, check, canReset, edit }: Props) {
-  const input = useRef<HTMLInputElement>(null);
+export function Highlight({ input, theme, value, preview, check, canReset, edit }: Props) {
   return (
     <Field className="setting color" invalid={!check?.valid}>
       <div className="highlight-label">

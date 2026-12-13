@@ -239,6 +239,10 @@ function Chat() {
     );
   }
   const section = settingsView === 'index' ? (phone ? undefined : 'identity') : settingsView;
+  const warning = appearance.temporary && (
+    <Notice text="This browser couldn't save your theme. It applies until you reload." />
+  );
+  const listVisible = !phone || (inSettings ? !section : home);
   const needYou = rows?.filter((row) => needsOwner(row.latest)).length ?? 0;
   function openSettings() {
     void navigate({
@@ -266,11 +270,6 @@ function Chat() {
       data-first={!inSettings && first}
       data-settings={inSettings ? (section ? 'section' : 'index') : undefined}
     >
-      {appearance.temporary && (
-        <div className="theme-warning">
-          <Notice text="This browser couldn't save your theme. It applies until you reload." />
-        </div>
-      )}
       <aside>
         {inSettings ? (
           <>
@@ -291,6 +290,7 @@ function Chat() {
               </Button>
               {gear}
             </div>
+            {listVisible && warning}
             <SettingsIndex
               theme={appearance.saved?.theme}
               state={agentSettings}
@@ -310,6 +310,7 @@ function Chat() {
             </div>
           )
         )}
+        {!inSettings && listVisible && warning}
         {inSettings ? null : rows ? (
           <ThreadList
             rows={rows}
@@ -423,6 +424,7 @@ function Chat() {
             />
           </>
         )}
+        {!listVisible && warning}
       </div>
     </main>
   );

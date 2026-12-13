@@ -650,3 +650,23 @@ test('a change from another tab keeps the current preview intact until the owner
   await row(/^Theme.*Fjord/);
   expect(document.documentElement.dataset.theme).toBe('Fjord');
 });
+
+test('keyboard focus returns to Highlight when a theme action disappears', async () => {
+  localStorage.setItem(
+    'odin.theme',
+    JSON.stringify({ theme: 'Fjord', highlights: { Fjord: '#0D47A1' } }),
+  );
+  serve({ settings: sampleSettings, models: {} });
+  const user = await open('/chat?settings=theme&thread=one');
+  async function activate(name: string) {
+    (await screen.findByRole('button', { name })).focus();
+    await user.keyboard('{Enter}');
+    expect.soft(document.activeElement === hex(), name).toBe(true);
+  }
+  await activate('Reset to default');
+  await activate('Save');
+  await user.click(screen.getByRole('button', { name: 'Iris Dark' }));
+  await activate('Use Iris');
+  await user.click(screen.getByRole('button', { name: 'Fjord Light' }));
+  await activate('Discard');
+});

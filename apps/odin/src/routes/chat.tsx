@@ -1,3 +1,11 @@
+import {
+  DestinationPicker,
+  ThreadMenu,
+  ThreadFiling,
+  TopicBack,
+  TopicFilter,
+} from '../components/chat/topics.tsx';
+
 import { ThemeChooser } from '../theme/chooser.tsx';
 import { useTheme } from '../theme/use-theme.ts';
 import type { ThreadSummary } from '@odin/core';
@@ -98,7 +106,7 @@ function Chat() {
       reloadSettings();
     }
   }, [inSettings, reloadSettings]);
-  const { view, rows, error, refresh } = useThreads(selected);
+  const { view, rows, topics, error, refresh } = useThreads(selected);
   const latest = view?.transcript.at(-1);
   const active = activeState(latest);
   const live = useLiveReply(active ? latest?.runId : undefined, refresh);
@@ -124,6 +132,40 @@ function Chat() {
     current.current = selected;
   }, [selected]);
 
+  const [filter, setFilter] = useState<string | null>();
+  const [choice, setChoice] = useState<string | null>();
+
+  const currentFilter = filter && !topics.some((t) => t.id === filter) ? undefined : filter;
+  const destinationId = choice === undefined ? (currentFilter ?? null) : choice;
+  const unavailable = !!destinationId && !topics.some((t) => t.id === destinationId);
+  const filtered = currentFilter !== undefined;
+  const visibleRows = filtered ? rows?.filter((row) => row.topicId === currentFilter) : rows;
+  const hidden =
+    rows?.filter((row) => row.topicId !== currentFilter && needsOwner(row.latest)).length ?? 0;
+  function changeFilter(id: string | null | undefined) {
+    if (!drafts.get('')?.trim()) {
+      setChoice(undefined);
+    }
+    setFilter(id);
+  }
+  const controls = {
+    phone,
+    rows: rows ?? [],
+    topics,
+    refresh,
+    filter: changeFilter,
+    choose: setChoice,
+    start: (id: string | null) => {
+      setFilter(id);
+      homePage();
+      setChoice(id);
+    },
+  };
+  useEffect(() => {
+    if (filter !== currentFilter) {
+      setFilter(undefined);
+    }
+  }, [filter, currentFilter]);
   const [pinned, setPinned] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -146,6 +188,9 @@ function Chat() {
   }, [live, latest?.runId, latest?.status, ready, home, inSettings, appearance.saved]);
 
   function updateDraft(value: string) {
+    if (home && choice === undefined && value) {
+      setChoice(destinationId);
+    }
     setDrafts((old) => new Map(old).set(key, value));
     setErrors((old) => new Map(old).set(key, ''));
   }
@@ -153,6 +198,9 @@ function Chat() {
     if (home && !inSettings) {
       field.current?.focus();
     } else {
+      if (!drafts.get('')?.trim()) {
+        setChoice(undefined);
+      }
       void navigate({ search: {} });
     }
   }
@@ -173,7 +221,20 @@ function Chat() {
         }
       } else {
         const target = id || chatId();
-        await startMessage(target, row?.latest.text ?? draft.trim());
+        if (!id && unavailable) {
+          return;
+        }
+        await startMessage(
+          target,
+          row?.latest.text ?? draft.trim(),
+          id ? undefined : (destinationId ?? undefined),
+        );
+        if (!id) {
+          setChoice(undefined);
+          if (filtered && destinationId !== currentFilter) {
+            setFilter(undefined);
+          }
+        }
         if (action === 'send') {
           setDrafts((old) => {
             const next = new Map(old);
@@ -312,8 +373,14 @@ function Chat() {
         ) : (
           identity && (
             <div className="topbar">
-              <AgentAvatar identity={identity} size={24} />
-              <span>{identity.name}</span>
+              {filtered ? (
+                <TopicBack clear={() => changeFilter(undefined)} count={hidden} />
+              ) : (
+                <>
+                  <AgentAvatar identity={identity} size={24} />
+                  <span>{identity.name}</span>
+                </>
+              )}
               <Button className="desktop new-thread" onClick={homePage}>
                 New Thread
               </Button>
@@ -321,10 +388,17 @@ function Chat() {
             </div>
           )
         )}
+        {!inSettings && rows && (!first || topics.length > 0) && (
+          <TopicFilter controls={controls} filter={currentFilter} />
+        )}
+        {!inSettings && filtered && !visibleRows?.length && (
+          <p className="empty-list">No Threads here yet.</p>
+        )}
         {!inSettings && listVisible && warning}
-        {inSettings ? null : rows ? (
+        {inSettings ? null : visibleRows ? (
           <ThreadList
-            rows={rows}
+            rows={visibleRows}
+            topics={filtered ? [] : topics}
             selected={selected}
             busy={busy}
             errors={rowErrors}
@@ -333,7 +407,7 @@ function Chat() {
         ) : (
           !error && <p className="loading">Loading Threads…</p>
         )}
-        {!inSettings && first && (
+        {!inSettings && first && !filtered && (
           <p className="desktop empty-list">Your Threads will appear here.</p>
         )}
       </aside>
@@ -380,6 +454,7 @@ function Chat() {
                       <AgentAvatar identity={identity} size={36} />
                       <h1 ref={heading}>{title}</h1>
                       <Status entry={status ?? open?.latest} phrase={phrase} />
+                      {open && <ThreadFiling key={open.threadId} controls={controls} row={open} />}
                     </header>
                     {view?.transcript.map((entry) => (
                       <div className="exchange" key={entry.inputId}>
@@ -419,9 +494,20 @@ function Chat() {
                   {count > 0 && <span>{count > 9 ? '9+' : count}</span>}
                 </Button>
                 {pinned && <div aria-hidden="true">{header}</div>}
+                {open && <ThreadMenu key={open.threadId} controls={controls} row={open} />}
               </div>
             )}
             <Composer
+              destination={
+                home && (
+                  <DestinationPicker
+                    controls={controls}
+                    id={destinationId}
+                    disabled={busy.has(key)}
+                  />
+                )
+              }
+              preventSend={home && unavailable}
               field={field}
               name={identity.name}
               draft={draft}
@@ -430,7 +516,11 @@ function Chat() {
               onStop={() => void act('stop')}
               pending={!ready || busy.has(key)}
               active={state}
-              error={errors.get(key) || rowErrors.get(key)}
+              error={
+                home && unavailable
+                  ? 'This Topic is unavailable. Choose a destination before sending.'
+                  : errors.get(key) || rowErrors.get(key)
+              }
               home={home && phone}
             />
           </>

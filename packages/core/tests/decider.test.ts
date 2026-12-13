@@ -30,7 +30,7 @@ const owner = { kind: 'owner' } as const;
 /** A state holding the Agent, Thread t1, Input i1, and, when given, Run r1. */
 function stateWith({ run }: { readonly run?: RunRecord } = {}): DecisionState {
   return {
-    sections: [],
+    ...emptyDecisionState,
     agents: new Map([[agent.name, agent]]),
     threads: new Map([['t1', { id: 't1', agentName: agent.name }]]),
     inputs: new Map([['i1', { id: 'i1', threadId: 't1', runId: run?.id }]]),

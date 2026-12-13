@@ -31,6 +31,7 @@ export {
   type RejectionRule,
   type RunRecord,
   type ThreadRecord,
+  type Topic,
 } from './thread-store/decider.ts';
 export { type OdinEvent, type StoredEvent } from './thread-store/events.ts';
 export {

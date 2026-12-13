@@ -17,6 +17,16 @@ export interface AgentRecord {
   };
 }
 
+export interface Topic {
+  readonly id: string;
+  readonly name: string;
+  readonly revision: string;
+}
+export interface Filing {
+  readonly topicId: string | null;
+  readonly pinned: boolean;
+}
+
 export interface ThreadRecord {
   readonly id: string;
   readonly agentName: string;
@@ -45,6 +55,8 @@ export interface RunRecord {
  * already has the retry's id.
  */
 export interface DecisionState {
+  readonly topics: ReadonlyArray<Topic>;
+  readonly filing: Filing;
   readonly sections: ReadonlyArray<{
     readonly agentId: string;
     readonly section: string;
@@ -57,6 +69,8 @@ export interface DecisionState {
 }
 
 export const emptyDecisionState: DecisionState = {
+  topics: [],
+  filing: { topicId: null, pinned: false },
   sections: [],
   agents: new Map(),
   threads: new Map(),
@@ -66,13 +80,50 @@ export const emptyDecisionState: DecisionState = {
 
 export type Command =
   | {
+      readonly _tag: 'RenameTopic';
+      readonly agentId: string;
+      readonly topicId: string;
+      readonly revision: string;
+      readonly name: string;
+    }
+  | {
+      readonly _tag: 'RemoveTopic';
+      readonly agentId: string;
+      readonly topicId: string;
+      readonly revision: string;
+    }
+  | {
+      readonly _tag: 'CreateTopic';
+      readonly agentId: string;
+      readonly topicId: string;
+      readonly name: string;
+    }
+  | {
+      readonly _tag: 'MoveThread';
+      readonly agentId: string;
+      readonly threadId: string;
+      readonly from: string | null;
+      readonly topicId: string | null;
+    }
+  | {
+      readonly _tag: 'SetThreadPin';
+      readonly agentId: string;
+      readonly threadId: string;
+      readonly pinned: boolean;
+    }
+  | {
       readonly _tag: 'SaveAgentSection';
       readonly agentId: string;
       readonly section: AgentSection;
       readonly revision: string | null;
     }
   | { readonly _tag: 'ConfigureAgent'; readonly agent: AgentRecord }
-  | { readonly _tag: 'OpenThread'; readonly threadId: string; readonly agentName: string }
+  | {
+      readonly _tag: 'OpenThread';
+      readonly topicId?: string;
+      readonly threadId: string;
+      readonly agentName: string;
+    }
   | {
       readonly _tag: 'ReceiveInput';
       readonly threadId: string;
@@ -106,6 +157,9 @@ export const retryStoppedReason =
 
 /** The rule a rejected command broke. */
 export type RejectionRule =
+  | 'InvalidTopic'
+  | 'StaleTopic'
+  | 'StaleFiling'
   | 'StaleSection'
   | 'AgentNotFound'
   | 'ThreadOpenForAnotherAgent'
@@ -142,6 +196,65 @@ const reject = (rule: RejectionRule, message: string): Decision =>
 /** Decides a command against the records it names. */
 export function decide(state: DecisionState, command: Command): Decision {
   switch (command._tag) {
+    case 'RemoveTopic': {
+      const { agentId, topicId, revision } = command;
+      if (state.topics.find((topic) => topic.id === topicId)?.revision !== revision) {
+        return reject('StaleTopic', 'This Topic changed. Reopen it and check the current Threads.');
+      }
+      return accept({ _tag: 'TopicRemoved', agentId, topicId });
+    }
+    case 'RenameTopic':
+    case 'CreateTopic': {
+      const { agentId, topicId } = command;
+      if (!state.agents.has(agentId)) {
+        return reject('AgentNotFound', 'No such Agent.');
+      }
+      const name = command.name.trim();
+      const current = state.topics.find((t) => t.id === topicId);
+      if (command._tag === 'RenameTopic' && current?.revision !== command.revision) {
+        return reject('StaleTopic', 'This Topic changed. Reopen it to rename it.');
+      }
+      const key = name.toLowerCase();
+      if (!topicId || !name || Array.from(name).length > 80 || /[\r\n\p{Zl}\p{Zp}]/u.test(name)) {
+        return reject('InvalidTopic', 'Choose a single-line name of 1 to 80 characters.');
+      }
+      if (
+        ['unfiled', 'all threads'].includes(key) ||
+        state.topics.some((t) => t.id !== topicId && t.name.toLowerCase() === key)
+      ) {
+        return reject('InvalidTopic', 'That name is in use. Choose another Topic name.');
+      }
+      if (command._tag === 'RenameTopic') {
+        return current?.name === name
+          ? accept()
+          : accept({ _tag: 'TopicRenamed', agentId, topicId, name });
+      }
+      if (current) {
+        return reject('InvalidTopic', 'This Topic already exists.');
+      }
+      return accept({ _tag: 'TopicCreated', agentId, topicId, name });
+    }
+    case 'MoveThread':
+    case 'SetThreadPin': {
+      const { threadId, agentId } = command;
+      if (state.threads.get(threadId)?.agentName !== agentId) {
+        return reject('ThreadNotFound', 'This Thread is unavailable.');
+      }
+      if (command._tag === 'SetThreadPin') {
+        return state.filing.pinned === command.pinned
+          ? accept()
+          : accept({ _tag: 'ThreadPinSet', threadId, pinned: command.pinned });
+      }
+      if (state.filing.topicId !== command.from) {
+        return reject('StaleFiling', 'This Thread moved. Open the picker again.');
+      }
+      if (command.topicId !== null && !state.topics.some((t) => t.id === command.topicId)) {
+        return reject('StaleTopic', 'Choose an available Topic.');
+      }
+      return command.topicId === command.from
+        ? accept()
+        : accept({ _tag: 'ThreadMoved', threadId, topicId: command.topicId });
+    }
     case 'SaveAgentSection': {
       const { agentId, section, revision } = command;
       if (!state.agents.has(agentId) || state.sections.some((row) => row.agentId !== agentId)) {
@@ -166,12 +279,22 @@ export function decide(state: DecisionState, command: Command): Decision {
         return reject('AgentNotFound', `No Agent is named ${command.agentName}.`);
       }
       const thread = state.threads.get(command.threadId);
+      const { topicId, threadId, agentName } = command;
       if (thread === undefined) {
-        return accept({
-          _tag: 'ThreadOpened',
-          threadId: command.threadId,
-          agentName: command.agentName,
-        });
+        const opened = { _tag: 'ThreadOpened', threadId, agentName } as const;
+        if (topicId === undefined) {
+          return accept(opened);
+        }
+        if (!state.topics.some((topic) => topic.id === topicId)) {
+          return reject(
+            'StaleTopic',
+            'This Topic is unavailable. Choose a destination and send again.',
+          );
+        }
+        return accept(opened, { _tag: 'ThreadMoved', threadId, topicId });
+      }
+      if (topicId !== undefined) {
+        return reject('StaleFiling', 'Only a new Thread can set its initial Topic.');
       }
       return thread.agentName === command.agentName
         ? accept()

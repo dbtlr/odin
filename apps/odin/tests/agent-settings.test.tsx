@@ -9,28 +9,10 @@ import { Route } from '../src/routes/chat.tsx';
 import type { AgentSettings as Settings } from '../src/components/settings/api.ts';
 import { sampleSettings } from './settings-fixture.ts';
 
-// jsdom lacks the popover and layout parts a Select opens with (ui-sdk testing guide).
+import { setupPopups } from './popup-fixture.ts';
 beforeAll(() => {
   localStorage.setItem('odin.theme', JSON.stringify({ theme: 'Fjord' }));
-  HTMLElement.prototype.showPopover = function () {};
-  HTMLElement.prototype.hidePopover = function () {};
-  Element.prototype.getAnimations = () => [];
-  Element.prototype.scrollIntoView = function () {};
-  Element.prototype.checkVisibility = () => true;
-  const noRects = document.createElement('div').getClientRects();
-  Element.prototype.getClientRects = () => noRects;
-  document.elementFromPoint = () => null;
-  document.elementsFromPoint = () => [];
-  globalThis.ResizeObserver ??= class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  };
-  document.head.append(
-    Object.assign(document.createElement('style'), {
-      textContent: '[popover] { display: block !important }',
-    }),
-  );
+  setupPopups();
 });
 
 afterEach(() => {
@@ -65,7 +47,17 @@ function serve(server: Server) {
     if (url.startsWith('/api/threads')) {
       const latest = server.latest ?? exchange;
       return Response.json({
-        threads: [{ threadId: 'one', title: 'First question', activityAt: stamp, latest }],
+        topics: [],
+        threads: [
+          {
+            pinned: false,
+            topicId: null,
+            threadId: 'one',
+            title: 'First question',
+            activityAt: stamp,
+            latest,
+          },
+        ],
         transcript: url.includes('threadId=one') ? [{ ...latest, replies: ['First answer'] }] : [],
       });
     }
@@ -566,6 +558,8 @@ test('revisiting a thinking Run keeps its phrase across Thread switches', async 
   });
   const fetchSettings = globalThis.fetch;
   const threads = ['one', 'two'].map((threadId) => ({
+    pinned: false,
+    topicId: null,
     threadId,
     title: 'Thread ' + threadId,
     activityAt: stamp,
@@ -583,7 +577,11 @@ test('revisiting a thinking Run keeps its phrase across Thread switches', async 
     }
     const selected = threads.find((row) => url.endsWith('threadId=' + row.threadId));
     return Promise.resolve(
-      Response.json({ threads, transcript: selected ? [{ ...selected.latest, replies: [] }] : [] }),
+      Response.json({
+        topics: [],
+        threads,
+        transcript: selected ? [{ ...selected.latest, replies: [] }] : [],
+      }),
     );
   });
   const user = await open('/chat');

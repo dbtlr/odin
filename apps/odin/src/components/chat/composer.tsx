@@ -1,7 +1,7 @@
 import { Button } from '@ui-sdk/react/button';
 import { Field } from '@ui-sdk/react/field';
 import { Textarea } from '@ui-sdk/react/textarea';
-import type { Ref } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 export function SendArrow() {
   return (
@@ -29,6 +29,8 @@ export function Notice({ text }: { readonly text: string }) {
   );
 }
 interface ComposerProps {
+  readonly destination?: ReactNode;
+  readonly preventSend?: boolean;
   readonly name: string;
   readonly draft: string;
   readonly onDraft: (value: string) => void;
@@ -41,6 +43,8 @@ interface ComposerProps {
   readonly field?: Ref<HTMLTextAreaElement>;
 }
 export function Composer({
+  destination,
+  preventSend,
   name,
   draft,
   onDraft,
@@ -54,9 +58,10 @@ export function Composer({
 }: ComposerProps) {
   const lock = active && `${name} is ${active}. You can send when the reply finishes.`;
   const label = `Message ${name}${home ? ' to start a Thread' : ''}`;
-  const disabled = !!pending || !draft.trim();
+  const disabled = !!preventSend || !!pending || !draft.trim();
   return (
     <div className="composer-wrap">
+      {destination}
       {home && draft && (
         <p className="hint">
           <svg

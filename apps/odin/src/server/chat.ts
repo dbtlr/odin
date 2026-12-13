@@ -293,6 +293,10 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
       try: async () => chatParamsFromRequestBody(await request.json()),
       catch: (cause) => new BadChatRequest({ message: String(cause) }),
     });
+    const topicId = params.forwardedProps['topicId'];
+    if (topicId !== undefined && (typeof topicId !== 'string' || !topicId)) {
+      return yield* new BadChatRequest({ message: 'Choose a valid Topic.' });
+    }
     const text = newestUserText(params.messages);
     if (text === undefined) {
       return yield* new BadChatRequest({ message: 'The request has no user message.' });
@@ -324,7 +328,7 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
       return yield* Effect.gen(function* () {
         yield* store.execute({ _tag: 'ConfigureAgent', agent });
         yield* store.executeAll([
-          { _tag: 'OpenThread', threadId, agentName: agent.name },
+          { _tag: 'OpenThread', threadId, agentName: agent.name, topicId },
           {
             _tag: 'ReceiveInput',
             threadId,
@@ -544,6 +548,7 @@ export function respondToThreads(request: Request): Effect.Effect<Response> {
     const view = yield* store.chatView(id.value, selected);
     return Response.json(
       {
+        topics: view.topics,
         threads: view.threads.map((row) => ({ ...row, latest: liveStatus(row.latest) })),
         transcript: view.transcript.map(liveStatus),
       },

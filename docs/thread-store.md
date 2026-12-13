@@ -1,6 +1,6 @@
 # The Thread store
 
-The Thread store records Odin's Agents, Threads, Inputs, and Runs. It lives in `@odin/core` and keeps its data in one SQLite database file. The decisions behind it are [ADR-0002](decisions/0002-odin-owns-the-thread-store.md) and [ADR-0005](decisions/0005-replayable-event-log.md).
+The Thread store records Odin's Agents, Topics, Threads, filing, pins, Inputs and Runs. It lives in `@odin/core` and keeps its data in one SQLite database file. The decisions behind it are [ADR-0002](decisions/0002-odin-owns-the-thread-store.md) and [ADR-0005](decisions/0005-replayable-event-log.md).
 
 In this document an **event** is a record in the store's log. It is not an Input, and it is not a Trigger's external event. A **message** is an entry in the conversation the model sees. Its role is `user` or `assistant`, which are the model's role names; the Agent's replies have the `assistant` role.
 
@@ -18,18 +18,23 @@ A rejection is an ordinary result, not a crash. It says which rule the command b
 
 ## Commands
 
-| Command                  | Events                                                          | Rejected when                                                                                                                                                                                   |
-| ------------------------ | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Configure Agent          | Agent configured, or none                                       | Never. It records nothing when the stored Agent already has the same instructions and model.                                                                                                    |
-| Save Agent section       | Agent section saved                                             | The Agent does not exist, the section revision is stale or the id differs from the hosted Agent.                                                                                                |
-| Open Thread              | Thread opened, or none                                          | The Agent does not exist, or the Thread is already open for a different Agent. Opening it again for its own Agent records nothing.                                                              |
-| Receive Input            | Input received                                                  | The Thread does not exist, or an Input with the same id exists.                                                                                                                                 |
-| Start Run                | Run started                                                     | The Thread or the Input does not exist, the Input belongs to another Thread, the Input already started a Run, a Run with the same id exists, or the Thread already has a Run that is `running`. |
-| Record assistant message | Assistant message recorded                                      | The Run does not exist, or it has ended.                                                                                                                                                        |
-| Complete Run             | Run completed                                                   | The Run does not exist, or it has ended.                                                                                                                                                        |
-| Stop Run                 | Run stopped                                                     | The Run does not exist, or it has ended.                                                                                                                                                        |
-| Fail Run                 | Run failed                                                      | The Run does not exist, or it has ended.                                                                                                                                                        |
-| Recover Run              | Run failed, then Run started for the retry, or Run failed alone | The Run does not exist, it has ended, or a Run with the retry's id exists.                                                                                                                      |
+| Command                  | Events                                                          | Rejected when                                                                                                                                                                                              |
+| ------------------------ | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Configure Agent          | Agent configured, or none                                       | Never. It records nothing when the stored Agent already has the same instructions and model.                                                                                                               |
+| Save Agent section       | Agent section saved                                             | The Agent does not exist, the section revision is stale or the id differs from the hosted Agent.                                                                                                           |
+| Create Topic             | Topic created                                                   | The Agent is unknown, the id is taken, or the name is invalid or taken.                                                                                                                                    |
+| Rename Topic             | Topic renamed, or none                                          | The Topic is foreign, missing or stale, or the name is invalid or taken.                                                                                                                                   |
+| Remove Topic             | Topic removed                                                   | The Topic is foreign, missing or stale.                                                                                                                                                                    |
+| Move Thread              | Thread moved, or none                                           | The Thread or destination is foreign or missing, or the source changed.                                                                                                                                    |
+| Set Thread pin           | Thread pin set, or none                                         | The Thread is foreign or missing.                                                                                                                                                                          |
+| Open Thread              | Thread opened, optionally followed by Thread moved, or none     | The Agent is unknown, the Thread belongs to a different Agent, or a requested initial Topic is foreign, missing or supplied for an existing Thread. An ordinary reopen for the same Agent records nothing. |
+| Receive Input            | Input received                                                  | The Thread does not exist, or an Input with the same id exists.                                                                                                                                            |
+| Start Run                | Run started                                                     | The Thread or the Input does not exist, the Input belongs to another Thread, the Input already started a Run, a Run with the same id exists, or the Thread already has a Run that is `running`.            |
+| Record assistant message | Assistant message recorded                                      | The Run does not exist, or it has ended.                                                                                                                                                                   |
+| Complete Run             | Run completed                                                   | The Run does not exist, or it has ended.                                                                                                                                                                   |
+| Stop Run                 | Run stopped                                                     | The Run does not exist, or it has ended.                                                                                                                                                                   |
+| Fail Run                 | Run failed                                                      | The Run does not exist, or it has ended.                                                                                                                                                                   |
+| Recover Run              | Run failed, then Run started for the retry, or Run failed alone | The Run does not exist, it has ended, or a Run with the retry's id exists.                                                                                                                                 |
 
 Record assistant message, Complete Run, Stop Run, Fail Run, and Recover Run name only the Run, and their events go to the Run's own Thread. Recover Run also names the id for a retry. It fails the Run because the Odin server stopped before the Run was settled, then starts the retry, a new Run for the same Input. When the Run was itself a retry, which means its Input already has another Run, Recover Run records Run failed alone and starts no retry. [Recovery at boot](#recovery-at-boot) is the only sender of Recover Run. An Agent's permanent key is the name used at setup ([ADR-0007](decisions/0007-agent-settings.md)). Stop Run also names the Principal who stopped the Run. A Run is `running` from Run started until Run completed, Run stopped, or Run failed ends it, and its status is then `completed`, `stopped`, or `failed`. A Thread has at most one `running` Run; a queue for Inputs that arrive while a Run is `running` is later work.
 
@@ -42,6 +47,11 @@ Each event belongs to one stream: an Agent's events to `agent:<id>`, and a Threa
 | `AgentConfigured`, 1          | Agent  | The permanent key in the name field, instructions and resolved model selection.            |
 | `AgentSectionSaved`, 1        | Agent  | The stable Agent id and a complete section. Identity includes the old color.               |
 | `AgentSectionSaved`, 2        | Agent  | The same sections with color removed from Identity.                                        |
+| `TopicCreated`, 1             | Agent  | Permanent Agent id, Topic id and name.                                                     |
+| `TopicRenamed`, 1             | Agent  | Permanent Agent id, Topic id and replacement name.                                         |
+| `TopicRemoved`, 1             | Agent  | Permanent Agent id and Topic id. Returns all current members to Unfiled.                   |
+| `ThreadMoved`, 1              | Thread | Thread id and destination Topic id, or null for Unfiled.                                   |
+| `ThreadPinSet`, 1             | Thread | Thread id and pinned boolean.                                                              |
 | `ThreadOpened`, 1             | Thread | The Thread's id and its Agent's permanent key.                                             |
 | `InputReceived`, 1            | Thread | The Thread's id, the Input's id, its kind (`chat`), its Principal (`owner`), and its text. |
 | `RunStarted`, 1               | Thread | The Thread's id, the Run's id, and the id of the Input that started it.                    |
@@ -61,6 +71,24 @@ The log is never pruned, so every stored event must stay decodable. An event's s
 The projections hold the current state that reads and the decider use: the Agents, the Threads, the Inputs, the Runs and their status, and each Thread's messages in log order. A chat Input's text is a `user` message, and an Assistant message recorded event adds the Agent's reply as an `assistant` message.
 
 Every projection can be rebuilt by clearing it and applying the whole log in sequence order. The result equals the projections that the store kept live. A change to a projection's shape is a schema migration followed by a rebuild.
+
+## Topics and pins
+
+The store adds two projections, Topics and Thread filing. Both start empty on upgrade. An absent filing means Unfiled and unpinned, including for every historical `ThreadOpened` version 1. No earlier event writes either projection. Rebuild both in global event order alongside the other projections. The id of a Topic stays fixed across renames. Removing a Topic clears its membership in one transaction, preserving pins, messages and Runs. A move changes only membership and setting a pin changes only the pin. These edits work during a Run and never change activity time, model context or the selected transcript.
+
+A Topic belongs to the permanent Agent id. Trim names and require 1–80 Unicode code points on one line. Compare trimmed names in lowercase within the Agent, reserving “All Threads” and “Unfiled”. A Topic's revision is the event id of its creation, latest rename or latest membership change, whichever came last. Both the previous and next Topic change revision on a move between them. Renaming or removing requires the revision shown when editing or confirming began. A changed membership invalidates confirmation even when the total stayed the same. A pin or a new reply does not invalidate it. Repeating the current name, destination or pin with valid preconditions records nothing.
+
+`POST /api/threads` accepts a JSON object. The server supplies the hosted Agent id and generates a fresh Topic id on creation. Each row below lists the required fields in addition to `action`.
+
+| `action` | Fields                                                                                                            |
+| -------- | ----------------------------------------------------------------------------------------------------------------- |
+| `create` | `name`                                                                                                            |
+| `rename` | `topicId`, `revision`, `name`                                                                                     |
+| `remove` | `topicId`, `revision`                                                                                             |
+| `move`   | `threadId`, `from` (expected current Topic id), `topicId` (destination). Either Topic id may be null for Unfiled. |
+| `pin`    | `threadId`, `pinned` (boolean)                                                                                    |
+
+Success returns 200 with the new `topicId` for creation or an empty JSON object for other changes. Bad request shapes return 400, rejected commands return 409 and store or configuration errors return 500. Errors carry an `error` sentence. A refusal leaves the store unchanged. Refresh the view before retrying a conflict.
 
 ## Agent settings
 
@@ -98,7 +126,7 @@ The models response is `{ "models": ["claude-sonnet-5-5"] }`. To save, send `{ "
 
 ## A chat message
 
-`POST /api/chat` takes an AG-UI run input. Its `threadId` names the Thread and its `runId` names the Run. The store, not the client, holds the Thread's history:
+`POST /api/chat` takes an AG-UI run input. Its `threadId` names the Thread and its `runId` names the Run. For a new Thread only, an optional nonempty `forwardedProps.topicId` string requests initial filing in the Open Thread command. Omit it for Unfiled or any continuation, including Send again. A malformed value returns 400. A rejected filing rolls back the entire first message transaction. The store, not the client, holds the Thread's history:
 
 1. A request with a `Last-Event-ID` header is a reconnect, not a new message: see [Following a Run](#following-a-run). It records nothing.
 2. The request is checked before anything is recorded. A request with no user message, or whose `runId` is empty or contains a carriage return or a line feed, is answered with 400. A configuration problem, including a missing model key, is answered with 500 and the message that says what to fix (see [configuration.md](configuration.md)).
@@ -176,9 +204,11 @@ A Thread that does not exist answers with no messages and no `activeRun`, becaus
 
 ## The live Thread list and transcript
 
-`GET /api/threads` reads the hosted Agent's chat Threads by its saved id. Add `?threadId=<id>` to include one transcript. The response is JSON with two arrays from the same committed view of the log.
+`GET /api/threads` reads the hosted Agent's chat Threads by its saved id. Add `?threadId=<id>` to include one transcript. The response is JSON with three arrays from the same committed snapshot.
 
-- `threads` has one row per Thread with a chat Run, newest activity first by event sequence. Each row has `threadId`, `title` (first Input text), `activityAt` (when the latest Run started or ended) and `latest` (the latest exchange without reply text). The list uses the latest Input text for Send again, even when it differs from the title.
+- `topics` lists the Agent's current Topics, including empty ones. Each has `id`, `name` and opaque `revision`. Unfiled has no Topic record.
+
+- `threads` has one row per Thread with a chat Run, newest activity first by event sequence. Each row has `threadId`, `topicId` (null for Unfiled), `pinned` (boolean), `title` (first Input text), `activityAt` (when the latest Run started or ended) and `latest` (the latest exchange without reply text). The list uses the latest Input text for Send again, even when it differs from the title.
 - `transcript` has one exchange per chat Input that started a Run, in Input order, for the selected Thread only. With no selection, an unknown Thread or one belonging to another Agent, this array is empty.
 
 An exchange has `inputId`, `text` (the owner's message), `runId`, `startedAt` and `status`. The transcript adds `replies`, the recorded assistant message texts in order. Times are ISO timestamps from the event envelopes. A retry replaces the first attempt for its Input and adds `restartedAt`, the time recovery recorded the first failure. The latest attempt supplies the Run id, start time and outcome.

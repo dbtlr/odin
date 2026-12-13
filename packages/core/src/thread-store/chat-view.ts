@@ -1,4 +1,5 @@
 import { retryStoppedReason } from './decider.ts';
+import type { Filing, Topic } from './decider.ts';
 import type { StoredEvent } from './events.ts';
 
 export interface Exchange {
@@ -11,7 +12,7 @@ export interface Exchange {
   readonly status: 'thinking' | 'replying' | 'completed' | 'stopped' | 'failed' | 'cut-off';
   readonly reason?: string;
 }
-export interface ThreadSummary {
+export interface ThreadSummary extends Filing {
   readonly threadId: string;
   readonly title: string;
   readonly activityAt: string;
@@ -21,13 +22,19 @@ export interface TranscriptEntry extends Exchange {
   readonly replies: ReadonlyArray<string>;
 }
 export interface ChatView {
+  readonly topics: ReadonlyArray<Topic>;
   readonly threads: ReadonlyArray<ThreadSummary>;
   readonly transcript: ReadonlyArray<TranscriptEntry>;
 }
 
 // Recovery starts another Run for the same Input. Replacing the value in
 // insertion order keeps the owner's message in place, with just one outcome.
-export function chatViewOf(events: ReadonlyArray<StoredEvent>, selected?: string): ChatView {
+export function chatViewOf(
+  events: ReadonlyArray<StoredEvent>,
+  selected: string | undefined,
+  topics: ReadonlyArray<Topic>,
+  filings: ReadonlyMap<string, Filing>,
+): ChatView {
   const titles = new Map<string, string>();
   const inputs = new Map<string, string>();
   const exchanges = new Map<string, Exchange>();
@@ -36,7 +43,12 @@ export function chatViewOf(events: ReadonlyArray<StoredEvent>, selected?: string
   const rows = new Map<string, ThreadSummary>();
   const selectedInputs = new Set<string>();
   for (const { event, recordedAt } of events) {
-    if (!('threadId' in event) || event._tag === 'ThreadOpened') {
+    if (
+      !('threadId' in event) ||
+      event._tag === 'ThreadOpened' ||
+      event._tag === 'ThreadMoved' ||
+      event._tag === 'ThreadPinSet'
+    ) {
       continue;
     }
     const { threadId } = event;
@@ -84,7 +96,14 @@ export function chatViewOf(events: ReadonlyArray<StoredEvent>, selected?: string
     }
     exchanges.set(latest.inputId, latest);
     rows.delete(threadId);
-    rows.set(threadId, { threadId, title: titles.get(threadId)!, activityAt: recordedAt, latest });
+    rows.set(threadId, {
+      topicId: filings.get(threadId)?.topicId ?? null,
+      pinned: filings.get(threadId)?.pinned ?? false,
+      threadId,
+      title: titles.get(threadId)!,
+      activityAt: recordedAt,
+      latest,
+    });
   }
   const transcript: Array<TranscriptEntry> = [];
   for (const id of selectedInputs) {
@@ -93,5 +112,5 @@ export function chatViewOf(events: ReadonlyArray<StoredEvent>, selected?: string
       transcript.push({ ...entry, replies: replies.get(entry.runId) ?? [] });
     }
   }
-  return { threads: [...rows.values()].reverse(), transcript };
+  return { topics, threads: [...rows.values()].reverse(), transcript };
 }

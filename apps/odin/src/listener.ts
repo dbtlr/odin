@@ -29,6 +29,8 @@ function listenerSettings(env: NodeJS.ProcessEnv) {
 export async function listen(env: NodeJS.ProcessEnv, load: () => Promise<Handler>) {
   const { hostname, port, origin } = listenerSettings(env);
   const server = serve({
+    // Closing only the socket would let a restart recover a Run this process still owns.
+    gracefulShutdown: false,
     hostname,
     port,
     middleware: [

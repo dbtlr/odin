@@ -1,3 +1,5 @@
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { get } from 'node:http';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
@@ -39,7 +41,7 @@ test('a port already in use never triggers recovery', async () => {
   }
 });
 
-test('only the configured proxy host and origin reach the built app', async () => {
+async function freePort() {
   const probe = createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const address = probe.address();
@@ -47,7 +49,24 @@ test('only the configured proxy host and origin reach the built app', async () =
   if (!address || typeof address === 'string') {
     throw new Error('Expected TCP');
   }
-  const port = address.port;
+  return address.port;
+}
+
+test.each(['SIGINT', 'SIGTERM'])(
+  '%s stops the listener process even with work in flight',
+  async (signal) => {
+    const script = fileURLToPath(new URL('fixtures/stop-listener.ts', import.meta.url));
+    const child = spawnSync(process.execPath, [script, signal], {
+      env: { ODIN_PORT: String(await freePort()) },
+      timeout: 8000,
+      killSignal: 'SIGKILL',
+    });
+    expect(child.signal, child.stderr.toString()).toBe(signal);
+  },
+);
+
+test('only the configured proxy host and origin reach the built app', async () => {
+  const port = await freePort();
   const origin = 'https://odin.example:8443';
   const open = vi.fn(load);
   const server = await listen({ ODIN_PORT: String(port), ODIN_ORIGIN: origin + '/' }, open);

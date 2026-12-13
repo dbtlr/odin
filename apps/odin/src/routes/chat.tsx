@@ -203,16 +203,39 @@ function Chat() {
   };
   const title = open?.title ?? (home || ready ? 'New Thread' : 'Loading Thread…');
   const state = live && active === 'thinking' ? 'replying' : active;
-  // One phrase per state of a Run, shared by the header and the pinned bar.
-  const phraseKey = state && latest && `${latest.runId}:${state}`;
-  const [picked, setPicked] = useState<{ readonly key?: string; readonly phrase?: string }>({});
-  if (picked.key !== phraseKey) {
-    setPicked({
-      key: phraseKey,
-      phrase: state && phraseFor(settings?.phrases ?? emptyPhrases, state),
-    });
+  // A Run can stay active while the owner reads another Thread.
+  const [picks, setPicks] = useState(
+    new Map<string, { state: 'thinking' | 'replying'; phrase: string }>(),
+  );
+  const visible = latest ?? open?.latest;
+  const visibleState = state ?? activeState(visible);
+  const picked = visible && picks.get(visible.runId);
+  if (visible && visibleState && picked?.state !== visibleState) {
+    setPicks(
+      new Map(picks).set(visible.runId, {
+        state: visibleState,
+        phrase: phraseFor(settings?.phrases ?? emptyPhrases, visibleState),
+      }),
+    );
   }
-  const phrase = picked.key === phraseKey ? picked.phrase : undefined;
+  useEffect(() => {
+    if (!rows) {
+      return;
+    }
+    const activeIds = new Set(
+      rows.filter((row) => activeState(row.latest)).map((row) => row.latest.runId),
+    );
+    setPicks((previous) => {
+      const remaining = new Map(previous);
+      for (const id of previous.keys()) {
+        if (!activeIds.has(id)) {
+          remaining.delete(id);
+        }
+      }
+      return remaining.size === previous.size ? previous : remaining;
+    });
+  }, [rows]);
+  const phrase = picked?.phrase;
   const section = settingsView === 'index' ? (phone ? undefined : 'identity') : settingsView;
   const needYou = rows?.filter((row) => needsOwner(row.latest)).length ?? 0;
   function openSettings() {

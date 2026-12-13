@@ -557,3 +557,44 @@ test('after settings load, phone header and pinned bar share a phrase through a 
   await waitFor(() => expect(header()).toContain('Writing'));
   expect(document.querySelector('.pinned .status')?.textContent).toBe('Writing');
 });
+
+test('revisiting a thinking Run keeps its phrase across Thread switches', async () => {
+  const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+  serve({
+    settings: {
+      ...sampleSettings,
+      phrases: { ...sampleSettings.phrases, thinking: ['Mulling', 'Pondering'] },
+    },
+    models: {},
+  });
+  const fetchSettings = globalThis.fetch;
+  const threads = ['one', 'two'].map((threadId) => ({
+    threadId,
+    title: 'Thread ' + threadId,
+    activityAt: stamp,
+    latest: {
+      runId: 'run-' + threadId,
+      inputId: threadId,
+      text: 'Hello',
+      status: 'thinking',
+      startedAt: stamp,
+    },
+  }));
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+    if (!url.startsWith('/api/threads')) {
+      return fetchSettings(url, init);
+    }
+    const selected = threads.find((row) => url.endsWith('threadId=' + row.threadId));
+    return Promise.resolve(
+      Response.json({ threads, transcript: selected ? [{ ...selected.latest, replies: [] }] : [] }),
+    );
+  });
+  const user = await open('/chat');
+  await user.click(await row(/^Thread one/));
+  await waitFor(() => expect(header()).toContain('Mulling'));
+  random.mockReturnValue(0.99);
+  await user.click(await row(/^Thread two/));
+  await waitFor(() => expect(header()).toContain('Pondering'));
+  await user.click(await row(/^Thread one/));
+  await waitFor(() => expect(header()).toContain('Mulling'));
+});

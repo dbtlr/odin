@@ -1,0 +1,15 @@
+{
+  "id": "/chat",
+  "name": "Odin",
+  "short_name": "Odin",
+  "start_url": "/chat",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f8f3f6",
+  "theme_color": "#f8f3f6",
+  "icons": [
+    { "src": "/icons/odin-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/odin-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

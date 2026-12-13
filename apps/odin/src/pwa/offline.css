@@ -1,0 +1,57 @@
+@import '../components/chat/theme.css';
+
+@font-face {
+  font-family: 'Geist Variable';
+  font-weight: 100 900;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?inline') format('woff2');
+}
+@font-face {
+  font-family: 'Newsreader Variable';
+  font-weight: 200 800;
+  src: url('@fontsource-variable/newsreader/files/newsreader-latin-wght-normal.woff2?inline')
+    format('woff2');
+}
+body {
+  margin: 0;
+  @apply bg-list text-ink;
+  font: 450 var(--text-base)/1.5 var(--font-ui);
+}
+main {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  box-sizing: border-box;
+  min-height: 100dvh;
+  padding: 32px 22px;
+  text-align: center;
+}
+img {
+  border-radius: var(--radius-sm);
+}
+h1 {
+  margin: 18px 0 7px;
+  font: 600 var(--text-title)/1.25 var(--font-prose);
+}
+@media (min-width: 1024px) {
+  h1 {
+    font-size: var(--text-title-wide);
+  }
+}
+p {
+  max-width: 246px;
+  margin: 0;
+  color: var(--color-ink-muted);
+  text-wrap: balance;
+}
+button {
+  font: inherit;
+  border: 0;
+  padding: 0 26px;
+  margin-top: 22px;
+  cursor: pointer;
+}
+button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 6px 5px var(--color-focus-halo);
+}

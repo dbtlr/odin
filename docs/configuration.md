@@ -1,6 +1,6 @@
 # Configuration
 
-The Odin server reads its Agent from a JSON configuration file. The file holds no secrets: it names the environment variable that holds each secret.
+The Odin server initializes its Agent from a JSON configuration file. The file holds no secrets: it names the environment variable that holds each secret.
 
 ## Where the file is
 
@@ -29,23 +29,31 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 
 | Field                | Type            | Meaning                                                                                                        |
 | -------------------- | --------------- | -------------------------------------------------------------------------------------------------------------- |
-| `agent.name`         | non-empty text  | The Agent's name. The Thread store keys the Agent by it.                                                       |
+| `agent.name`         | non-empty text  | Initial display name and permanent Agent id at setup.                                                          |
 | `agent.instructions` | non-empty text  | The Agent's instructions. Each Run sends them as the system prompt.                                            |
 | `agent.model`        | model selection | The model that the Agent's Runs call, and how the Odin server reaches it.                                      |
 | `agent.avatar`       | text            | Optional. The Agent's avatar image, as a file path or a URL. See [The Agent's identity](#the-agents-identity). |
 | `agent.color`        | text            | Optional. The Agent's identity color, as a hex color. See [The Agent's identity](#the-agents-identity).        |
+| `agent.phrases`      | object          | Optional initial [status phrases](#status-phrases).                                                            |
+| `providers`          | array           | Optional extra [model providers](#provider-menu).                                                              |
 | `store`              | object          | Optional. Where the Thread store keeps its data.                                                               |
 | `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                |
 
 A relative `store.file` resolves against the server's working directory, like `ODIN_CONFIG`. The server creates the file when it does not exist. SQLite also keeps `-wal` and `-shm` files beside it. Git ignores `odin.db` and those files. See [thread-store.md](thread-store.md) for what the store holds.
 
-Renaming the Agent in the file makes a new Agent in the Thread store. Changing its instructions or model updates the stored Agent. The Thread store does not record the avatar or the color, so changing them changes only how the chat page shows the Agent.
+## Setup and later edits
+
+On first open, including the first upgrade from a version without settings, keep the existing configuration in place. Odin uses the configured name to find the Agent's existing Threads. It saves all four settings sections together in the database. That original name stays the Agent's internal id. Change the display name from **Settings → Identity** as often as needed. A rename keeps every Thread, including any with a Run in progress.
+
+From then on, use the gear in the Thread list. Each section saves independently. A saved change survives restart and takes effect without restarting the server. A running Run keeps its original model and instructions. A new Run, including a retry, uses the latest saved choices. Another device can edit a different section independently. If it has changed the same section, the server refuses the older edit. Keep a copy of any text you want to reuse, then choose **Discard** to load the current value. Drafts survive navigation within the page and disappear on reload.
+
+Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar, color or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup. See [ADR-0007](decisions/0007-agent-settings.md).
 
 The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored.
 
 ## The Agent's identity
 
-The Agent's name, avatar, and color are how the chat page shows the Agent. A fork of Odin changes them in this file, and no component hard-codes them. The chat page shows the avatar beside the Agent's name, and the color marks what belongs to the Agent.
+The Agent's name, avatar, and color are how the chat page shows the Agent. Set their initial values in the file and edit them in Identity after setup. The chat page shows the avatar beside the Agent's name, and the color marks what belongs to the Agent.
 
 `agent.avatar` is one of two things:
 
@@ -69,7 +77,26 @@ A bad avatar or color does not stop the Agent. The server logs a warning that na
 
 The field's type is still checked like any other field: an avatar or a color that is not text fails the configuration.
 
-The server reads the avatar file and checks both values after its first successful read of the configuration, and keeps the result until it restarts. A change to either takes effect at the next restart, and each warning is logged once.
+A configured avatar path remains a reference to a server file. Keep it available across restarts. **Change image** previews an image from the device. Saving stores the uploaded image in the Identity section. Use PNG, JPEG or WebP up to 1 MiB. The browser cannot set a server file path. A refused edit keeps the existing identity. A new color must also achieve 3:1 against the list background `#F8F3F6`.
+
+## Status phrases
+
+The optional `agent.phrases` object supplies the initial lists. Each key holds an array of plain strings. The dots in the waiting keys are part of the key.
+
+```json
+{
+  "thinking": ["Thinking…", "Looking into it…"],
+  "replying": ["Replying…"],
+  "waiting": ["Waiting for you"],
+  "waiting.approval": ["Waiting for approval"],
+  "waiting.question": [],
+  "waiting.secret": []
+}
+```
+
+Chat picks one phrase at random when the Agent enters a state. The header and pinned bar share that choice until the state changes. A missing or empty specific waiting list uses `waiting`. Empty thinking, replying and general waiting lists use “Thinking…”, “Replying…” and “Waiting for you” respectively. Settings shows a warning for these fallbacks. Waiting lists can be edited before chat supports the corresponding slips.
+
+A phrase can have up to 30 characters, counting a grapheme such as a joined emoji as one. Setup drops overlong entries with a warning. Settings refuses to save overlong phrases. Blank entries do not count as phrases.
 
 ## Model selection
 
@@ -93,9 +120,29 @@ A variable name is letters, digits, and underscores, and does not start with a d
 
 The variable named by `apiKeyEnv` must be set, and not empty, in the server's environment.
 
+### Provider menu
+
+The endpoint and key variable in `agent.model` define the provider called `Default`. Existing files work unchanged. Add other providers with a top-level `providers` array, then restart the server. Each entry needs a unique nonempty name other than `Default`. For example, add this field alongside `agent` to offer a gateway.
+
+```json
+{
+  "providers": [
+    {
+      "name": "Fleet gateway",
+      "baseURL": "https://gateway.example/v1",
+      "apiKeyEnv": "GATEWAY_MODEL_KEY"
+    }
+  ]
+}
+```
+
+The Model section offers Provider and Model menus. For each provider Odin reads `GET {baseURL}/models` with the configured bearer key and expects a JSON object with a `data` array of objects with string `id` fields. Save repeats the check and requires an exact match. No test prompt is sent. The last check time refers to a successful save. A model listed by a provider can still fail when a Run calls it.
+
+If a provider cannot list models, check the server's provider configuration and key or select another provider. An unavailable list, invalid choice or missing key leaves the saved choice and draft intact. The initial model can run without a list check. If a saved provider disappears, restore the same provider name on the server and restart, or use Settings to select an available one. Odin never silently switches providers.
+
 ## Errors
 
-The server reads the file when it opens the Thread store for [recovery at boot](thread-store.md#recovery-at-boot), as its server entry loads, or else the first time a request needs it. Under the development server and under `vp preview`, the entry loads at the first request of any kind. The server keeps that configuration until it restarts. A file that cannot be read when the entry loads is logged, and the server keeps running. When the first requests overlap, the first successful read is the one kept. A change to the file takes effect at the next restart, so a bad edit never stops a running Agent. The server reads the key variable when each Run starts.
+The server reads the file when it opens the Thread store for [recovery at boot](thread-store.md#recovery-at-boot), as its server entry loads, or else the first time a request needs it. Under the development server and under `vp preview`, the entry loads at the first request of any kind. The server keeps that configuration until it restarts. A file that cannot be read when the entry loads is logged, and the server keeps running. When the first requests overlap, the first successful read is the one kept. Server configuration changes take effect at the next restart. The stored Agent settings remain in effect. The server reads the key variable when each Run starts.
 
 A request that cannot read the configuration fails, and its error says what to fix; a Run does not start. Until the server has read the file successfully, each request reads it again, so fixing one of these takes effect at the next request:
 

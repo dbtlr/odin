@@ -21,6 +21,7 @@ Architecture Decision Records for Odin. Each record states one decision, the con
 | [ADR-0004](0004-one-host-no-remote-runners.md) | proposed | The Odin server runs on one host and has no remote runners.                                                                     |
 | [ADR-0005](0005-replayable-event-log.md)       | proposed | The Thread store keeps every event, and every projection can be rebuilt from the log.                                           |
 | [ADR-0006](0006-live-output-in-memory.md)      | proposed | A Run's live output is kept in the server's memory. A Run continues with no client attached, and a client reattaches by offset. |
+| [ADR-0007](0007-agent-settings.md)             | proposed | JSON initializes the Agent. The Thread store owns later edits and preserves Thread ownership across renames.                    |
 
 ## Adding a record
 

@@ -60,7 +60,9 @@ pnpm install
 cp apps/odin/odin.config.example.json apps/odin/odin.config.json
 ```
 
-Edit [the configuration](docs/configuration.md#the-file) to choose a model your provider serves. Export your model key in the environment variable named by `apiKeyEnv`. The example uses `ODIN_MODEL_API_KEY`. Keep the key out of the JSON file.
+In [the configuration](docs/configuration.md#model-selection), set `agent.model.baseURL` to your provider’s OpenAI-compatible endpoint, including the API version. The example points to Anthropic. Set `agent.model.model` to a model ID that provider serves.
+
+Export your provider’s key in the environment variable named by `apiKeyEnv`. The example uses `ODIN_MODEL_API_KEY`. Keep the key out of the JSON file.
 
 ```sh
 pnpm dev

@@ -16,11 +16,13 @@ import { Button } from '@ui-sdk/react/button';
 import { Composer, Notice } from '../components/chat/composer.tsx';
 import { ThreadList } from '../components/chat/list.tsx';
 import { activeState, needsOwner, Status } from '../components/chat/status.tsx';
+import { TopicIcon } from '../components/chat/topic-icon.tsx';
 import { Reply } from '../components/chat/transcript.tsx';
 import {
   chatId,
   startMessage,
   stopReply,
+  editFiling,
   useThreads,
   useLiveReply,
   explanation,
@@ -45,6 +47,7 @@ import type { PageIdentity } from '../server/agent-identity.ts';
 const ChatSearch = Schema.Struct({
   thread: Schema.optional(Schema.NonEmptyString),
   settings: Schema.optional(Schema.Literals(['index', 'theme', ...sections])),
+  settled: Schema.optional(Schema.Literal(true)),
 });
 const decodeChatSearch = Schema.decodeUnknownOption(ChatSearch);
 
@@ -88,7 +91,7 @@ function Welcome({
   );
 }
 function Chat() {
-  const { thread: selected, settings: settingsView } = Route.useSearch();
+  const { thread: selected, settings: settingsView, settled: settledSearch } = Route.useSearch();
   const navigate = Route.useNavigate();
   const appearance = useTheme(settingsView === 'theme');
   const destination = useRef<HTMLElement>(null);
@@ -104,6 +107,7 @@ function Chat() {
   const loadedIdentity = Route.useLoaderData();
   const identity = settings ? pageIdentityOf(settings) : loadedIdentity;
   const inSettings = settingsView !== undefined;
+  const settledView = !!settledSearch && !inSettings;
   useEffect(() => {
     if (inSettings) {
       reloadSettings();
@@ -114,6 +118,8 @@ function Chat() {
   const active = activeState(latest);
   const live = useLiveReply(active ? latest?.runId : undefined, refresh);
   const open = rows?.find((row) => row.threadId === selected);
+  const listed = rows?.filter((row) => !row.settledAt);
+  const settledRows = rows?.filter((row) => row.settledAt) ?? [];
   const home = selected === undefined;
   const [phone, setPhone] = useState(false);
   useEffect(() => {
@@ -145,9 +151,9 @@ function Chat() {
   const destinationId = choice === undefined ? (currentFilter ?? null) : choice;
   const unavailable = !!destinationId && !topics.some((t) => t.id === destinationId);
   const filtered = currentFilter !== undefined;
-  const visibleRows = filtered ? rows?.filter((row) => row.topicId === currentFilter) : rows;
+  const visibleRows = filtered ? listed?.filter((row) => row.topicId === currentFilter) : listed;
   const hidden =
-    rows?.filter((row) => row.topicId !== currentFilter && needsOwner(row.latest)).length ?? 0;
+    listed?.filter((row) => row.topicId !== currentFilter && needsOwner(row.latest)).length ?? 0;
   function changeFilter(id: string | null | undefined) {
     if (!holdsDraft('')) {
       setChoice(undefined);
@@ -166,7 +172,81 @@ function Chat() {
       homePage();
       setChoice(id);
     },
+    settled: (row: ThreadSummary) => {
+      setNote({ threadId: row.threadId, label: row.title, seen: false });
+      setUndoError(undefined);
+      if (phone) {
+        focusUndo.current = true;
+        homePage();
+      } else if (settledView) {
+        void navigate({ search: { thread: selected } });
+      }
+    },
   };
+  // The settled note belongs to this tab, and goes once its Thread returns any way.
+  const [note, setNote] = useState<{ threadId: string; label: string; seen: boolean }>();
+  const [undoError, setUndoError] = useState<string>();
+  const focusUndo = useRef(false);
+  const focusReturned = useRef<string>(undefined);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLElement>(null);
+  const noteSettled = !!note && !!rows?.find((row) => row.threadId === note.threadId)?.settledAt;
+  useEffect(() => {
+    if (note && rows) {
+      if (noteSettled && !note.seen) {
+        setNote({ ...note, seen: true });
+      } else if (!noteSettled && note.seen) {
+        setNote(undefined);
+      }
+    }
+  }, [note, noteSettled, rows]);
+  useEffect(() => {
+    if (noteSettled && focusUndo.current) {
+      focusUndo.current = false;
+      undoButton.current?.focus();
+    }
+  }, [noteSettled]);
+  useEffect(() => {
+    const id = focusReturned.current;
+    const row = id === undefined ? undefined : rows?.find((r) => r.threadId === id);
+    if (!row || row.settledAt) {
+      return;
+    }
+    focusReturned.current = undefined;
+    const aside = list.current;
+    const link = [...(aside?.querySelectorAll<HTMLElement>('.thread-row') ?? [])]
+      .find((el) => el.dataset.thread === id)
+      ?.querySelector('a');
+    const bar = aside?.querySelector('.topbar');
+    (
+      link ?? bar?.querySelector<HTMLElement>(phone ? '.gear' : ':is(a, button):not(.phone)')
+    )?.focus();
+  }, [rows, phone]);
+  async function undo() {
+    if (!note) {
+      return;
+    }
+    setUndoError(undefined);
+    try {
+      await editFiling({ action: 'return', threadId: note.threadId });
+      focusReturned.current = note.threadId;
+      setNote(undefined);
+    } catch (error_) {
+      setUndoError(explanation(error_));
+    } finally {
+      refresh();
+    }
+  }
+  // A settled Thread that returns while open shows in the list, not the Settled view.
+  const openSettled = open ? !!open.settledAt : undefined;
+  const lastSettled = useRef({ selected, openSettled });
+  useEffect(() => {
+    const last = lastSettled.current;
+    lastSettled.current = { selected, openSettled };
+    if (settledView && last.selected === selected && last.openSettled && openSettled === false) {
+      void navigate({ search: { thread: selected } });
+    }
+  }, [selected, openSettled, settledView, navigate]);
   useEffect(() => {
     if (filter !== currentFilter) {
       setFilter(undefined);
@@ -282,7 +362,7 @@ function Chat() {
     }
   }
   const count =
-    rows?.filter((row) => row.threadId !== selected && needsOwner(row.latest)).length ?? 0;
+    listed?.filter((row) => row.threadId !== selected && needsOwner(row.latest)).length ?? 0;
   const first = home && rows?.length === 0;
   const title = open?.title ?? (home || ready ? 'New Thread' : 'Loading Thread…');
   const state = live && active === 'thinking' ? 'replying' : active;
@@ -337,7 +417,7 @@ function Chat() {
     <Notice text="This browser couldn't save your theme. It applies until you reload." />
   );
   const listVisible = !phone || (inSettings ? !section : home);
-  const needYou = rows?.filter((row) => needsOwner(row.latest)).length ?? 0;
+  const needYou = listed?.filter((row) => needsOwner(row.latest)).length ?? 0;
   function openSettings() {
     void navigate({
       search: { thread: selected, settings: phone ? 'index' : (section ?? 'identity') },
@@ -354,8 +434,47 @@ function Chat() {
     <>
       <AgentAvatar identity={identity} size={22} />
       <strong>{title}</strong>
-      <Status entry={status ?? open?.latest} phrase={phrase} />
+      <Status entry={status ?? open?.latest} phrase={phrase} settledAt={open?.settledAt} />
     </>
+  );
+  const threadsBar = (
+    <div className="topbar">
+      <Link
+        className="threads-link"
+        to="/chat"
+        search={{ thread: selected, settings: undefined, settled: undefined }}
+        activeOptions={{ explicitUndefined: true }}
+        aria-label={needYou ? `Threads, ${needYou} need you` : 'Threads'}
+      >
+        <Back />
+        Threads
+        {needYou > 0 && <span className="count">{needYou > 9 ? '9+' : needYou}</span>}
+      </Link>
+      <Button className="desktop new-thread" onClick={homePage}>
+        New Thread
+      </Button>
+      {gear}
+    </div>
+  );
+  const foot = (noteSettled || settledRows.length > 0) && (
+    <div className="list-foot">
+      {note && noteSettled && (
+        <p className="settled-note">
+          <span>{note.label}</span>
+          <span> settled.</span>
+          <Button ref={undoButton} className="undo" onClick={() => void undo()}>
+            Undo
+          </Button>
+        </p>
+      )}
+      {undoError && <Notice text={undoError} />}
+      {settledRows.length > 0 && (
+        <Link className="settled-entry" to="/chat" search={{ thread: selected, settled: true }}>
+          <span>Settled</span> <span>{settledRows.length}</span>
+          <TopicIcon name="chevron" />
+        </Link>
+      )}
+    </div>
   );
   return (
     <main
@@ -366,26 +485,10 @@ function Chat() {
       data-first={!inSettings && first}
       data-settings={inSettings ? (section ? 'section' : 'index') : undefined}
     >
-      <aside>
+      <aside ref={list}>
         {inSettings ? (
           <>
-            <div className="topbar">
-              <Link
-                className="threads-link"
-                to="/chat"
-                search={{ thread: selected, settings: undefined }}
-                activeOptions={{ explicitUndefined: true }}
-                aria-label={needYou ? `Threads, ${needYou} need you` : 'Threads'}
-              >
-                <Back />
-                Threads
-                {needYou > 0 && <span className="count">{needYou > 9 ? '9+' : needYou}</span>}
-              </Link>
-              <Button className="desktop new-thread" onClick={homePage}>
-                New Thread
-              </Button>
-              {gear}
-            </div>
+            {threadsBar}
             {listVisible && warning}
             <SettingsIndex
               theme={appearance.saved?.theme}
@@ -394,45 +497,70 @@ function Chat() {
               thread={selected}
             />
           </>
+        ) : settledView ? (
+          <>
+            {threadsBar}
+            {listVisible && warning}
+            {rows ? (
+              <ThreadList
+                settled
+                heading={
+                  <h2 className="settings-title settled-title">
+                    Settled <small>{settledRows.length}</small>
+                  </h2>
+                }
+                empty={<p className="empty-list">No settled Threads.</p>}
+                rows={settledRows}
+                topics={[]}
+                selected={selected}
+                busy={busy}
+                errors={rowErrors}
+                retry={(row) => void act('again', row)}
+              />
+            ) : (
+              !error && <p className="loading">Loading Threads…</p>
+            )}
+          </>
         ) : (
-          identity && (
-            <div className="topbar">
-              {filtered ? (
-                <TopicBack clear={() => changeFilter(undefined)} count={hidden} />
-              ) : (
-                <>
-                  <AgentAvatar identity={identity} size={24} />
-                  <span>{identity.name}</span>
-                </>
-              )}
-              <Button className="desktop new-thread" onClick={homePage}>
-                New Thread
-              </Button>
-              {gear}
-            </div>
-          )
-        )}
-        {!inSettings && rows && (!first || topics.length > 0) && (
-          <TopicFilter controls={controls} filter={currentFilter} />
-        )}
-        {!inSettings && filtered && !visibleRows?.length && (
-          <p className="empty-list">No Threads here yet.</p>
-        )}
-        {!inSettings && listVisible && warning}
-        {inSettings ? null : visibleRows ? (
-          <ThreadList
-            rows={visibleRows}
-            topics={filtered ? [] : topics}
-            selected={selected}
-            busy={busy}
-            errors={rowErrors}
-            retry={(row) => void act('again', row)}
-          />
-        ) : (
-          !error && <p className="loading">Loading Threads…</p>
-        )}
-        {!inSettings && first && !filtered && (
-          <p className="desktop empty-list">Your Threads will appear here.</p>
+          <>
+            {identity && (
+              <div className="topbar">
+                {filtered ? (
+                  <TopicBack clear={() => changeFilter(undefined)} count={hidden} />
+                ) : (
+                  <>
+                    <AgentAvatar identity={identity} size={24} />
+                    <span>{identity.name}</span>
+                  </>
+                )}
+                <Button className="desktop new-thread" onClick={homePage}>
+                  New Thread
+                </Button>
+                {gear}
+              </div>
+            )}
+            {rows && (!first || topics.length > 0) && (
+              <TopicFilter controls={controls} filter={currentFilter} />
+            )}
+            {filtered && !visibleRows?.length && <p className="empty-list">No Threads here yet.</p>}
+            {listVisible && warning}
+            {visibleRows ? (
+              <ThreadList
+                rows={visibleRows}
+                topics={filtered ? [] : topics}
+                selected={selected}
+                busy={busy}
+                errors={rowErrors}
+                retry={(row) => void act('again', row)}
+              />
+            ) : (
+              !error && <p className="loading">Loading Threads…</p>
+            )}
+            {first && !filtered && (
+              <p className="desktop empty-list">Your Threads will appear here.</p>
+            )}
+            {foot}
+          </>
         )}
       </aside>
       <div className="page" data-live={!!state}>
@@ -477,7 +605,11 @@ function Chat() {
                     <header>
                       <AgentAvatar identity={identity} size={36} />
                       <h1 ref={heading}>{title}</h1>
-                      <Status entry={status ?? open?.latest} phrase={phrase} />
+                      <Status
+                        entry={status ?? open?.latest}
+                        phrase={phrase}
+                        settledAt={open?.settledAt}
+                      />
                       {open && <ThreadFiling key={open.threadId} controls={controls} row={open} />}
                     </header>
                     {view?.transcript.map((entry) => (
@@ -510,14 +642,20 @@ function Chat() {
                 <Button
                   className="back phone"
                   aria-label={count ? 'Threads, ' + count + ' need you' : 'Threads'}
-                  onClick={homePage}
+                  onClick={
+                    open?.settledAt ? () => void navigate({ search: { settled: true } }) : homePage
+                  }
                 >
                   <svg width="20" height="22" aria-hidden="true" viewBox="0 0 20 22">
                     <path d="m14 3-8 8 8 8" stroke="currentColor" strokeWidth="2" fill="none" />
                   </svg>
                   {count > 0 && <span>{count > 9 ? '9+' : count}</span>}
                 </Button>
-                {pinned && <div aria-hidden="true">{header}</div>}
+                {pinned && (
+                  <div className="pinned-header" aria-hidden="true">
+                    {header}
+                  </div>
+                )}
                 {open && <ThreadMenu key={open.threadId} controls={controls} row={open} />}
               </div>
             )}
@@ -549,6 +687,7 @@ function Chat() {
                   : errors.get(key) || rowErrors.get(key)
               }
               home={home && phone}
+              returns={!!open?.settledAt}
             />
           </>
         )}

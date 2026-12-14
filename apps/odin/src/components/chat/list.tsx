@@ -2,9 +2,19 @@ import { TopicIcon } from './topic-icon.tsx';
 import type { ThreadSummary, Topic } from '@odin/core';
 import { MiddleCut } from './attachments.tsx';
 import { useEffect, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@ui-sdk/react/button';
-import { activity, activeState, Glyph, needsOwner, outcome } from './status.tsx';
+import {
+  activity,
+  activeState,
+  Glyph,
+  needsOwner,
+  outcome,
+  settledGroup,
+  settledGroups,
+  settledTime,
+} from './status.tsx';
 
 interface ListProps {
   readonly topics: ReadonlyArray<Topic>;
@@ -13,26 +23,52 @@ interface ListProps {
   readonly retry: (row: ThreadSummary) => void;
   readonly busy: ReadonlySet<string>;
   readonly errors: ReadonlyMap<string, string>;
+  /** Lists settled Threads by when they settled, as the Settled view does. */
+  readonly settled?: boolean;
+  /** Leads the list, inside its landmark. */
+  readonly heading?: ReactNode;
+  /** Shown under the heading when there are no rows. */
+  readonly empty?: ReactNode;
 }
 
-export function ThreadList({ rows, topics, selected, retry, busy, errors }: ListProps) {
-  const groups = {
-    'Needs you': [] as Array<ThreadSummary>,
-    Working: [] as Array<ThreadSummary>,
-    Pinned: [] as Array<ThreadSummary>,
-    Earlier: [] as Array<ThreadSummary>,
-  };
-  for (const row of rows) {
-    const key = needsOwner(row.latest)
-      ? 'Needs you'
-      : activeState(row.latest)
-        ? 'Working'
-        : row.pinned
-          ? 'Pinned'
-          : 'Earlier';
-    groups[key].push(row);
+function listGroup(row: ThreadSummary) {
+  return needsOwner(row.latest)
+    ? 'Needs you'
+    : activeState(row.latest)
+      ? 'Working'
+      : row.pinned
+        ? 'Pinned'
+        : 'Earlier';
+}
+function grouped(rows: ReadonlyArray<ThreadSummary>, settled: boolean) {
+  const groups = new Map<string, Array<ThreadSummary>>(
+    (settled ? settledGroups : ['Needs you', 'Working', 'Pinned', 'Earlier']).map((title) => [
+      title,
+      [],
+    ]),
+  );
+  const ordered = settled
+    ? rows.toSorted((a, b) => (b.settledAt ?? '').localeCompare(a.settledAt ?? ''))
+    : rows;
+  for (const row of ordered) {
+    groups.get(settled && row.settledAt ? settledGroup(row.settledAt) : listGroup(row))?.push(row);
   }
-  const working = groups.Working.length > 0;
+  return groups;
+}
+
+export function ThreadList({
+  rows,
+  topics,
+  selected,
+  retry,
+  busy,
+  errors,
+  settled = false,
+  heading,
+  empty,
+}: ListProps) {
+  const groups = grouped(rows, settled);
+  const working = !!groups.get('Working')?.length;
   const [, tick] = useState(0);
   useEffect(() => {
     if (!working) {
@@ -41,26 +77,33 @@ export function ThreadList({ rows, topics, selected, retry, busy, errors }: List
     const timer = window.setInterval(() => tick((t) => t + 1), 1000);
     return () => window.clearInterval(timer);
   }, [working]);
-  if (!rows.length) {
+  if (!rows.length && !heading) {
     return null;
   }
   return (
-    <nav aria-label="Threads">
-      {Object.entries(groups).map(
+    <nav aria-label={settled ? 'Settled' : 'Threads'}>
+      {heading}
+      {!rows.length && empty}
+      {[...groups].map(
         ([title, group]) =>
           group.length > 0 && (
             <section key={title} className={title === 'Needs you' ? 'needs' : undefined}>
               <h2>{title}</h2>
               {group.map((row) => {
                 const { threadId, latest } = row;
-                const topic = topics.find((t) => t.id === row.topicId);
-                const action = needsOwner(latest);
+                const topic = !settled && topics.find((t) => t.id === row.topicId);
+                const action = !settled && needsOwner(latest);
                 const error = errors.get(threadId);
                 return (
-                  <div key={threadId} className="thread-row" data-open={threadId === selected}>
+                  <div
+                    key={threadId}
+                    className="thread-row"
+                    data-thread={threadId}
+                    data-open={threadId === selected}
+                  >
                     <Link
                       to="/chat"
-                      search={{ thread: threadId }}
+                      search={{ thread: threadId, settled: settled || undefined }}
                       aria-current={threadId === selected ? 'page' : undefined}
                     >
                       <span className="row-label">
@@ -69,12 +112,16 @@ export function ThreadList({ rows, topics, selected, retry, busy, errors }: List
                         ) : (
                           <span>{row.title}</span>
                         )}
-                        {row.pinned && title !== 'Pinned' && (
+                        {row.pinned && !settled && title !== 'Pinned' && (
                           <span className="active-pin" aria-label="Pinned">
                             <TopicIcon name="pin" />
                           </span>
                         )}
-                        <time dateTime={row.activityAt}>{activity(row.activityAt)}</time>
+                        {settled && row.settledAt ? (
+                          <time dateTime={row.settledAt}>{settledTime(row.settledAt)}</time>
+                        ) : (
+                          <time dateTime={row.activityAt}>{activity(row.activityAt)}</time>
+                        )}
                       </span>
                       {(!error || !action) && (
                         <span className="row-status" data-action={action}>

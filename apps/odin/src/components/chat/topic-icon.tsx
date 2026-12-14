@@ -9,6 +9,9 @@ const paths = {
   more: 'M4 12h.01M12 12h.01M20 12h.01',
   rename: 'M14 5l5 5M4 15 16 3a2 2 0 0 1 3 0l2 2a2 2 0 0 1 0 3L9 20l-6 1z',
   remove: 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  settle: 'M3 14v6h18v-6M8 10l3 3 6-7',
+  return: 'M3 14v6h18v-6M12 15V4M7.5 8.5 12 4l4.5 4.5',
+  chevron: 'M9 6l6 6-6 6',
 };
 export function TopicIcon({ name }: { readonly name: keyof typeof paths }) {
   return (

@@ -1,12 +1,9 @@
 // @vitest-environment jsdom
 import { createAgent } from '@ui-sdk/react/agent';
-import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
-import { within, render, screen, waitFor, cleanup } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { within, screen, waitFor, cleanup } from '@testing-library/react';
 import { setupPopups } from './popup-fixture.ts';
 import { beforeAll, afterEach, expect, test, vi } from 'vite-plus/test';
-import { getRouter } from '../src/router.tsx';
-import { Route } from '../src/routes/chat.tsx';
+import { openChat as open } from './chat-fixture.tsx';
 
 beforeAll(setupPopups);
 afterEach(() => {
@@ -55,28 +52,7 @@ function snapshot(status: string = 'stopped') {
   });
 }
 async function openChat(firstUse = false) {
-  if (!firstUse) {
-    localStorage.setItem('odin.theme', JSON.stringify({ theme: 'Fjord' }));
-  }
-  vi.stubGlobal('matchMedia', () => ({
-    matches: false,
-    addEventListener() {},
-    removeEventListener() {},
-  }));
-  vi.stubGlobal('scrollTo', vi.fn());
-  const router = getRouter();
-  router.update({ history: createMemoryHistory({ initialEntries: ['/chat?thread=one'] }) });
-  // The memory router mounts in a div and has no server function transport.
-  Route.options.loader = async () => ({
-    name: 'Mira',
-    initial: 'M',
-    avatarUrl: undefined,
-  });
-  Object.assign(router.routeTree.options, { shellComponent: undefined });
-  // Load the lazy route first, so a cold start doesn't spend findByRole's timeout.
-  await router.load();
-  render(<RouterProvider router={router} />);
-  return userEvent.setup();
+  return (await open({ firstUse })).user;
 }
 test('switching keeps navigation and a locked composer while the new transcript loads', async () => {
   const pending = new Promise<Response>(() => {});

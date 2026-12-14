@@ -6,6 +6,7 @@ import type { ClipboardEvent, DragEvent, ReactNode, RefObject } from 'react';
 import { maxAttachments } from '@odin/core/attachments';
 import { PaperClip, Tray } from './attachments.tsx';
 import { readPicked } from './draft-attachments.ts';
+import { TopicIcon } from './topic-icon.tsx';
 import type { DraftAttachment, Refusal } from './draft-attachments.ts';
 
 export function SendArrow() {
@@ -64,6 +65,8 @@ interface ComposerProps {
   readonly active?: 'thinking' | 'replying';
   readonly error?: string;
   readonly home?: boolean;
+  /** The Thread is settled, so sending returns it to the list. */
+  readonly returns?: boolean;
   readonly pending?: boolean;
   readonly field?: RefObject<HTMLTextAreaElement | null>;
 }
@@ -81,6 +84,7 @@ export function Composer({
   active,
   error,
   home,
+  returns,
   pending,
   field,
 }: ComposerProps) {
@@ -173,6 +177,12 @@ export function Composer({
             <path d="M13 4H4v16h16v-9M11 11l8-8 3 3-8 8-5 2z" />
           </svg>
           Sending starts a new Thread
+        </p>
+      )}
+      {returns && (draft || attachments.length > 0) && (
+        <p className="hint">
+          <TopicIcon name="return" />
+          Sending returns this Thread to Threads
         </p>
       )}
       {lock && draft && <p className="hint">{lock}</p>}

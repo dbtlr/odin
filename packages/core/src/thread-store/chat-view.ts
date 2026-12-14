@@ -47,6 +47,8 @@ export interface ExchangeApproval {
   readonly deny: string;
   readonly why: ApprovalReason;
   readonly requestedAt: string;
+  /** How many of the Run's replies came before it was asked: where the Run waited for it. */
+  readonly afterReplies: number;
   readonly state: 'waiting' | 'approved' | 'declined' | 'retired';
   readonly answeredAt?: string;
   readonly waitedMs?: number;
@@ -206,6 +208,7 @@ export function chatViewOf(
           ...event.text,
           why: event.why,
           requestedAt: recordedAt,
+          afterReplies: replies.get(runId)?.length ?? 0,
           state: 'waiting',
         },
       ]);

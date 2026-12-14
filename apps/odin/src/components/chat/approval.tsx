@@ -1,0 +1,290 @@
+import type { ApprovalAnswer, ApprovalReason, ExchangeApproval, ThreadSummary } from '@odin/core';
+import { Button } from '@ui-sdk/react/button';
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible';
+import {
+  Drawer,
+  DrawerBackdrop,
+  DrawerContent,
+  DrawerTitle,
+  DrawerTrigger,
+} from '@ui-sdk/react/drawer';
+import {
+  Popover,
+  PopoverArrow,
+  PopoverContent,
+  PopoverTitle,
+  PopoverTrigger,
+} from '@ui-sdk/react/popover';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode, Ref } from 'react';
+import { StateGlyph } from '../settings/glyphs.tsx';
+import { Notice } from './composer.tsx';
+import { explanation } from './use-threads.ts';
+import { Chevron } from './chevron.tsx';
+import { clock } from './status.tsx';
+
+/** Sends the owner's answer to one Approval; rejects with the server's sentence. */
+export type AnswerApproval = (approvalId: string, answer: ApprovalAnswer) => Promise<void>;
+
+/** The Approval kind's glyph, outlined, as a fold shows it. */
+export function ApprovalGlyph() {
+  return (
+    <svg
+      className="kind"
+      aria-hidden="true"
+      width="18"
+      height="18"
+      viewBox="0 0 20 20"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinejoin="round"
+    >
+      <path d="M10 2.6 17.4 10 10 17.4 2.6 10Z" />
+    </svg>
+  );
+}
+
+/** The slip's detail line: why the call waits for the owner. */
+export function whyItAsked(why: ApprovalReason) {
+  if (why.source === 'judge') {
+    return why.reason;
+  }
+  return why.raisedForUnreadableRule
+    ? 'A Policy rule the server can’t read asks you before this tool runs.'
+    : 'Your Policy asks you before this tool runs.';
+}
+
+/** How the Run of an unanswered Approval ended, when the owner did not stop it. */
+export type EndedUnanswered = 'failed' | 'cut-off';
+
+/**
+ * The fold's sentence: the outcome, and when the owner answered. An Approval
+ * nobody answered says what ended its Run: the owner's Stop, unless `ended`
+ * says the Run failed or was cut off.
+ */
+function foldSentence(approval: ExchangeApproval, ended?: EndedUnanswered): ReactNode {
+  if (approval.state === 'retired' || approval.state === 'waiting') {
+    return ended === 'failed'
+      ? 'Not answered before the reply failed'
+      : ended === 'cut-off'
+        ? 'Not answered before the reply was cut off'
+        : 'You stopped before answering';
+  }
+  const verb = approval.state === 'approved' ? 'approved' : 'declined';
+  return (
+    <>
+      You {verb} <code>{approval.toolName}</code> at{' '}
+      {clock(approval.answeredAt ?? approval.requestedAt)}
+    </>
+  );
+}
+
+interface SlipProps {
+  readonly approval: ExchangeApproval;
+  readonly onAnswer: (answer: ApprovalAnswer) => Promise<void>;
+  /** Wraps the heading line, so a popover or a sheet can make it its title. */
+  readonly heading?: (line: ReactNode) => ReactNode;
+}
+
+/**
+ * An Approval slip: the request the tool wrote, why it asked, and a button
+ * named for each action. Every piece of its text came from a tool or a model,
+ * so all of it is set as plain text.
+ */
+export function ApprovalSlip({ approval, onAnswer, heading }: SlipProps) {
+  const id = useId();
+  const [pending, setPending] = useState(false);
+  const [refusal, setRefusal] = useState<string>();
+  async function answer(given: ApprovalAnswer) {
+    setPending(true);
+    setRefusal(undefined);
+    try {
+      await onAnswer(given);
+    } catch (error) {
+      setRefusal(explanation(error));
+    } finally {
+      setPending(false);
+    }
+  }
+  const line = (
+    <>
+      <StateGlyph list="waiting.approval" />
+      Needs your approval
+    </>
+  );
+  return (
+    <section
+      className="slip"
+      aria-labelledby={`${id}-heading ${id}-request`}
+      aria-describedby={`${id}-detail`}
+    >
+      <div className="slip-heading" id={`${id}-heading`}>
+        {heading ? heading(line) : line}
+      </div>
+      <p className="slip-request" id={`${id}-request`}>
+        {approval.request}
+      </p>
+      <p className="slip-detail" id={`${id}-detail`}>
+        {whyItAsked(approval.why)}
+      </p>
+      <div className="slip-controls">
+        <Button
+          className="solid"
+          disabled={pending}
+          data-agent-confirm={approval.request}
+          onClick={() => void answer('approved')}
+        >
+          {approval.approve}
+        </Button>
+        <Button
+          className="outline-action"
+          disabled={pending}
+          onClick={() => void answer('declined')}
+        >
+          {approval.deny}
+        </Button>
+      </div>
+      {refusal && <Notice text={refusal} />}
+    </section>
+  );
+}
+
+/** A slip once answered or retired: one line that opens to what was asked. */
+export function ApprovalFold({
+  approval,
+  trigger,
+  ended,
+}: {
+  readonly approval: ExchangeApproval;
+  readonly trigger?: Ref<HTMLButtonElement>;
+  readonly ended?: EndedUnanswered;
+}) {
+  return (
+    <Collapsible className="approval-fold">
+      <CollapsibleTrigger ref={trigger} className="fold">
+        <ApprovalGlyph />
+        <span className="fold-sentence">{foldSentence(approval, ended)}</span>
+        <Chevron />
+      </CollapsibleTrigger>
+      <CollapsiblePanel className="details">
+        <p className="slip-request">{approval.request}</p>
+        <p className="fold-detail">{whyItAsked(approval.why)}</p>
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
+/**
+ * One Approval where its Run waited: the slip while it waits, else its fold.
+ * When the owner answers here, focus moves to the fold that replaces the slip.
+ */
+export function ApprovalEntry({
+  approval,
+  answer,
+  ended,
+}: {
+  readonly approval: ExchangeApproval;
+  readonly answer?: AnswerApproval;
+  /** Set for a Run that failed or was cut off, so an unanswered fold says so. */
+  readonly ended?: EndedUnanswered;
+}) {
+  const answered = useRef(false);
+  const fold = useRef<HTMLButtonElement>(null);
+  const open = approval.state === 'waiting';
+  useLayoutEffect(() => {
+    if (!open && answered.current) {
+      answered.current = false;
+      fold.current?.focus();
+    }
+  }, [open]);
+  if (!open) {
+    return <ApprovalFold approval={approval} trigger={fold} ended={ended} />;
+  }
+  return (
+    <ApprovalSlip
+      approval={approval}
+      onAnswer={async (given) => {
+        await answer?.(approval.id, given);
+        answered.current = true;
+      }}
+    />
+  );
+}
+
+/**
+ * A Needs you row's Answer action: it opens the row's oldest unanswered slip
+ * without leaving the open Thread, in a popover at desktop width and a bottom
+ * sheet on a phone. It closes once the slip is answered, here or elsewhere.
+ */
+export function AnswerAction({
+  row,
+  phone,
+  answer,
+}: {
+  readonly row: ThreadSummary;
+  readonly phone: boolean;
+  readonly answer: (
+    row: ThreadSummary,
+    approvalId: string,
+    answer: ApprovalAnswer,
+  ) => Promise<void>;
+}) {
+  const oldest = row.latest.approvals?.find(({ state }) => state === 'waiting');
+  const [shown, setShown] = useState<string>();
+  const showing = row.latest.approvals?.find(({ id }) => id === shown);
+  const open = showing?.state === 'waiting';
+  const shared = {
+    open,
+    onOpenChange: (next: boolean) => setShown(next ? oldest?.id : undefined),
+  };
+  const trigger = {
+    className: 'row-action',
+    'aria-label': 'Answer in ' + row.title,
+    disabled: oldest === undefined,
+    children: <span>Answer</span>,
+  };
+  const slip = (title: (line: ReactNode) => ReactNode) =>
+    showing && (
+      <ApprovalSlip
+        approval={showing}
+        heading={title}
+        onAnswer={async (given) => {
+          await answer(row, showing.id, given);
+          setShown(undefined);
+        }}
+      />
+    );
+  if (phone) {
+    return (
+      <Drawer {...shared} side="bottom">
+        <DrawerTrigger {...trigger} />
+        <DrawerBackdrop className="topic-scrim" />
+        <DrawerContent className="slip-popup slip-sheet" initialFocus="content">
+          <div className="topic-grabber" />
+          {slip((line) => (
+            <DrawerTitle className="slip-title">{line}</DrawerTitle>
+          ))}
+        </DrawerContent>
+      </Drawer>
+    );
+  }
+  return (
+    <Popover {...shared} modal>
+      <PopoverTrigger {...trigger} />
+      <PopoverContent
+        className="slip-popup slip-popover"
+        side="right"
+        align="center"
+        // Past the row's end padding, so the popover sits over the Thread page's left edge.
+        sideOffset={34}
+        initialFocus="content"
+      >
+        <PopoverArrow className="slip-pointer" />
+        {slip((line) => (
+          <PopoverTitle className="slip-title">{line}</PopoverTitle>
+        ))}
+      </PopoverContent>
+    </Popover>
+  );
+}

@@ -1,0 +1,157 @@
+/* An Approval slip, its fold, and the popover or sheet a row's Answer opens: DESIGN.md, "Slips", "Folds" and "Row actions". */
+.slip {
+  background: var(--color-slip);
+  border-radius: var(--radius-lg);
+  padding: 22px 24px;
+}
+.reply > .slip,
+.reply > .approval-fold {
+  margin-top: 18px;
+}
+.slip-heading,
+.slip-popup .slip-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.slip-heading .lamp {
+  width: 24px;
+  height: 24px;
+}
+/* Text a tool wrote from the model's arguments: isolated, so it cannot reorder what is around it. */
+.slip-request {
+  unicode-bidi: isolate;
+  white-space: pre-wrap;
+}
+.slip .slip-request {
+  margin-top: 10px;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.slip-detail {
+  margin-top: 4px;
+  color: var(--color-ink-muted);
+}
+.slip-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+.slip-controls :is(.solid, .outline-action) {
+  min-height: 44px;
+  padding-inline: 20px;
+}
+.slip .notice {
+  margin-left: 0;
+}
+.approval-fold .fold {
+  max-width: 100%;
+}
+.approval-fold .fold-sentence {
+  font-size: inherit;
+  min-width: 0;
+}
+.fold .kind {
+  flex: none;
+  color: var(--color-ink-muted);
+}
+/* An opened slip fold's body is the content the owner opened. Inside a reply,
+   the second selector outranks `.reply .details` in chat.css, which gives the
+   reply's own details the byline fold's quieter look. */
+.approval-fold .details,
+.reply .approval-fold .details {
+  font-size: var(--text-base);
+  color: var(--color-ink);
+  padding: 22px 24px;
+}
+.fold-detail {
+  margin-top: 10px;
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.chat .row-action[aria-expanded='true'] span {
+  background: var(--color-control-pressed);
+  border-color: var(--color-ink);
+}
+.slip-popup {
+  pointer-events: auto;
+  color: var(--color-ink);
+  background: var(--color-slip);
+  font: 400 var(--text-base) / 1.5 var(--font-ui);
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.slip-popup:focus {
+  outline: none;
+}
+.slip-popup button {
+  min-width: 44px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.slip-popup button:disabled {
+  cursor: default;
+}
+.slip-popup button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 6px 5px var(--color-focus-halo);
+}
+.slip-popup .slip {
+  padding: 0;
+  background: none;
+  border-radius: 0;
+}
+.slip-popover {
+  width: 344px;
+  max-width: calc(100vw - 32px);
+  border: 1px solid var(--color-edge-control);
+  border-radius: var(--radius-md);
+  padding: 18px 20px;
+}
+.slip-pointer {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background: var(--color-slip);
+  border: solid var(--color-edge-control);
+  border-width: 0 1px 1px 0;
+}
+.slip-pointer[data-side='right'] {
+  left: -6px;
+  rotate: 135deg;
+}
+.slip-pointer[data-side='left'] {
+  right: -6px;
+  rotate: -45deg;
+}
+.slip-sheet {
+  width: 100%;
+  max-height: 90dvh;
+  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  padding: 13px 22px calc(18px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+}
+.slip-sheet .slip-controls {
+  flex-direction: column;
+}
+.slip-sheet .slip-controls > * {
+  width: 100%;
+  min-height: 50px;
+  justify-content: center;
+}
+@media (width < 1024px) {
+  .slip,
+  .approval-fold .details,
+  .reply .approval-fold .details {
+    padding: 18px;
+  }
+}

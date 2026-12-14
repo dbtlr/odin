@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Effect, Option, Schema } from 'effect';
-import { cutTo } from '../history-tools/text.ts';
-import { defineTool, ToolError } from '../tools.ts';
+import { approvalArgument, defineTool, ToolError } from '../tools.ts';
 import type { ApprovalText } from '../tools.ts';
 import type { CommandRejected } from '../thread-store/decider.ts';
 import type { StoreError, ThreadStore } from '../thread-store/store.ts';
@@ -18,9 +17,6 @@ export type FilingStore = Pick<
   typeof ThreadStore.Service,
   'execute' | 'threadFiling' | 'runPrincipal'
 >;
-
-/** The most characters of a Thread's title an Approval shows. */
-const maxApprovalTitleCharacters = 60;
 
 /** The name that stands for no Topic. Topic names cannot be it. */
 const unfiled = 'Unfiled';
@@ -43,7 +39,7 @@ function createTopic(store: FilingStore, agentName: string) {
         Effect.map(() => ({ topic: name.trim() })),
       ),
     approval: ({ name }) => ({
-      request: `Create the Topic “${name.trim()}”?`,
+      request: `Create the Topic “${approvalArgument(name)}”?`,
       approve: 'Create it',
       deny: 'Don’t create it',
     }),
@@ -62,7 +58,10 @@ function destinationOf(
   return Option.fromNullishOr(topics.find((topic) => topic.name.toLowerCase() === wanted));
 }
 
-function moveThread(store: FilingStore, agentName: string) {
+/** How much of another Thread's id a move Approval shows: enough to match against its address. */
+const shownIdCharacters = 8;
+
+function moveThread(store: FilingStore, agentName: string, ownThreadId: string) {
   const read = (threadId: string) => store.threadFiling({ agentName, threadId });
   return defineTool({
     name: 'move_thread',
@@ -98,7 +97,10 @@ function moveThread(store: FilingStore, agentName: string) {
         });
         return { threadId, topic: name, moved: events.length > 0 };
       }).pipe(Effect.mapError((error) => (error instanceof ToolError ? error : refused(error)))),
-    // The Approval names the Thread by its title, or by its id when it has none the Agent can read.
+    // The Approval says which Thread moves so that no two Threads read alike:
+    // the Run's own is "this Thread", and another is named by its title and
+    // the start of its id, which the Thread's address shows, since two Threads
+    // may share a title. A Thread the Agent cannot read is named by its id alone.
     approval: ({ threadId, topic }): Effect.Effect<ApprovalText> =>
       Effect.map(
         Effect.orElseSucceed(read(threadId), () => Option.none()),
@@ -111,11 +113,19 @@ function moveThread(store: FilingStore, agentName: string) {
                 onSome: (destination) => destination.name,
               }),
           });
-          const thread = Option.match(filing, {
-            onNone: () => `the Thread “${threadId}”`,
-            onSome: ({ title }) => `“${cutTo(title, maxApprovalTitleCharacters)}”`,
-          });
-          return { request: `Move ${thread} to ${name}?`, approve: 'Move it', deny: 'Leave it' };
+          const thread =
+            threadId === ownThreadId
+              ? 'this Thread'
+              : Option.match(filing, {
+                  onNone: () => `the Thread “${approvalArgument(threadId)}”`,
+                  onSome: ({ title }) =>
+                    `“${approvalArgument(title)}” (Thread ${approvalArgument(threadId, shownIdCharacters)})`,
+                });
+          return {
+            request: `Move ${thread} to ${approvalArgument(name)}?`,
+            approve: 'Move it',
+            deny: 'Leave it',
+          };
         },
       ),
   });
@@ -158,7 +168,7 @@ function renameThread({
         return { title: title.trim(), renamed: events.length > 0 };
       }).pipe(Effect.mapError((error) => (error instanceof ToolError ? error : refused(error)))),
     approval: ({ title }) => ({
-      request: `Rename this Thread to “${title.trim()}”?`,
+      request: `Rename this Thread to “${approvalArgument(title)}”?`,
       approve: 'Rename it',
       deny: 'Keep the title',
     }),
@@ -183,7 +193,7 @@ export function filingTools({
 }) {
   return [
     createTopic(store, agentName),
-    moveThread(store, agentName),
+    moveThread(store, agentName, threadId),
     renameThread({ store, agentName, threadId, runId }),
   ];
 }

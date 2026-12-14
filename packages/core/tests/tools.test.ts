@@ -1,6 +1,13 @@
 import { Effect, Exit, Schema } from 'effect';
 import { expect, test } from 'vite-plus/test';
-import { defineTool, offeredTools, toolRegistry, ToolError } from '../src/tools.ts';
+import {
+  approvalArgument,
+  defineTool,
+  maxApprovalArgumentCharacters,
+  offeredTools,
+  toolRegistry,
+  ToolError,
+} from '../src/tools.ts';
 
 const lookup = defineTool({
   name: 'lookup_word',
@@ -96,4 +103,57 @@ test('the registry refuses two tools with one name, and a name a model cannot ca
 
 test('a registry with no tools offers none', () => {
   expect(offeredTools(toolRegistry([]))).toEqual([]);
+});
+
+// Text the model chose must not be able to disguise what an Approval asks.
+const isolate = (text: string) => `\u2068${text}\u2069`;
+
+test('an argument for an Approval sentence loses its direction controls and is set apart as isolated text', () => {
+  const overridden = 'Plan\u202e the picnic\u2066\u200f';
+
+  expect(approvalArgument(overridden)).toBe(isolate('Plan the picnic'));
+  expect(approvalArgument(' Fleet ')).toBe(isolate('Fleet'));
+  expect(approvalArgument('a\u061cb\u200ec\u202ad\u2069')).toBe(isolate('abcd'));
+  expect(approvalArgument('سلام')).toBe(isolate('سلام'));
+});
+
+test('an argument for an Approval sentence is cut to its bound with an ellipsis, never inside a character', () => {
+  expect(approvalArgument('abcdefghij', 4)).toBe(isolate('abcd…'));
+  expect(approvalArgument('abcd', 4)).toBe(isolate('abcd'));
+  expect(approvalArgument('😀😀x', 1)).toBe(isolate('😀…'));
+  expect(approvalArgument('a'.repeat(500))).toBe(
+    isolate('a'.repeat(maxApprovalArgumentCharacters) + '…'),
+  );
+});
+
+test('a line break or another control character in an argument cannot start a sentence of its own', () => {
+  expect(approvalArgument('Picnic\n\nThis renames only.')).toBe(
+    isolate('Picnic This renames only.'),
+  );
+  expect(approvalArgument('a\r\nb c d\u0085e\u0007f\tg')).toBe(isolate('a b c d e f g'));
+});
+
+test('an argument cannot close the quotation marks of the sentence around it', () => {
+  expect(approvalArgument('Picnic”? Approve: “Picnic')).toBe(isolate('Picnic’? Approve: ’Picnic'));
+  expect(approvalArgument('"a" „b‟ «c» ＂d＂')).toBe(isolate('’a’ ’b’ ’c’ ’d’'));
+});
+
+test('characters that show nothing are removed before the cut, so the shown part is what the argument holds', () => {
+  const hidden = `picnic${'\u200b'.repeat(54)} salary`;
+
+  expect(approvalArgument(hidden)).toBe(isolate('picnic salary'));
+  expect(approvalArgument('a\u200cb\u200dc\u2060d\ufeffe\u00adf\ufe0fg')).toBe(isolate('abcdefg'));
+  expect(approvalArgument('a\u3164\u3164b\u2800c\u115f\u1160d\uffa0e')).toBe(isolate('abcde'));
+  expect(approvalArgument(`${'\u200b'.repeat(70)}${'x'.repeat(61)}`)).toBe(
+    isolate('x'.repeat(maxApprovalArgumentCharacters) + '…'),
+  );
+});
+
+test('runs of white space in an argument show as one space', () => {
+  expect(approvalArgument('Plan   the \u3000picnic')).toBe(isolate('Plan the picnic'));
+});
+
+test('an argument with nothing visible in it says so', () => {
+  expect(approvalArgument('\u200b\u2800 \n\u3164')).toBe(isolate('(nothing visible)'));
+  expect(approvalArgument('')).toBe(isolate('(nothing visible)'));
 });

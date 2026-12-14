@@ -4,7 +4,7 @@ title: ADR-0008 - Attachment bytes are stored content, outside the event log
 description: The Thread store keeps each attachment's bytes once, in a content table in the same database file. Events name an attachment by its content hash. The content table is not a projection.
 status: proposed
 created: 2026-12-13
-modified: 2026-12-13
+modified: 2026-12-14
 ---
 
 # ADR-0008 - Attachment bytes are stored content, outside the event log

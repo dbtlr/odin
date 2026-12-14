@@ -6,6 +6,7 @@ import {
   answerApproval,
   runInProgress,
   configuredJudge,
+  configuredNotification,
   configuredPolicy,
   makeRunStop,
   putPolicyInForce,
@@ -42,6 +43,7 @@ import type { Checked } from './chat-attachments.ts';
 import { initializeSettings, readSettings, runtimeAgent } from './settings-store.ts';
 import type { SavedSettings } from './settings-store.ts';
 import { loadConfig } from './config.ts';
+import { notifyApprovals, ntfyChannel } from './notifications.ts';
 import { odinTools } from './odin-tools.ts';
 import { serverVersion } from './server-version.ts';
 
@@ -136,6 +138,20 @@ function openAndRecover(config: OdinConfig, file: string) {
       const storeContext = yield* Layer.buildWithScope(threadStoreLayer({ file }), scope);
       const store = Context.get(storeContext, ThreadStore);
       yield* initializeSettings(store, config);
+      // Before recovery, so an Approval that a continued Run records is notified too.
+      // A section the server cannot read warns, as every configuration warning
+      // does, and sends nothing (docs/configuration.md, "Notifications").
+      const notification = configuredNotification(config);
+      if (notification.warning !== undefined) {
+        console.error(notification.warning);
+      }
+      if (notification.channel !== undefined) {
+        yield* notifyApprovals({
+          store,
+          channel: ntfyChannel(notification.channel, process.env),
+          origin: process.env['ODIN_ORIGIN'],
+        }).pipe(Scope.provide(scope));
+      }
       // Before recovery, so a continued Run's tool calls name a recorded table.
       const policy = configuredPolicy(config);
       yield* putPolicyInForce(policy).pipe(Effect.provideContext(storeContext));

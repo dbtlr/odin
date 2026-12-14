@@ -62,7 +62,8 @@ interface ComposerProps {
   readonly onAttachments: (update: (old: Attachments) => Attachments) => void;
   readonly onSend: () => void;
   readonly onStop: () => void;
-  readonly active?: 'thinking' | 'replying';
+  /** The open Thread's Run: thinking, replying, or waiting for the owner's answer to a slip. */
+  readonly active?: 'thinking' | 'replying' | 'waiting';
   readonly error?: string;
   readonly home?: boolean;
   /** The Thread is settled, so sending returns it to the list. */
@@ -88,7 +89,9 @@ export function Composer({
   pending,
   field,
 }: ComposerProps) {
-  const lock = active && `${name} is ${active}. You can send when the reply finishes.`;
+  const lock =
+    active &&
+    `${name} is ${active === 'waiting' ? 'waiting for your answer above' : active}. You can send when the reply finishes.`;
   const label = `Message ${name}${home ? ' to start a Thread' : ''}`;
   const disabled = !!preventSend || !!pending || (!draft.trim() && !attachments.length);
   const locked = !!active || !!pending;

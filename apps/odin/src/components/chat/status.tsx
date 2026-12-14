@@ -1,9 +1,13 @@
 import type { Exchange } from '@odin/core';
+import { StateGlyph } from '../settings/glyphs.tsx';
 
 export const activeState = (entry?: Exchange) =>
   entry?.status === 'thinking' || entry?.status === 'replying' ? entry.status : undefined;
 export const needsOwner = (entry: Exchange) =>
-  entry.status === 'stopped' || entry.status === 'failed' || entry.status === 'cut-off';
+  entry.status === 'waiting' ||
+  entry.status === 'stopped' ||
+  entry.status === 'failed' ||
+  entry.status === 'cut-off';
 export function clock(iso: string) {
   return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
@@ -32,14 +36,46 @@ export function settledTime(iso: string) {
   const days = daysAgo(iso);
   return days <= 1 ? clock(iso) : dated(iso, days);
 }
+/**
+ * How long the owner kept a Run waiting, in milliseconds, between its
+ * `startedAt` and `end`: the union of its Approvals' waits, from each request
+ * to its answer, or to the Run's end for one it never answered. Approvals
+ * answered during the same wait overlap, and count once. A restart moves
+ * `startedAt` to when the Run continued, so a wait before it does not count.
+ */
+function waitedMs(entry: Exchange, end: number) {
+  const start = Date.parse(entry.startedAt);
+  const waits = (entry.approvals ?? [])
+    .map(({ requestedAt, answeredAt }) => [
+      Math.max(Date.parse(requestedAt), start),
+      Math.min(answeredAt === undefined ? end : Date.parse(answeredAt), end),
+    ])
+    .toSorted(([a = 0], [b = 0]) => a - b);
+  let total = 0;
+  let reached = -Infinity;
+  for (const [from = 0, to = 0] of waits) {
+    total += Math.max(0, to - Math.max(from, reached));
+    reached = Math.max(reached, to);
+  }
+  return total;
+}
+/**
+ * How long a Run has worked: an ended Run from its start to its end, less the
+ * time it waited for the owner; a running Run from its start, or from the
+ * answer that last continued it.
+ */
 export function duration(entry: Exchange) {
-  const seconds = Math.max(
+  const end = entry.endedAt ? Date.parse(entry.endedAt) : Date.now();
+  const lastAnswer = Math.max(
     0,
-    Math.floor(
-      ((entry.endedAt ? Date.parse(entry.endedAt) : Date.now()) - Date.parse(entry.startedAt)) /
-        1000,
+    ...(entry.approvals ?? []).map(({ answeredAt }) =>
+      answeredAt === undefined ? 0 : Date.parse(answeredAt),
     ),
   );
+  const worked = entry.endedAt
+    ? end - Date.parse(entry.startedAt) - waitedMs(entry, end)
+    : end - Math.max(Date.parse(entry.startedAt), lastAnswer);
+  const seconds = Math.max(0, Math.floor(worked / 1000));
   if (seconds < 60) {
     return seconds + 's';
   }
@@ -61,12 +97,15 @@ export function outcome(entry: Exchange) {
     case 'replying':
       return 'Replying, ' + duration(entry);
     case 'waiting':
-      return 'Waiting for you';
+      return 'Needs your approval';
     default:
       return 'Replied';
   }
 }
 export function Glyph({ entry }: { readonly entry: Exchange }) {
+  if (entry.status === 'waiting') {
+    return <StateGlyph list="waiting.approval" />;
+  }
   const state = activeState(entry);
   if (state) {
     return (
@@ -129,7 +168,7 @@ export function Status({
         : entry.status === 'completed'
           ? 'Last reply at ' + time
           : entry.status === 'waiting'
-            ? outcome(entry)
+            ? (phrase ?? 'Waiting for you')
             : 'Last ' + outcome(entry).toLowerCase() + ' at ' + time}
     </span>
   );

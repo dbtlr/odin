@@ -146,9 +146,9 @@ test('a Run that waits for the owner shows Waiting for you, never a failure, and
   expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull();
 });
 
-test('the status line and a list row say a waiting Run waits for the owner', () => {
+test('the status line says a waiting Run waits for the owner, and a list row names the slip’s kind', () => {
   const waiting = { ...entry, status: 'waiting' as const, endedAt: undefined };
   render(<Status entry={waiting} />);
   expect(screen.getByText('Waiting for you')).toBeTruthy();
-  expect(outcome(waiting)).toBe('Waiting for you');
+  expect(outcome(waiting)).toBe('Needs your approval');
 });

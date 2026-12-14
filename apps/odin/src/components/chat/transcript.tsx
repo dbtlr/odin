@@ -1,10 +1,14 @@
 import type { ToolCallLine, TranscriptEntry } from '@odin/core';
+import type { ReactNode } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible';
 import Markdown from 'react-markdown';
 import type { PageIdentity } from '../../server/agent-identity.ts';
 import { AgentAvatar } from '../agent-avatar.tsx';
 import { SendArrow } from './composer.tsx';
+import { ApprovalEntry } from './approval.tsx';
+import type { AnswerApproval } from './approval.tsx';
+import { Chevron } from './chevron.tsx';
 import { activeState, clock, duration, Glyph } from './status.tsx';
 
 interface ReplyProps {
@@ -13,22 +17,9 @@ interface ReplyProps {
   readonly again?: () => void;
   readonly pending?: boolean;
   readonly liveText?: string;
+  /** Answers one of the Run's Approvals. */
+  readonly answer?: AnswerApproval;
 }
-function Chevron() {
-  return (
-    <svg className="chevron" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        d="m3 6 5 5 5-5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.7"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 /** How long a tool ran: whole seconds or minutes, and "under 1s" for anything shorter. */
 function toolTime(ms: number) {
   if (ms < 1000) {
@@ -117,7 +108,40 @@ function Details({
   );
 }
 
-export function Reply({ entry, identity, again, pending, liveText }: ReplyProps) {
+function Prose({ text, live }: { readonly text: string; readonly live?: boolean }) {
+  return (
+    <div className="prose" data-live={!!live}>
+      <Markdown skipHtml disallowedElements={['img']}>
+        {text}
+      </Markdown>
+    </div>
+  );
+}
+
+/**
+ * What the Run said, with each Approval where the Run waited for it: after
+ * the replies that came before it was asked. Approvals asked together stack in
+ * call order. Only the text after the last of them can still be streaming.
+ * One that Stop retired is not among them: it folds above the stopped reply.
+ */
+function said(entry: TranscriptEntry, answer: AnswerApproval | undefined) {
+  const approvals = (entry.approvals ?? []).filter(({ state }) => state !== 'retired');
+  const parts: Array<ReactNode> = [];
+  let from = 0;
+  for (const at of new Set(approvals.map(({ afterReplies }) => afterReplies))) {
+    const text = entry.replies.slice(from, at).join('\n\n');
+    if (text) {
+      parts.push(<Prose key={'said-' + at} text={text} />);
+    }
+    for (const approval of approvals.filter(({ afterReplies }) => afterReplies === at)) {
+      parts.push(<ApprovalEntry key={approval.id} approval={approval} answer={answer} />);
+    }
+    from = at;
+  }
+  return { parts, rest: entry.replies.slice(from).join('\n\n') };
+}
+
+export function Reply({ entry, identity, again, pending, liveText, answer }: ReplyProps) {
   const active = liveText ? 'replying' : activeState(entry);
   const retry = again && (
     <Button
@@ -131,65 +155,74 @@ export function Reply({ entry, identity, again, pending, liveText }: ReplyProps)
     </Button>
   );
   if (entry.status === 'failed' || entry.status === 'cut-off') {
+    const ended = entry.status;
+    // A failed Run keeps no reply text, but the owner's answers stay on record.
     return (
-      <Collapsible key={again ? 'latest' : 'past'} className="failure" defaultOpen={!!again}>
-        <CollapsibleTrigger className="fold">
-          <Glyph entry={entry} />
-          {entry.status === 'failed' ? 'Reply failed' : 'Reply cut off by two restarts'} at{' '}
-          {clock(entry.endedAt ?? entry.startedAt)}
-          <Chevron />
-        </CollapsibleTrigger>
-        <CollapsiblePanel className="details">
-          <Details entry={entry} identity={identity} />
-          {retry}
-        </CollapsiblePanel>
-      </Collapsible>
-    );
-  }
-  const text = active ? (liveText ?? '') : entry.replies.join('\n\n');
-  const stopped = entry.status === 'stopped';
-  return (
-    <div className="reply">
-      <Collapsible>
-        <div className="byline">
-          <AgentAvatar identity={identity} size={22} />
-          {identity.name}
-          {active === 'thinking' && (
-            <span className="by-status">
-              <Glyph entry={entry} />
-              Thinking
-            </span>
-          )}
-          {/* The Approval slip is later work; until then the byline says the Run waits. */}
-          {!active && entry.status === 'waiting' && (
-            <span className="by-status">
-              <Glyph entry={entry} />
-              Waiting for you
-            </span>
-          )}
-          {!active && entry.status !== 'waiting' && (
-            <CollapsibleTrigger>
-              {stopped ? 'Stopped by you after ' : 'Replied in '}
-              {duration(entry)}
-              {entry.restartedAt && !stopped ? ', after a restart' : ''}
-              <Chevron />
-            </CollapsibleTrigger>
-          )}
-        </div>
-        {!active && entry.status !== 'waiting' && (
+      <>
+        {entry.approvals?.map((approval) => (
+          <ApprovalEntry key={approval.id} approval={approval} answer={answer} ended={ended} />
+        ))}
+        <Collapsible key={again ? 'latest' : 'past'} className="failure" defaultOpen={!!again}>
+          <CollapsibleTrigger className="fold">
+            <Glyph entry={entry} />
+            {entry.status === 'failed' ? 'Reply failed' : 'Reply cut off by two restarts'} at{' '}
+            {clock(entry.endedAt ?? entry.startedAt)}
+            <Chevron />
+          </CollapsibleTrigger>
           <CollapsiblePanel className="details">
             <Details entry={entry} identity={identity} />
+            {retry}
           </CollapsiblePanel>
-        )}
-      </Collapsible>
-      {(text || active === 'replying') && (
-        <div className="prose" data-live={active === 'replying'}>
-          <Markdown skipHtml disallowedElements={['img']}>
-            {text}
-          </Markdown>
-        </div>
-      )}
-      {stopped && retry}
-    </div>
+        </Collapsible>
+      </>
+    );
+  }
+  const { parts, rest } = said(entry, answer);
+  const text = active ? (liveText ?? '') : rest;
+  const stopped = entry.status === 'stopped';
+  // Slips that Stop retired unanswered fold above the stopped reply, in call order.
+  const retired = entry.approvals?.filter(({ state }) => state === 'retired') ?? [];
+  return (
+    <>
+      {retired.map((approval) => (
+        <ApprovalEntry key={approval.id} approval={approval} answer={answer} />
+      ))}
+      <div className="reply">
+        <Collapsible>
+          <div className="byline">
+            <AgentAvatar identity={identity} size={22} />
+            {identity.name}
+            {active === 'thinking' && (
+              <span className="by-status">
+                <Glyph entry={entry} />
+                Thinking
+              </span>
+            )}
+            {!active && entry.status === 'waiting' && (
+              <span className="by-status">
+                <Glyph entry={entry} />
+                Waiting for you
+              </span>
+            )}
+            {!active && entry.status !== 'waiting' && (
+              <CollapsibleTrigger>
+                {stopped ? 'Stopped by you after ' : 'Replied in '}
+                {duration(entry)}
+                {entry.restartedAt && !stopped ? ', after a restart' : ''}
+                <Chevron />
+              </CollapsibleTrigger>
+            )}
+          </div>
+          {!active && entry.status !== 'waiting' && (
+            <CollapsiblePanel className="details">
+              <Details entry={entry} identity={identity} />
+            </CollapsiblePanel>
+          )}
+        </Collapsible>
+        {parts}
+        {(text || active === 'replying') && <Prose text={text} live={active === 'replying'} />}
+        {stopped && retry}
+      </div>
+    </>
   );
 }

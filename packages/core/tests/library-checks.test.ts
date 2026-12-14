@@ -4,6 +4,7 @@
 // loop's shape; see the Changelog of docs/decisions/0011-loop-from-public-interfaces.md.
 import {
   chat,
+  maxIterations,
   readInterruptBinding,
   toolDefinition,
   validateInterruptResumeBatch,
@@ -206,6 +207,104 @@ test('check 1, what holds per tool: a chat() given tool calls and their results 
     type: 'RUN_FINISHED',
     metadata: { tanstack: { finishReason: 'stop' } },
   });
+});
+
+test('chat() takes a tool result in its input as the answer to a later call with the same id', async () => {
+  // Why Odin gives each tool call an id of its own: a model that reuses an id
+  // would otherwise be answered from history, inside the same chat().
+  const model = fakeText();
+  model.setResponses([
+    { toolCalls: [{ name: 'lookup', input: { word: 'thor' }, id: 'call-lookup' }] },
+    { text: 'Answered from the old result.' },
+  ]);
+
+  const chunks = await collect(
+    chat({
+      adapter: model,
+      messages: [
+        { role: 'user', content: 'Look it up.' },
+        {
+          role: 'assistant',
+          content: null,
+          toolCalls: [
+            {
+              id: 'call-lookup',
+              type: 'function',
+              function: { name: 'lookup', arguments: '{"word":"odin"}' },
+            },
+          ],
+        },
+        { role: 'tool', toolCallId: 'call-lookup', content: '{"found":"odin"}' },
+        { role: 'assistant', content: 'Found it.' },
+        { role: 'user', content: 'Now look up thor.' },
+      ],
+      threadId: 't1',
+      tools: [lookupDefinition],
+    }),
+  );
+
+  expect(model.state.callCount).toBe(2);
+  expect(results(chunks)).toEqual([{ id: 'call-lookup', content: '{"found":"odin"}' }]);
+  expect(chunks.filter((chunk) => chunk.type === 'RUN_FINISHED')).toHaveLength(2);
+});
+
+/**
+ * One chat() limited to one model turn, as Odin's Model call is (run.ts), in
+ * which the model makes `toolCall`. Answers the requests the model received and
+ * the chunks after the turn's RUN_FINISHED.
+ */
+async function oneTurnOf(
+  toolCall: { name: string; input: unknown; id: string },
+  messages: Parameters<typeof chat>[0]['messages'],
+) {
+  const model = fakeText();
+  model.setResponses([{ toolCalls: [toolCall] }, { text: 'A second turn.' }]);
+  const chunks = await collect(
+    chat({
+      adapter: model,
+      messages,
+      threadId: 't1',
+      tools: [lookupDefinition],
+      agentLoopStrategy: maxIterations(1),
+    }),
+  );
+  const finished = chunks.findIndex((chunk) => chunk.type === 'RUN_FINISHED');
+  return { requests: model.state.callCount, after: chunks.slice(finished + 1) };
+}
+
+test('with one model turn allowed, chat() makes no second model request after it answers a tool call itself', async () => {
+  // What follows the turn's RUN_FINISHED is the library's own answer to a call
+  // and a closing RUN_FINISHED that says the loop stopped, never a second turn.
+
+  // A call to a tool chat() was not offered.
+  const unknown = await oneTurnOf({ name: 'forget', input: {}, id: 'call-1' }, [
+    { role: 'user', content: 'Forget it.' },
+  ]);
+  // A call whose id a tool result in the input already has.
+  const reused = await oneTurnOf({ name: 'lookup', input: { word: 'thor' }, id: 'call-lookup' }, [
+    { role: 'user', content: 'Look it up.' },
+    {
+      role: 'assistant',
+      content: null,
+      toolCalls: [
+        {
+          id: 'call-lookup',
+          type: 'function',
+          function: { name: 'lookup', arguments: '{"word":"odin"}' },
+        },
+      ],
+    },
+    { role: 'tool', toolCallId: 'call-lookup', content: '{"found":"odin"}' },
+    { role: 'user', content: 'Now look up thor.' },
+  ]);
+
+  for (const { requests, after } of [unknown, reused]) {
+    expect(requests).toBe(1);
+    expect(after).toMatchObject([
+      { type: 'TOOL_CALL_RESULT' },
+      { type: 'RUN_FINISHED', metadata: { tanstack: { loopStopped: true } } },
+    ]);
+  }
 });
 
 // Check 2: a multi-turn chat() gives a reliable signal that each model turn

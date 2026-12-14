@@ -9,6 +9,8 @@ import type { ThreadStore } from '../src/thread-store/store.ts';
 
 export { agent, inForce, modelSelection, openTurn, owner } from './fixtures/store-commands.ts';
 
+export { toolCallIds } from './fixtures/test-tools.ts';
+
 /**
  * Gives each test of the calling file its own Thread store file, and returns a
  * function that opens the store on it, runs a program, and closes the store.

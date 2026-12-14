@@ -1888,9 +1888,14 @@ test('a Run in one Thread finds what was said in another with the search tool, a
   const view = await readStore(
     Effect.flatMap(ThreadStore, (store) => store.chatView('Odin', 'thread-ferry-b')),
   );
+  // The call carries the id Odin gave it, never the model's.
+  const odinId = view.transcript.at(-1)?.toolCalls[0]?.id;
+  expect(odinId).toMatch(/^call_[0-9a-f]{24}$/);
   expect(view.transcript.at(-1)?.toolCalls).toMatchObject([
-    { id: 'call-ferry', name: 'search_history', outcome: 'returned' },
+    { id: odinId, name: 'search_history', outcome: 'returned' },
   ]);
+  expect(modelRequests.at(-1)?.raw).toContain(`"tool_call_id":"${odinId}"`);
+  expect(modelRequests.at(-1)?.raw).not.toContain('call-ferry');
   // The Policy decided the call before it started, under the default rows: a read runs.
   const log = await readStore(Effect.flatMap(ThreadStore, (store) => store.events));
   const decisions = log.flatMap(({ event }) =>
@@ -1898,7 +1903,7 @@ test('a Run in one Thread finds what was said in another with the search tool, a
   );
   expect(decisions).toMatchObject([
     {
-      toolCallId: 'call-ferry',
+      toolCallId: odinId,
       toolClass: 'read',
       outcome: 'allow',
       rule: { source: 'default', row: 'owner-read' },

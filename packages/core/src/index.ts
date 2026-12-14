@@ -100,3 +100,10 @@ export type {
   TranscriptEntry,
 } from './thread-store/chat-view.ts';
 export type { AgentSection } from './thread-store/events.ts';
+// A Run that waits for the owner (ADR-0010).
+export { answerApproval } from './thread-store/approvals.ts';
+export { runWaitingNotice } from './thread-store/record-run.ts';
+export { runInProgress, type ApprovalState } from './thread-store/decider.ts';
+export type { ApprovalAnswer, ApprovalReason } from './thread-store/events.ts';
+export type { Approval } from './thread-store/store.ts';
+export type { ExchangeApproval } from './thread-store/chat-view.ts';

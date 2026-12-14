@@ -10,6 +10,7 @@ import type { ChatView } from './chat-view.ts';
 import { decide } from './decider.ts';
 import type {
   AgentRecord,
+  ApprovalState,
   AttachmentInput,
   Command,
   CommandRejected,
@@ -22,6 +23,7 @@ import type {
   Topic,
 } from './decider.ts';
 import {
+  ApprovalReason,
   decodeStoredEvent,
   encodeEventPayload,
   InputContent,
@@ -33,7 +35,7 @@ import {
   streamIdOf,
   ToolClass,
 } from './events.ts';
-import type { OdinEvent, StoredEvent } from './events.ts';
+import type { ApprovalText, OdinEvent, StoredEvent } from './events.ts';
 import { makeHistoryPages, titleOfThread } from './history-pages.ts';
 import type { ThreadHistory, ThreadListing } from './history-pages.ts';
 import { makeHistorySearch } from './history-search.ts';
@@ -60,6 +62,23 @@ export interface ThreadMessage {
   readonly toolCalls: ReadonlyArray<RequestedToolCall>;
   /** For a `tool` message, the tool call it is the result of. */
   readonly toolCallId: string | null;
+}
+
+/**
+ * An Approval as the store holds it: the tool call it is for, what the owner
+ * is asked, why, and where it stands.
+ */
+export interface Approval {
+  readonly id: string;
+  readonly threadId: string;
+  readonly runId: string;
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly text: ApprovalText;
+  readonly why: ApprovalReason;
+  /** When the Approval was requested, as an ISO time. */
+  readonly requestedAt: string;
+  readonly state: ApprovalState;
 }
 
 /** What filing a Thread takes: the title it shows, its Topic, and the Agent's Topics. */
@@ -96,6 +115,10 @@ export class ThreadStore extends Context.Service<
     readonly run: (id: string) => Effect.Effect<Option.Option<RunRecord>, StoreError>;
     /** The Thread's Run that is `running`, if it has one. */
     readonly runningRun: (threadId: string) => Effect.Effect<Option.Option<RunRecord>, StoreError>;
+    /** The Approvals of a Thread's Runs, in the order they were requested. */
+    readonly approvals: (threadId: string) => Effect.Effect<ReadonlyArray<Approval>, StoreError>;
+    /** One Approval by its id. */
+    readonly approval: (id: string) => Effect.Effect<Option.Option<Approval>, StoreError>;
     /** Every Run that is `running`, on any Thread. */
     readonly runningRuns: Effect.Effect<ReadonlyArray<RunRecord>, StoreError>;
     /** One attachment's bytes by content id, when the store holds them. */
@@ -255,7 +278,7 @@ const RunRow = Schema.Struct({
   id: Schema.String,
   thread_id: Schema.String,
   input_id: Schema.String,
-  status: Schema.Literals(['running', 'completed', 'stopped', 'failed']),
+  status: Schema.Literals(['running', 'waiting', 'completed', 'stopped', 'failed']),
   live_output: Schema.String,
   last_step: Schema.Number,
   last_reply_step: Schema.Number,
@@ -285,10 +308,86 @@ const ToolCallRow = Schema.Struct({
   decision: Schema.NullOr(PolicyOutcome),
   started: Schema.Number,
   ended: Schema.Number,
+  approvalId: Schema.NullOr(Schema.String),
+  approvalState: Schema.NullOr(Schema.Literals(['waiting', 'approved', 'declined', 'retired'])),
+  requestedAt: Schema.NullOr(Schema.String),
+  answeredAt: Schema.NullOr(Schema.String),
+  waitedMs: Schema.NullOr(Schema.Number),
 });
-function toToolCallRecord(row: typeof ToolCallRow.Type): ToolCallRecord {
-  return { ...row, started: row.started === 1, ended: row.ended === 1 };
+function toToolCallRecord({
+  approvalId,
+  approvalState,
+  requestedAt,
+  answeredAt,
+  waitedMs,
+  ...row
+}: typeof ToolCallRow.Type): ToolCallRecord {
+  return {
+    ...row,
+    started: row.started === 1,
+    ended: row.ended === 1,
+    approval:
+      approvalId === null || approvalState === null || requestedAt === null
+        ? null
+        : {
+            id: approvalId,
+            runId: row.runId,
+            toolCallId: row.id,
+            requestedAt,
+            state: approvalStateOf(approvalState, answeredAt, waitedMs),
+          },
+  };
 }
+/** An Approval's state from its row: `answered_at` and `waited_ms` are set once it is answered. */
+function approvalStateOf(
+  state: 'waiting' | 'approved' | 'declined' | 'retired',
+  answeredAt: string | null,
+  waitedMs: number | null,
+): ApprovalState {
+  switch (state) {
+    case 'waiting':
+    case 'retired':
+      return { kind: state };
+    case 'approved':
+    case 'declined':
+      return {
+        kind: 'answered',
+        answer: state,
+        answeredAt: answeredAt ?? '',
+        waitedMs: waitedMs ?? 0,
+      };
+    default: {
+      const _exhaustive: never = state;
+      return _exhaustive;
+    }
+  }
+}
+const ApprovalRow = Schema.Struct({
+  id: Schema.String,
+  threadId: Schema.String,
+  runId: Schema.String,
+  toolCallId: Schema.String,
+  toolName: Schema.String,
+  request: Schema.String,
+  approve: Schema.String,
+  deny: Schema.String,
+  why: Schema.fromJsonString(ApprovalReason),
+  requestedAt: Schema.String,
+  state: Schema.Literals(['waiting', 'approved', 'declined', 'retired']),
+  answeredAt: Schema.NullOr(Schema.String),
+  waitedMs: Schema.NullOr(Schema.Number),
+});
+function toApproval(row: typeof ApprovalRow.Type): Approval {
+  const { request, approve, deny, state, answeredAt, waitedMs, ...rest } = row;
+  return {
+    ...rest,
+    text: { request, approve, deny },
+    state: approvalStateOf(state, answeredAt, waitedMs),
+  };
+}
+const approvalColumns = `id, thread_id AS threadId, run_id AS runId, tool_call_id AS toolCallId,
+  tool_name AS toolName, request, approve, deny, why, requested_at AS requestedAt, state,
+  answered_at AS answeredAt, waited_ms AS waitedMs`;
 const RequestedToolCalls = Schema.Array(RequestedToolCall);
 const encodeToolCalls = Schema.encodeSync(Schema.fromJsonString(RequestedToolCalls));
 const AttachmentRefs = Schema.Array(
@@ -329,6 +428,7 @@ const StreamVersionRow = Schema.Struct({ version: Schema.Number });
 const encodePrincipal = Schema.encodeSync(Schema.fromJsonString(Principal));
 const encodePolicyRule = Schema.encodeSync(Schema.fromJsonString(PolicyRuleRef));
 const encodePolicyTable = Schema.encodeSync(Schema.fromJsonString(PolicyTable));
+const encodeApprovalReason = Schema.encodeSync(Schema.fromJsonString(ApprovalReason));
 const PolicyTableIdRow = Schema.Struct({ id: Schema.String });
 const encodeInputContent = Schema.encodeSync(Schema.fromJsonString(InputContent));
 const encodeModel = Schema.encodeSync(AgentRow.fields.model);
@@ -397,6 +497,26 @@ export const makeThreadStore = Effect.gen(function* () {
       Option.map(toRunRecord),
     );
 
+  /** The Thread's Run that has not ended, running or waiting, if it has one. */
+  const inProgressRun = (threadId: string) =>
+    Effect.map(
+      first(
+        RunRow,
+        sql`SELECT ${sql.literal(runColumns)} FROM runs WHERE thread_id = ${threadId} AND status IN ('running', 'waiting')`,
+      ),
+      Option.map(toRunRecord),
+    );
+
+  /** The Run an Approval belongs to, if the Approval exists. */
+  const approvalRunId = (approvalId: string) =>
+    Effect.map(
+      first(
+        Schema.Struct({ runId: Schema.String }),
+        sql`SELECT run_id AS runId FROM approvals WHERE id = ${approvalId}`,
+      ),
+      Option.map((row) => row.runId),
+    );
+
   const runningRuns = Effect.map(
     rows(RunRow, sql`SELECT ${sql.literal(runColumns)} FROM runs WHERE status = 'running'`),
     (found) => found.map(toRunRecord),
@@ -413,10 +533,15 @@ export const makeThreadStore = Effect.gen(function* () {
       rows(
         ToolCallRow,
         sql`
-          SELECT id, run_id AS runId, name, arguments, reply_step AS replyStep, tool_class AS toolClass,
-            policy_outcome AS decision, started_step IS NOT NULL AS started, ended_step IS NOT NULL AS ended
-          FROM tool_calls WHERE run_id = ${runId} ${open ? sql`AND ended_step IS NULL` : sql``}
-          ORDER BY reply_step, position
+          SELECT c.id, c.run_id AS runId, c.name, c.arguments, c.reply_step AS replyStep,
+            c.tool_class AS toolClass, c.policy_outcome AS decision,
+            c.started_step IS NOT NULL AS started, c.ended_step IS NOT NULL AS ended,
+            a.id AS approvalId, a.state AS approvalState, a.requested_at AS requestedAt,
+            a.answered_at AS answeredAt, a.waited_ms AS waitedMs
+          FROM tool_calls c
+          LEFT JOIN approvals a ON a.run_id = c.run_id AND a.tool_call_id = c.id
+          WHERE c.run_id = ${runId} ${open ? sql`AND c.ended_step IS NULL` : sql``}
+          ORDER BY c.reply_step, c.position
         `,
       ),
       (found) => found.map(toToolCallRecord),
@@ -441,15 +566,21 @@ export const makeThreadStore = Effect.gen(function* () {
               : undefined;
       const threadId = 'threadId' in command ? command.threadId : undefined;
       const inputId = 'inputId' in command ? command.inputId : undefined;
-      const runId = 'runId' in command ? command.runId : undefined;
+      // Answer Approval names the Approval; it is decided against the Approval's Run.
+      const runId =
+        'runId' in command
+          ? command.runId
+          : command._tag === 'AnswerApproval'
+            ? Option.getOrUndefined(yield* approvalRunId(command.approvalId))
+            : undefined;
       const [agentRecord, threadRecord, inputRecord, runRecord, threadRunning] = yield* Effect.all([
         agentName === undefined ? Effect.succeedNone : agent(agentName),
         threadId === undefined ? Effect.succeedNone : thread(threadId),
         inputId === undefined ? Effect.succeedNone : input(inputId),
         runId === undefined ? Effect.succeedNone : run(runId),
-        // Start Run and Settle Thread are rejected while the Thread has a Run running.
+        // Start Run and Settle Thread are rejected while the Thread has a Run running or waiting.
         command._tag === 'StartRun' || command._tag === 'SettleThread'
-          ? runningRun(command.threadId)
+          ? inProgressRun(command.threadId)
           : Effect.succeedNone,
       ]);
       const runs = new Map(keyed(runRecord, (record) => record.id));
@@ -613,10 +744,36 @@ export const makeThreadStore = Effect.gen(function* () {
           sql`UPDATE inputs SET run_id = ${event.runId} WHERE id = ${event.inputId}`,
         ]).pipe(Effect.asVoid);
       case 'RunContinued':
+        // Only a restart counts toward the bound of two attempts per step.
+        return event.cause === 'restart'
+          ? sql`
+              UPDATE runs SET live_output = ${event.liveOutputId}, continued_at_step = ${event.step}
+              WHERE id = ${event.runId}
+            `.pipe(Effect.asVoid)
+          : sql`
+              UPDATE runs SET live_output = ${event.liveOutputId}, status = 'running'
+              WHERE id = ${event.runId}
+            `.pipe(Effect.asVoid);
+      case 'ApprovalRequested':
         return sql`
-          UPDATE runs SET live_output = ${event.liveOutputId}, continued_at_step = ${event.step}
-          WHERE id = ${event.runId}
+          INSERT INTO approvals (id, thread_id, run_id, tool_call_id, tool_name, request, approve, deny, why, requested_at, sequence, state)
+          VALUES (${event.approvalId}, ${event.threadId}, ${event.runId}, ${event.toolCallId}, ${event.toolName},
+            ${event.text.request}, ${event.text.approve}, ${event.text.deny}, ${encodeApprovalReason(event.why)},
+            ${recordedAt}, ${sequence}, 'waiting')
         `.pipe(Effect.asVoid);
+      case 'RunWaiting':
+        return sql`UPDATE runs SET status = 'waiting' WHERE id = ${event.runId}`.pipe(
+          Effect.asVoid,
+        );
+      case 'ApprovalAnswered':
+        return Effect.all([
+          sql`
+            UPDATE approvals SET state = ${event.answer}, answered_by = ${encodePrincipal(event.principal)},
+              answered_at = ${recordedAt}, waited_ms = ${event.waitedMs}
+            WHERE id = ${event.approvalId}
+          `,
+          sql`UPDATE runs SET last_step = MAX(last_step, ${event.step}) WHERE id = ${event.runId}`,
+        ]).pipe(Effect.asVoid);
       case 'AssistantMessageRecorded':
         return Effect.all([
           sql`
@@ -671,23 +828,34 @@ export const makeThreadStore = Effect.gen(function* () {
           sql`UPDATE runs SET last_step = MAX(last_step, ${event.step}) WHERE id = ${event.runId}`,
         ]).pipe(Effect.asVoid);
       case 'RunCompleted':
-        return sql`UPDATE runs SET status = 'completed' WHERE id = ${event.runId}`.pipe(
-          Effect.asVoid,
+        return Effect.andThen(
+          sql`UPDATE runs SET status = 'completed' WHERE id = ${event.runId}`,
+          retireApprovals(event.runId),
         );
       case 'RunStopped':
-        return sql`UPDATE runs SET status = 'stopped' WHERE id = ${event.runId}`.pipe(
-          Effect.asVoid,
+        return Effect.andThen(
+          sql`UPDATE runs SET status = 'stopped' WHERE id = ${event.runId}`,
+          retireApprovals(event.runId),
         );
       case 'RunFailed':
-        return sql`
-          UPDATE runs SET status = 'failed', failure_reason = ${event.reason} WHERE id = ${event.runId}
-        `.pipe(Effect.asVoid);
+        return Effect.andThen(
+          sql`
+            UPDATE runs SET status = 'failed', failure_reason = ${event.reason} WHERE id = ${event.runId}
+          `,
+          retireApprovals(event.runId),
+        );
       default: {
         const _exhaustive: never = event;
         return _exhaustive;
       }
     }
   };
+
+  /** A Run that ends retires the Approvals it still waits on, unanswered. */
+  const retireApprovals = (runId: string) =>
+    sql`UPDATE approvals SET state = 'retired' WHERE run_id = ${runId} AND state = 'waiting'`.pipe(
+      Effect.asVoid,
+    );
 
   /** Appends one event to the log with its envelope, then projects it. */
   const append = (event: OdinEvent): Effect.Effect<StoredEvent, StoreError> =>
@@ -897,6 +1065,7 @@ export const makeThreadStore = Effect.gen(function* () {
         yield* sql`DELETE FROM context_pointers`;
         yield* sql`DELETE FROM tool_calls`;
         yield* sql`DELETE FROM policy_tables`;
+        yield* sql`DELETE FROM approvals`;
         yield* historySearch.clear;
         const log = yield* events;
         yield* Effect.forEach(log, project, { discard: true });
@@ -920,6 +1089,22 @@ export const makeThreadStore = Effect.gen(function* () {
     run,
     runningRun,
     runningRuns,
+    approvals: (threadId) =>
+      Effect.map(
+        rows(
+          ApprovalRow,
+          sql`SELECT ${sql.literal(approvalColumns)} FROM approvals WHERE thread_id = ${threadId} ORDER BY sequence`,
+        ),
+        (found) => found.map(toApproval),
+      ),
+    approval: (id) =>
+      Effect.map(
+        first(
+          ApprovalRow,
+          sql`SELECT ${sql.literal(approvalColumns)} FROM approvals WHERE id = ${id}`,
+        ),
+        Option.map(toApproval),
+      ),
     attachmentContent: (id) =>
       first(
         ContentRow,

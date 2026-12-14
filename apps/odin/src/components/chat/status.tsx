@@ -60,6 +60,8 @@ export function outcome(entry: Exchange) {
       return 'Thinking, ' + duration(entry);
     case 'replying':
       return 'Replying, ' + duration(entry);
+    case 'waiting':
+      return 'Waiting for you';
     default:
       return 'Replied';
   }
@@ -126,7 +128,9 @@ export function Status({
         ? (phrase ?? (live === 'thinking' ? 'Thinking…' : 'Replying…'))
         : entry.status === 'completed'
           ? 'Last reply at ' + time
-          : 'Last ' + outcome(entry).toLowerCase() + ' at ' + time}
+          : entry.status === 'waiting'
+            ? outcome(entry)
+            : 'Last ' + outcome(entry).toLowerCase() + ' at ' + time}
     </span>
   );
 }

@@ -20,6 +20,8 @@ const unusedStore = {
   run: () => Effect.die('unused'),
   runningRun: () => Effect.die('unused'),
   runningRuns: Effect.die('unused'),
+  approvals: () => Effect.die('unused'),
+  approval: () => Effect.die('unused'),
   threadMessages: () => Effect.die('unused'),
   contextMessages: () => Effect.die('unused'),
   contextPointer: () => Effect.die('unused'),

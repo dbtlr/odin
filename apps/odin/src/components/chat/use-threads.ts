@@ -21,7 +21,15 @@ const exchange = {
   restartedAt: Schema.optional(Schema.String),
   endedAt: Schema.optional(Schema.String),
   reason: Schema.optional(Schema.String),
-  status: Schema.Literals(['thinking', 'replying', 'completed', 'stopped', 'failed', 'cut-off']),
+  status: Schema.Literals([
+    'thinking',
+    'replying',
+    'waiting',
+    'completed',
+    'stopped',
+    'failed',
+    'cut-off',
+  ]),
 };
 const decodeView = Schema.decodeUnknownSync(
   Schema.Struct({

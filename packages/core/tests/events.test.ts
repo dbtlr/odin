@@ -174,6 +174,44 @@ const storedSamples: ReadonlyArray<{
     type: 'RunContinued',
     version: 1,
     payload: `{"_tag":"RunContinued","threadId":"t1","runId":"r1","step":0,"liveOutputId":"o2","inForce":${inForceJson}}`,
+    // Before a Run could wait, only a restart continued one.
+    decoded: {
+      _tag: 'RunContinued',
+      threadId: 't1',
+      runId: 'r1',
+      step: 0,
+      liveOutputId: 'o2',
+      inForce: JSON.parse(inForceJson),
+      cause: 'restart',
+    },
+  },
+  {
+    type: 'RunContinued',
+    version: 2,
+    payload: `{"_tag":"RunContinued","threadId":"t1","runId":"r1","step":4,"liveOutputId":"o3","inForce":${inForceJson},"cause":"answer"}`,
+  },
+  {
+    type: 'ApprovalRequested',
+    version: 1,
+    payload:
+      '{"_tag":"ApprovalRequested","threadId":"t1","runId":"r1","approvalId":"a1","toolCallId":"call-1","toolName":"send_note","text":{"request":"Send the note “hi”?","approve":"Send it","deny":"Don’t send it"},"why":{"source":"policy","rule":{"source":"file","rule":1},"raisedForUnreadableRule":false}}',
+  },
+  {
+    type: 'ApprovalRequested',
+    version: 1,
+    payload:
+      '{"_tag":"ApprovalRequested","threadId":"t1","runId":"r1","approvalId":"a2","toolCallId":"call-2","toolName":"send_note","text":{"request":"Send the note “bye”?","approve":"Send it","deny":"Don’t send it"},"why":{"source":"judge","reason":"The note names a stranger."}}',
+  },
+  {
+    type: 'RunWaiting',
+    version: 1,
+    payload: '{"_tag":"RunWaiting","threadId":"t1","runId":"r1"}',
+  },
+  {
+    type: 'ApprovalAnswered',
+    version: 1,
+    payload:
+      '{"_tag":"ApprovalAnswered","threadId":"t1","runId":"r1","step":4,"approvalId":"a1","toolCallId":"call-1","answer":"approved","principal":{"kind":"owner"},"waitedMs":4200}',
   },
   {
     type: 'RunCompleted',

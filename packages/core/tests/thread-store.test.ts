@@ -253,6 +253,7 @@ test('the list and transcript agree on a retry cut off twice and only show this 
       threadId: 't1',
       topicId: null,
       pinned: false,
+      settledAt: null,
       title: 'Hello?',
       titleFromAttachment: false,
       activityAt: expect.any(String),

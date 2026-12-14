@@ -45,6 +45,75 @@
   background: var(--color-list);
   padding-top: 10px;
   overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+.chat aside > * {
+  flex-shrink: 0;
+}
+/* The settled note and the Settled entry stay at the foot of the list's region. */
+.list-foot {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  background: var(--color-list);
+  padding-bottom: 6px;
+}
+.settled-note,
+.settled-entry {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 var(--side);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.settled-note span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settled-note span:nth-child(2) {
+  flex: none;
+  white-space: pre;
+}
+.chat .settled-note .undo {
+  flex: none;
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--color-action);
+  font-weight: 600;
+}
+.chat .list-foot .notice {
+  margin: 0 var(--side) 8px;
+}
+.settled-entry {
+  gap: 6px;
+  color: var(--color-ink-muted);
+  font-weight: 500;
+}
+.settled-entry span + span,
+.settled-title small {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.settled-entry svg {
+  margin: 0 -3px 0 auto;
+}
+.chat .settled-title {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 12px var(--side) 0;
+  height: 46px;
+  margin-bottom: 8px;
+}
+.settled-title small {
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.chat .settled-title + section {
+  padding-top: 18px;
 }
 .topbar,
 .row-label,
@@ -198,7 +267,7 @@
 }
 .chat header,
 .welcome,
-.pinned > div {
+.pinned-header {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -252,7 +321,7 @@
   justify-content: center;
   pointer-events: none;
 }
-.pinned > div {
+.pinned-header {
   padding-top: 27px;
   min-width: 0;
   max-width: 600px;
@@ -491,7 +560,7 @@
 .dots i:last-child {
   animation-delay: 0.3s;
 }
-.page[data-live='true'] :is(header, .pinned > div) > :first-child {
+.page[data-live='true'] :is(header, .pinned-header) > :first-child {
   animation: breathe 2.5s ease-in-out infinite;
 }
 @keyframes pulse {
@@ -518,7 +587,7 @@
   .chat *:after {
     animation: none !important;
   }
-  .page[data-live='true'] :is(header, .pinned > div) > :first-child {
+  .page[data-live='true'] :is(header, .pinned-header) > :first-child {
     box-shadow: 0 0 14px 4px var(--color-halo);
   }
 }
@@ -559,7 +628,8 @@
   .chat section {
     padding-top: 24px;
   }
-  .row-label {
+  .row-label,
+  .chat .settled-title {
     font-size: var(--text-lg);
   }
   .chat :is(header, .welcome) h1 {
@@ -581,7 +651,7 @@
     padding-inline: 6px;
     background: var(--color-column);
   }
-  .pinned > div {
+  .pinned-header {
     padding-top: 8px;
   }
   .pinned strong {

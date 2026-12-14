@@ -101,6 +101,9 @@ const ThreadPinSet = Schema.TaggedStruct('ThreadPinSet', {
   pinned: Schema.Boolean,
 });
 
+const ThreadSettled = Schema.TaggedStruct('ThreadSettled', { threadId: Schema.String });
+const ThreadReturned = Schema.TaggedStruct('ThreadReturned', { threadId: Schema.String });
+
 const TopicRemoved = Schema.TaggedStruct('TopicRemoved', {
   agentId: Schema.String,
   topicId: Schema.String,
@@ -170,6 +173,8 @@ export const OdinEvent = Schema.Union([
   TopicCreated,
   ThreadMoved,
   ThreadPinSet,
+  ThreadSettled,
+  ThreadReturned,
   TopicRemoved,
   TopicRenamed,
   ThreadOpened,
@@ -190,6 +195,8 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   TopicCreated: 1,
   ThreadMoved: 1,
   ThreadPinSet: 1,
+  ThreadSettled: 1,
+  ThreadReturned: 1,
   TopicRemoved: 1,
   TopicRenamed: 1,
   ThreadOpened: 1,

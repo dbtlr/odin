@@ -37,7 +37,16 @@ const storedSamples: ReadonlyArray<{
     version: 1,
     payload: '{"_tag":"ThreadPinSet","threadId":"t1","pinned":true}',
   },
-
+  {
+    type: 'ThreadSettled',
+    version: 1,
+    payload: '{"_tag":"ThreadSettled","threadId":"t1"}',
+  },
+  {
+    type: 'ThreadReturned',
+    version: 1,
+    payload: '{"_tag":"ThreadReturned","threadId":"t1"}',
+  },
   {
     type: 'AgentSectionSaved',
     version: 1,

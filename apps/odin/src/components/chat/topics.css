@@ -99,6 +99,7 @@
   margin-left: 0;
 }
 .topic-popup {
+  pointer-events: auto;
   color: var(--color-ink);
   background: var(--color-column);
   font: 400 var(--text-base)/1.5 var(--font-ui);
@@ -196,6 +197,27 @@
 .topic-choice svg:last-child:not(:first-child) {
   margin-left: auto;
   color: var(--color-action);
+}
+/* Settle Thread while a Run runs: off, with its reason under the label. */
+.topic-popup .settle-item[data-off='true'] {
+  align-items: flex-start;
+  padding: 10px 0 8px;
+  color: var(--color-ink-muted);
+  font-weight: 400;
+  cursor: default;
+}
+.topic-popup .settle-item span {
+  display: flex;
+  flex-direction: column;
+  white-space: normal;
+}
+.settle-item[data-off='true'] svg {
+  margin-top: 2px;
+}
+.topic-popup .settle-item small {
+  margin-left: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
 }
 .topic-choice small {
   font-size: var(--text-sm);

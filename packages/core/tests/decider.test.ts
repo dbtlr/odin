@@ -239,6 +239,78 @@ describe('Start Run', () => {
   });
 });
 
+const settledState = (state: DecisionState = stateWith()): DecisionState => ({
+  ...state,
+  filing: { ...state.filing, settledAt: '2026-01-01T00:00:00.000Z' },
+});
+const settle: Command = { _tag: 'SettleThread', agentId: 'Odin', threadId: 't1' };
+const returnThread: Command = { _tag: 'ReturnThread', agentId: 'Odin', threadId: 't1' };
+
+describe('Settle Thread', () => {
+  test('settles a Thread in the list', () => {
+    expect(events(stateWith(), settle)).toEqual([{ _tag: 'ThreadSettled', threadId: 't1' }]);
+  });
+
+  test('settles a Thread whose last Run has ended', () => {
+    const state = stateWith({ run: { ...running, status: 'failed' } });
+    expect(events(state, settle)).toEqual([{ _tag: 'ThreadSettled', threadId: 't1' }]);
+  });
+
+  test('records nothing for a settled Thread', () => {
+    expect(events(settledState(), settle)).toEqual([]);
+  });
+
+  test('rejects a Thread that is foreign or missing', () => {
+    expect(rejection(stateWith(), { ...settle, agentId: 'Other' })).toBe('ThreadNotFound');
+    expect(rejection(stateWith(), { ...settle, threadId: 't9' })).toBe('ThreadNotFound');
+  });
+
+  test('rejects a Thread with a Run that is running', () => {
+    const result = decide(stateWith({ run: running }), settle);
+    if (Result.isSuccess(result)) {
+      throw new Error('Expected a rejection');
+    }
+    expect(result.failure.rule).toBe('ThreadRunning');
+    expect(result.failure.message).toBe(
+      'This Thread has a reply in progress. Settle it when the reply finishes.',
+    );
+  });
+});
+
+describe('Return Thread', () => {
+  test('returns a settled Thread', () => {
+    expect(events(settledState(), returnThread)).toEqual([
+      { _tag: 'ThreadReturned', threadId: 't1' },
+    ]);
+  });
+
+  test('records nothing for a Thread in the list', () => {
+    expect(events(stateWith(), returnThread)).toEqual([]);
+  });
+
+  test('rejects a Thread that is foreign or missing', () => {
+    expect(rejection(settledState(), { ...returnThread, agentId: 'Other' })).toBe('ThreadNotFound');
+  });
+});
+
+describe('a settled Thread', () => {
+  test('is returned by a new Input', () => {
+    expect(events(settledState(), receive('i2')).map((event) => event._tag)).toEqual([
+      'InputReceived',
+      'ThreadReturned',
+    ]);
+  });
+
+  test('refuses to start a Run', () => {
+    const result = decide(settledState(), start());
+    if (Result.isSuccess(result)) {
+      throw new Error('Expected a rejection');
+    }
+    expect(result.failure.rule).toBe('ThreadSettled');
+    expect(result.failure.message).toBe('This Thread is settled. Return it before starting a Run.');
+  });
+});
+
 describe('a running Run', () => {
   const record: Command = {
     _tag: 'RecordAssistantMessage',

@@ -11,6 +11,8 @@ export const FilingEdit = Schema.Union([
     threadId: Schema.NonEmptyString,
     pinned: Schema.Boolean,
   }),
+  Schema.Struct({ action: Schema.Literal('settle'), threadId: Schema.NonEmptyString }),
+  Schema.Struct({ action: Schema.Literal('return'), threadId: Schema.NonEmptyString }),
   Schema.Struct({
     action: Schema.Literal('move'),
     threadId: Schema.NonEmptyString,

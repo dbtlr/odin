@@ -50,6 +50,7 @@ function snapshot() {
       {
         threadId: 'one',
         pinned: false,
+        settledAt: null,
         topicId: null,
         title: stored[0].name,
         titleFromAttachment: true,

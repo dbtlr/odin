@@ -310,24 +310,39 @@ The top bar is 56px tall. It holds the Agent's avatar at 24px, with no halo, and
 
 ### Groups
 
-| Group     | Holds                                                                                        | Surface                                                                                                                          | Heading     |
-| --------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| Needs you | Threads with a waiting slip, and Threads whose last Run failed, was cut off, or was stopped. | One band on `slip` across the list's full width: flat, with no radius, shadow, or edge. It is the only tinted block in the list. | "Needs you" |
-| Working   | Threads that are thinking or replying.                                                       | `list`                                                                                                                           | "Working"   |
-| Pinned    | Pinned Threads outside Needs you and Working that have not settled.                          | `list`                                                                                                                           | "Pinned"    |
-| Earlier   | Every other Thread that has not settled.                                                     | `list`                                                                                                                           | "Earlier"   |
+| Group     | Holds                                                                                                               | Surface                                                                                                                          | Heading     |
+| --------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Needs you | Threads that have not settled and either have a waiting slip or whose last Run failed, was cut off, or was stopped. | One band on `slip` across the list's full width: flat, with no radius, shadow, or edge. It is the only tinted block in the list. | "Needs you" |
+| Working   | Threads that are thinking or replying.                                                                              | `list`                                                                                                                           | "Working"   |
+| Pinned    | Pinned Threads outside Needs you and Working that have not settled.                                                 | `list`                                                                                                                           | "Pinned"    |
+| Earlier   | Every other Thread that has not settled.                                                                            | `list`                                                                                                                           | "Earlier"   |
 
 Group headings are quiet: `--text-sm` at weight 500 in `ink-muted`, with no count, 26px below the group above (24px on a phone). A group with no Threads is not shown, so the Needs you band disappears with its last Thread. Within a group, Threads sort by latest activity, newest first.
 
 ### Topics and pins
 
-The inbox opens on **All Threads**. Below the top bar use a 46px row with a down chevron on All Threads and a trailing “+ New Topic” action. The filter opens **Show Threads**. Start with All Threads, then Unfiled, then named Topics alphabetically. Each filing destination shows its Thread count in small muted tabular figures. A named Topic has separate “New Thread” and more actions beside it. The former starts a draft there. The latter offers Rename Topic and Remove Topic. New Topic ends the picker.
+The inbox opens on **All Threads**. Below the top bar use a 46px row with a down chevron on All Threads and a trailing “+ New Topic” action. The filter opens **Show Threads**. Start with All Threads, then Unfiled, then named Topics alphabetically. Each filing destination shows its Thread count in small muted tabular figures. The count leaves out settled Threads, as the list does; the count in a Remove Topic confirmation includes them, because they move to Unfiled too. A named Topic has separate “New Thread” and more actions beside it. The former starts a draft there. The latter offers Rename Topic and Remove Topic. New Topic ends the picker.
 
 Choosing a filter limits the list, preserving an open Thread on desktop even if it leaves the filter. Reuse “‹ Threads” to return to All Threads. Its disc counts only hidden Threads in Needs you and disappears at zero. Keep Settings and the desktop New Thread action. The filtered title replaces the filter row and has a more button for a named Topic. An empty filter reads “No Threads here yet.” Keep the welcome and Settings reachable when the Agent has no Threads. If the selected Topic disappears, return to All Threads.
 
 Each Thread appears once. Needs you and Working take precedence over Pinned. Show a muted pin beside the time for pinned rows in these first two groups. In Pinned, the heading carries the state and all titles retain the same left edge. In All Threads append a named Topic to the row state after a middle dot. Truncate the Topic first, protecting the state and Send again. Omit the suffix in filtered views and when showing an error.
 
-Under the full Thread header's status, center a 44px row with a folder or inbox glyph, the Topic name or “Unfiled” and a down chevron in `action`, then a pin glyph and “Pin” or “Unpin” in `ink`. Both controls use small text at weight 500. The Topic control opens Move to Topic. Keep a Thread menu at the upper right for access when the header scrolls away, centered 38px from the top on desktop. It stays visible even before the title scrolls away, an exception to the empty area in Layout. Its actions are Pin Thread or Unpin Thread and Move to Topic. On phones the approved Thread menu occupies the right 56px slot of the pinned bar, including before the title scrolls away. This is an exception to the empty slot rule below.
+Under the full Thread header's status, center a 44px row with a folder or inbox glyph, the Topic name or “Unfiled” and a down chevron in `action`, then a pin glyph and “Pin” or “Unpin” in `ink`. Both controls use small text at weight 500. The Topic control opens Move to Topic. Keep a Thread menu at the upper right for access when the header scrolls away, centered 38px from the top on desktop. It stays visible even before the title scrolls away, an exception to the empty area in Layout. Its actions are listed in [The Thread menu](#the-thread-menu). On phones the approved Thread menu occupies the right 56px slot of the pinned bar, including before the title scrolls away. This is an exception to the empty slot rule below.
+
+#### The Thread menu
+
+The Thread menu's title is the Thread's label, clamped to two lines. Its items, in order:
+
+| Thread      | Items                                                    |
+| ----------- | -------------------------------------------------------- |
+| In the list | Pin Thread or Unpin Thread, Move to Topic, Settle Thread |
+| Settled     | Move to Topic, Return to Threads                         |
+
+Settle Thread leads with a tray holding a check, and Return to Threads with the same tray holding an up arrow; both glyphs use the menu's 18px size and stroke. A settled Thread has no Pin item, and the row under its header shows the Topic control alone, because the Pinned group holds only Threads that have not settled. The Thread keeps the pin it had and returns pinned.
+
+While the Thread has a running Run, Settle Thread is off: its label is `ink-muted` at weight 400, its glyph is `ink-muted` and sits on the label's line, and the sentence "You can settle it when the reply finishes" follows under the label in `--text-sm` `ink-muted`. The item has 10px above its label and 8px below its reason. It does nothing when pressed.
+
+A refused Settle Thread or Return to Threads keeps the menu open and shows the server's sentence in the alert note, as a refused Topic edit does.
 
 Above the new Thread composer, including on welcome, align the same Topic picker trigger with the left edge of the capsule. Leave 14px of list background above it on phone home. Keep the pen hint while typing. A fresh general draft starts Unfiled. Starting from a Topic preselects it. The owner can change the destination before sending. Preserve unsent text when switching filters or Threads. If another device removes the draft destination, keep the text and require a fresh choice before sending. “Topic for new Thread” and “Move to Topic” list Unfiled and the named Topics, mark the current choice, and end with New Topic. Creating here chooses the new Topic for that operation.
 
@@ -367,22 +382,33 @@ On a phone, the slip rises from the bottom of home in a bottom sheet on `slip`, 
 
 ### Settling
 
-A Thread that surfaced something for the owner settles itself once the owner answers it and the Agent finishes: it leaves the list and stays reachable under Settled. Threads that surfaced nothing stay in the list. The exact rule is settled in the task that builds settling.
+A settled Thread has left the list and stays reachable under Settled. It keeps its Topic and its pin. A Thread settles in two ways:
 
-When a Thread settles, a note at the foot of the list says "{label} settled." in `--text-sm` `ink`, followed by an "Undo" text action in `action` at weight 600 with a 44px hit area. Undo puts the Thread back in its group. A newer note replaces an older one.
+- **The owner settles it** with Settle Thread in the Thread menu. Settle actions live only in that menu: a row, a reply, and the header carry none. A Thread with a running Run cannot be settled: the item stays in the menu, off, with its reason under it (see [The Thread menu](#the-thread-menu)).
+- **A Thread settles itself** once the owner answers a slip in it and the Run that waited finishes. Any answer counts, a denial included. A pinned Thread never settles itself, and neither does a Thread with no answered slip, so a long-running Thread stays in the list. This rule takes effect when slips are built.
 
-Below the note, the Settled entry ends the list: "Settled" in `--text-sm` at weight 500 in `ink-muted`, then the number of settled Threads at weight 400 with tabular figures, and a chevron. The entry is 44px tall and opens the Settled view.
+A settled Thread returns to its group in three ways: Undo on the settled note, Return to Threads in its Thread menu, and any new Input in it, Send again included.
+
+When a Thread settles, a note at the foot of the list says "{label} settled." in `--text-sm` `ink`, followed by an "Undo" text action in `action` at weight 600 with a 44px hit area. A long label is cut with an ellipsis, and " settled." and Undo stay whole. Undo puts the Thread back in its group. A newer note replaces an older one. The note belongs to the tab that settled the Thread: it goes when the owner undoes it, when the Thread returns another way, and on reload.
+
+Below the note, the Settled entry ends the list: "Settled" in `--text-sm` at weight 500 in `ink-muted`, then the number of settled Threads at weight 400 with tabular figures, and a chevron. The entry is 44px tall and opens the Settled view. With no settled Threads, the entry is not shown. The note and the entry stay at the foot of the list's region while the rows scroll, so Undo is in view after settling from a long list. A Topic filter does not change the entry or its count.
+
+At desktop width, settling the open Thread leaves it open beside the list, with no open row. When the Settled view is showing, the region returns to the list, so the note is in view. On a phone, Settle Thread returns the owner home, where the note is.
 
 #### The Settled view
 
 The Settled view replaces the list's content in the same place: the list's region at desktop width, home's screen on a phone. It adds no surface, tint, or edge. The open Thread stays open beside it on desktop, and on a phone home's composer stays and still starts a new Thread.
 
 - **The top bar** begins with "‹ Threads", a text action in `action` at weight 500 whose chevron lines up with the rows' text, back to the list. When Threads need the owner, a `count` disc follows the label 7px after it, counting the Threads in Needs you, because the view hides the Needs you band. At desktop width, New Thread follows; the gear ends the bar.
-- **The title** "Settled" sits under the bar at weight 600, `--text-base` at desktop width and `--text-lg` on a phone, with the number of settled Threads after it in `--text-sm` `ink-muted` at weight 400 with tabular figures.
+- **The title** "Settled" sits under the bar in the filter row's 46px slot, at weight 600, `--text-base` at desktop width and `--text-lg` on a phone, with the number of settled Threads after it in `--text-sm` `ink-muted` at weight 400 with tabular figures.
 - **Groups** sort settled Threads by when they settled, newest first, under the list's quiet headings: "Today", "Yesterday", "Earlier this week", and "Older". A group with no Threads is not shown.
-- **Rows** are the list's rows. The second line is the Thread's last slip fold: the kind's glyph, outlined in `ink-muted`, and its outcome sentence ("You approved the restart at 07:03"). The time at the right is when the Thread settled: a clock time in Today and Yesterday, a weekday in Earlier this week, and a day and short month in Older. Settled rows carry no row action.
+- **Rows** are the list's rows. The second line is the Thread's last state, with the list's glyph and phrase: "Replied", "Reply failed", "Reply cut off", or "Reply stopped". It names no Topic. The time at the right is when the Thread settled: a clock time in Today and Yesterday, a weekday in Earlier this week, and a day and short month in Older. Settled rows carry no row action.
 
-A settled Thread opens like any Thread, at its newest message, and its row in the Settled view becomes the open row. Its status line reads "Settled at 07:04" in the idle style. On a phone, its way back returns to the Settled view. How a settled Thread returns to the list, and what writing in one does, are settled in the task that builds settling.
+The view lists every settled Thread, whatever Topic filter the list had, and "‹ Threads" returns to the list as the owner left it. With no settled Threads, the view says "No settled Threads." in `ink-muted` under the title.
+
+A settled Thread opens like any Thread, at its newest message, and its row in the Settled view becomes the open row. Its status line reads "Settled at 07:04" in the idle style, whatever its last Run's outcome; a failed, cut-off, or stopped reply keeps its fold and Send again in the transcript. On a phone, its way back returns to the Settled view and keeps the `count` disc for the Threads in Needs you.
+
+The composer of a settled Thread is the ordinary composer. While its draft holds text or an attachment, a hint above it reads "Sending returns this Thread to Threads", led by the Return to Threads glyph at 18px in `ink-muted`, in the style of the hint on phone home. When a settled Thread returns while it is open, it stays open, and the list's region shows the list with its row open. A Topic filter stays as the owner left it: a returned Thread outside the filter stays open with no open row.
 
 ### Starting a Thread
 
@@ -454,24 +480,25 @@ The three waiting lists show the slip kind's lamp. A waiting list with no phrase
 
 The app builds these parts from ui-sdk components.
 
-| Part                                                                        | ui-sdk component                                                                            |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| Slip buttons, choices, Open, Send again, attach, send, Stop, and remove     | Button                                                                                      |
-| "Something else…" and its free-answer field                                 | Collapsible, with a Field and an Input                                                      |
-| The secret field                                                            | Field, with a Password Input; its note is the Field's description                           |
-| The reveal toggle                                                           | Toggle, with a visible pressed state                                                        |
-| The slip fold and the byline fold                                           | Collapsible trigger, in two variants                                                        |
-| The way back in a Thread on a phone, and settings                           | Button                                                                                      |
-| Row actions, New Thread in the top bar, and Undo                            | Button; a row action shows its pressed state through `aria-expanded`                        |
-| Slip and Topic popovers on desktop                                          | Popover with its trigger                                                                    |
-| Slip and Topic sheets on a phone                                            | Drawer from the bottom edge                                                                 |
-| A row in the list, the Settled entry, and the Settled view's way back       | A plain link; no ui-sdk component                                                           |
-| The composer's message field                                                | Field, with a Textarea                                                                      |
-| Settings fields: the name, the highlight, the instructions, and each phrase | Field, with an Input, or a Textarea for the instructions; a hint is the Field's description |
-| Provider and Model menus                                                    | Field with a Select                                                                         |
-| Save, Discard, Change image, a phrase list's pen, remove, and Add a phrase  | Button                                                                                      |
-| Theme choices, Use, Reset to default                                        | Button                                                                                      |
-| A row in the settings index                                                 | A plain link; no ui-sdk component                                                           |
+| Part                                                                        | ui-sdk component                                                                              |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Slip buttons, choices, Open, Send again, attach, send, Stop, and remove     | Button                                                                                        |
+| "Something else…" and its free-answer field                                 | Collapsible, with a Field and an Input                                                        |
+| The secret field                                                            | Field, with a Password Input; its note is the Field's description                             |
+| The reveal toggle                                                           | Toggle, with a visible pressed state                                                          |
+| The slip fold and the byline fold                                           | Collapsible trigger, in two variants                                                          |
+| The way back in a Thread on a phone, and settings                           | Button                                                                                        |
+| Row actions, New Thread in the top bar, and Undo                            | Button; a row action shows its pressed state through `aria-expanded`                          |
+| Settle Thread and Return to Threads in the Thread menu                      | Button; Settle Thread is `aria-disabled` while a Run is running, so its reason stays readable |
+| Slip and Topic popovers on desktop                                          | Popover with its trigger                                                                      |
+| Slip and Topic sheets on a phone                                            | Drawer from the bottom edge                                                                   |
+| A row in the list, the Settled entry, and the Settled view's way back       | A plain link; no ui-sdk component                                                             |
+| The composer's message field                                                | Field, with a Textarea                                                                        |
+| Settings fields: the name, the highlight, the instructions, and each phrase | Field, with an Input, or a Textarea for the instructions; a hint is the Field's description   |
+| Provider and Model menus                                                    | Field with a Select                                                                           |
+| Save, Discard, Change image, a phrase list's pen, remove, and Add a phrase  | Button                                                                                        |
+| Theme choices, Use, Reset to default                                        | Button                                                                                        |
+| A row in the settings index                                                 | A plain link; no ui-sdk component                                                             |
 
 The app does not use toasts. An outcome shows in the transcript, as a fold or a reply, and settling shows as the note at the foot of the list.
 
@@ -481,5 +508,5 @@ The app does not use toasts. An outcome shows in the transcript, as a fold or a 
 - Keyboard focus shows a 2px `focus` ring with a soft `focus-halo` around it.
 - Motion (the status glyphs, the halo, and the caret) stops when the user prefers reduced motion. Each state still reads in a still frame.
 - A popover or bottom sheet takes focus when it opens, closes on Escape, and returns focus to the control that opened it.
-- When a control the owner used disappears, focus moves to the nearest survivor: after answering from a row, to that Thread's row if it stays in the list, otherwise to the next row, otherwise to the group's heading.
+- When a control the owner used disappears, focus moves to the nearest survivor: after answering from a row, to that Thread's row if it stays in the list, otherwise to the next row, otherwise to the list's top bar, because a group's heading goes with its last Thread. After Settle Thread, focus returns to the Thread menu's button at desktop width, and on a phone to Undo in the settled note. After Return to Threads, focus returns to the Thread menu's button on both layouts. After Undo, focus moves to the returned Thread's row when the list shows it, otherwise to the list's top bar.
 - Meaning never rests on color alone: a slip's kind is its glyph and heading, and its state is its shape (open slip or fold) and its sentence.

@@ -52,6 +52,7 @@ function serve(server: Server) {
         threads: [
           {
             pinned: false,
+            settledAt: null,
             topicId: null,
             threadId: 'one',
             title: 'First question',
@@ -561,6 +562,7 @@ test('revisiting a thinking Run keeps its phrase across Thread switches', async 
   const fetchSettings = globalThis.fetch;
   const threads = ['one', 'two'].map((threadId) => ({
     pinned: false,
+    settledAt: null,
     topicId: null,
     threadId,
     title: 'Thread ' + threadId,

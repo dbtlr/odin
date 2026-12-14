@@ -88,4 +88,11 @@ export const threadStoreMigrations = Migrator.fromRecord({
     yield* sql`CREATE TABLE attachment_content (id TEXT PRIMARY KEY, content_type TEXT NOT NULL, bytes BLOB NOT NULL)`;
     yield* sql`ALTER TABLE messages ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'`;
   }),
+
+  // The time a Thread settled, or NULL for a Thread in the list. An absent
+  // filing row means not settled, so no rebuild is needed.
+  '0005_settled': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE thread_filing ADD COLUMN settled_at TEXT`;
+  }),
 });

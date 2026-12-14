@@ -16,12 +16,13 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@ui-sdk/react/popover';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Back } from '../settings/glyphs.tsx';
 import { TopicIcon } from './topic-icon.tsx';
 import { editFiling, explanation } from './use-threads.ts';
 import { Notice } from './composer.tsx';
+import { activeState } from './status.tsx';
 
 type Destination = string | null;
 interface Controls {
@@ -32,6 +33,8 @@ interface Controls {
   readonly start: (id: Destination) => void;
   readonly filter: (id: Destination | undefined) => void;
   readonly choose: (id: Destination) => void;
+  /** Called once the server has settled a Thread from its menu. */
+  readonly settled: (row: ThreadSummary) => void;
 }
 type Panel =
   | { kind: 'filter' }
@@ -104,7 +107,9 @@ function Choices({ controls, current, pending, show, save }: ChoiceProps) {
   function choice(topic: Topic | null) {
     const id = topic?.id ?? null;
     const name = topic?.name ?? 'Unfiled';
-    const count = rows.filter((row) => row.topicId === id).length;
+    // Settled Threads are filed too, so removing the Topic moves them as well.
+    const filed = rows.filter((row) => row.topicId === id);
+    const count = filed.filter((row) => !row.settledAt).length;
     return (
       <div className="topic-option" key={id ?? ''}>
         <Button
@@ -134,7 +139,7 @@ function Choices({ controls, current, pending, show, save }: ChoiceProps) {
             <Button
               aria-label={'Manage ' + name}
               className="topic-more"
-              onClick={() => show({ kind: 'manage', topic, count })}
+              onClick={() => show({ kind: 'manage', topic, count: filed.length })}
             >
               <TopicIcon name="more" />
             </Button>
@@ -176,6 +181,38 @@ function Choices({ controls, current, pending, show, save }: ChoiceProps) {
         New Topic
       </Button>
     </>
+  );
+}
+// Settle Thread stays readable while a Run runs, so its reason can follow it.
+function SettleItem({
+  running,
+  pending,
+  settle,
+}: {
+  readonly running: boolean;
+  readonly pending: boolean;
+  readonly settle: () => void;
+}) {
+  const reason = useId();
+  return (
+    <Button
+      disabled={pending || running}
+      focusableWhenDisabled={running}
+      aria-describedby={running ? reason : undefined}
+      className="topic-choice settle-item"
+      data-off={running}
+      onClick={settle}
+    >
+      <TopicIcon name="settle" />
+      <span>
+        Settle Thread
+        {running && (
+          <small id={reason} aria-hidden="true">
+            You can settle it when the reply finishes
+          </small>
+        )}
+      </span>
+    </Button>
   );
 }
 function Menu({ controls, initial, label, children, disabled, className }: MenuProps) {
@@ -229,7 +266,33 @@ function Menu({ controls, initial, label, children, disabled, className }: MenuP
         );
       }
       case 'thread': {
-        const { threadId, pinned } = current.row;
+        const row = controls.rows.find((r) => r.threadId === current.row.threadId) ?? current.row;
+        const { threadId, pinned } = row;
+        const move = (
+          <Button
+            disabled={pending}
+            className="topic-choice"
+            onClick={() => show({ kind: 'move', row })}
+          >
+            <TopicIcon name="folder" />
+            Move to Topic
+          </Button>
+        );
+        if (row.settledAt) {
+          return (
+            <>
+              {move}
+              <Button
+                disabled={pending}
+                className="topic-choice"
+                onClick={() => void save(() => editFiling({ action: 'return', threadId }))}
+              >
+                <TopicIcon name="return" />
+                Return to Threads
+              </Button>
+            </>
+          );
+        }
         return (
           <>
             <Button
@@ -242,14 +305,17 @@ function Menu({ controls, initial, label, children, disabled, className }: MenuP
               <TopicIcon name="pin" />
               {pinned ? 'Unpin Thread' : 'Pin Thread'}
             </Button>
-            <Button
-              disabled={pending}
-              className="topic-choice"
-              onClick={() => show({ kind: 'move', row: current.row })}
-            >
-              <TopicIcon name="folder" />
-              Move to Topic
-            </Button>
+            {move}
+            <SettleItem
+              running={!!activeState(row.latest)}
+              pending={pending}
+              settle={() =>
+                void save(async () => {
+                  await editFiling({ action: 'settle', threadId });
+                  controls.settled(row);
+                })
+              }
+            />
           </>
         );
       }
@@ -557,10 +623,12 @@ export function ThreadFiling({
     <>
       <div className="topic-meta">
         <DestinationPicker controls={controls} id={row.topicId} row={row} />
-        <Button disabled={pending} onClick={() => void changePin()}>
-          <TopicIcon name="pin" />
-          {row.pinned ? 'Unpin' : 'Pin'}
-        </Button>
+        {!row.settledAt && (
+          <Button disabled={pending} onClick={() => void changePin()}>
+            <TopicIcon name="pin" />
+            {row.pinned ? 'Unpin' : 'Pin'}
+          </Button>
+        )}
       </div>
       {error && <Notice text={error} />}
     </>

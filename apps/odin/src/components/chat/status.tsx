@@ -8,20 +8,29 @@ export function clock(iso: string) {
   return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
-export function activity(iso: string) {
-  const then = new Date(iso);
-  const today = new Date();
-  const days = (day(today) - day(then)) / 86_400_000;
-  if (days <= 0) {
-    return clock(iso);
-  }
-  if (days === 1) {
-    return 'Yesterday';
-  }
-  return then.toLocaleDateString(
+const daysAgo = (iso: string) => (day(new Date()) - day(new Date(iso))) / 86_400_000;
+function dated(iso: string, days: number) {
+  return new Date(iso).toLocaleDateString(
     'en-GB',
     days < 7 ? { weekday: 'short' } : { day: 'numeric', month: 'short' },
   );
+}
+export function activity(iso: string) {
+  const days = daysAgo(iso);
+  if (days <= 0) {
+    return clock(iso);
+  }
+  return days === 1 ? 'Yesterday' : dated(iso, days);
+}
+export const settledGroups = ['Today', 'Yesterday', 'Earlier this week', 'Older'] as const;
+// The Settled view's group for a settled time, and the time its row shows.
+export function settledGroup(iso: string): (typeof settledGroups)[number] {
+  const days = daysAgo(iso);
+  return days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : days < 7 ? 'Earlier this week' : 'Older';
+}
+export function settledTime(iso: string) {
+  const days = daysAgo(iso);
+  return days <= 1 ? clock(iso) : dated(iso, days);
 }
 export function duration(entry: Exchange) {
   const seconds = Math.max(
@@ -93,7 +102,18 @@ export function Glyph({ entry }: { readonly entry: Exchange }) {
   );
 }
 /** The open Thread's status line. `phrase` is the one picked for the live state. */
-export function Status({ entry, phrase }: { readonly entry?: Exchange; readonly phrase?: string }) {
+export function Status({
+  entry,
+  phrase,
+  settledAt,
+}: {
+  readonly entry?: Exchange;
+  readonly phrase?: string;
+  readonly settledAt?: string | null;
+}) {
+  if (settledAt) {
+    return <span className="status">Settled at {clock(settledAt)}</span>;
+  }
   if (!entry) {
     return <span className="status" />;
   }

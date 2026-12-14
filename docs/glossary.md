@@ -40,7 +40,7 @@ A directory on Odin's host together with the secrets, tools, and Connections tha
 _Avoid_: Project, repo, checkout
 
 **Input**:
-Anything that makes a Thread act. Its kinds are a chat message, a Request, a Schedule firing, and a Trigger event.
+Anything that starts a Run in a Thread. Its kinds are a chat message, a Request, a Schedule firing, and a Trigger event. The owner's answer to an Approval continues a Run and is not an Input.
 _Avoid_: Message, event, prompt
 
 **Attachment**:
@@ -48,13 +48,25 @@ An image or a text file that the owner sends with a chat Input. It belongs to th
 _Avoid_: Upload, file, media
 
 **Run**:
-One execution of the agent loop, started by one Input.
+One execution of the agent loop, started by one Input. A Run that needs the owner's answer is waiting, not ended, and it continues when the answer comes.
 _Avoid_: Turn, job, task
+
+**Model call**:
+One request that Odin sends to a model, with the response to it. A Run makes one or more.
+_Avoid_: Completion, generation, LLM call
+
+**Context**:
+Exactly what one Model call was sent. For a reply, that is the Agent's instructions, the part of the Thread's history in view, and the tools offered.
+_Avoid_: Prompt, window, payload
+
+**Compaction**:
+A point in a Thread's history where a summary stands in for everything before it in later Contexts. The history itself keeps every entry.
+_Avoid_: Truncation, pruning, summarization
 
 ### Permission
 
 **Principal**:
-Who is behind an Input: the owner in chat, a Caller, a Schedule, or a Trigger.
+Who is behind an Input, or behind an action on a Run: the owner in chat, a Caller, a Schedule, or a Trigger. The owner is the Principal who stops a Run or answers an Approval.
 _Avoid_: User, actor, identity
 
 **Tool class**:
@@ -62,11 +74,15 @@ The risk level assigned to a tool: read, reversible and scoped, or consequential
 _Avoid_: Tier, permission level, risk
 
 **Policy**:
-The deterministic rule that maps a Principal, a Tool class, and a Workspace to allow, ask, or deny.
+The deterministic rule that maps a Principal, a tool and its Tool class, and a Workspace to allow, review, ask, or deny.
 _Avoid_: Permissions, rules, guardrails
 
+**Judge**:
+The model that reads a tool call the Policy marks review. It lets the call run or raises it to an ask, and it can do nothing else.
+_Avoid_: Reviewer, classifier, guard
+
 **Approval**:
-A parked ask that waits for the owner's answer before its Run continues.
+The owner's decision on one tool call that the Policy or the Judge marked ask. It waits for the owner's answer while its Run is waiting.
 _Avoid_: Escalation, permission request, prompt
 
 ### Reach

@@ -1,36 +1,55 @@
 ---
 type: adr
 title: ADR-0003 - Policy decides permissions
-description: A deterministic Policy maps the Principal, the Tool class, and the Workspace to allow, ask, or deny. The model can raise an action to ask and can never grant itself more. Sandbox work that the Policy allows a Principal to do needs no Approval.
+description: A deterministic Policy maps the Principal, the tool and its Tool class, and the Workspace to allow, review, ask, or deny. A Judge can raise a reviewed call to an ask and can never grant one. Work inside a Workspace's sandbox never asks.
 status: proposed
 created: 2026-12-10
-modified: 2026-12-10
+modified: 2026-12-14
 ---
 
 # ADR-0003 - Policy decides permissions
 
 ## Context
 
-Odin acts with nobody present. A Run can be started by a Request from a Caller, by a Schedule, or by a Trigger that carries an external event. The text of a Request or an event is written by another agent or system, so Odin must treat it as untrusted.
+Odin acts with nobody present. A Run can be started by a Request from a Caller, by a Schedule, or by a Trigger that carries an external event. The text of a Request or an event is written by another agent or system, so Odin must treat it as untrusted. So must it treat what a tool returns.
 
 Some actions should happen without asking, and some should wait for the owner. Something has to decide which is which for each action.
 
+An Approval protects only while the owner reads it. An owner who is asked for every write stops reading and approves by habit, so asks must be rare enough to stay meaningful.
+
 ## Decision
 
-A deterministic Policy decides. Every Input carries a Principal, and every tool has a Tool class. The Policy maps the Principal, the Tool class, and the Workspace to one of three outcomes: allow, ask, or deny.
+A deterministic Policy decides. Every Input carries a Principal, and every tool has a Tool class. The Policy maps the Principal, the tool and its Tool class, and the Workspace to one of four outcomes. It never reads a request, a tool call's arguments, or a reply.
 
-- **Ask** parks the Run and creates an Approval for the owner.
-- **The model can only escalate.** It may raise an allowed action to ask. It can never turn ask or deny into allow.
-- **The default is strict.** Reads are allowed and every write asks, until the owner loosens the Policy for a Principal, a Tool class, or a Workspace. Sandbox work is the one exemption.
-- **The sandbox bounds what needs no Approval.** The Policy decides which Principals may do file and shell work inside a Workspace's sandbox at all. For a Principal the Policy allows, that work runs without asking, writes included. Anything that reaches outside the sandbox goes through a named tool with a Tool class.
+| Outcome | Effect                                                                                      |
+| ------- | ------------------------------------------------------------------------------------------- |
+| allow   | The call runs. Nobody is asked and nothing is judged.                                       |
+| review  | A Judge reads the call. It lets the call run, or raises it to an ask with a reason.         |
+| ask     | The Run waits and an Approval is created for the owner ([ADR-0010](0010-a-waiting-run.md)). |
+| deny    | The call is refused, with a reason the model can read.                                      |
+
+- **A model can only escalate.** The Judge may raise a reviewed call to an ask. No model can turn ask or deny into allow, and the model that runs the Thread has no way to change any outcome.
+- **The Judge reads only what the owner and the call say.** It is sent the tool's name, description and Tool class, the exact arguments, the Principal, and the owner's own chat messages in the Thread. It is never sent a tool's result, the Agent's replies, or text from a Caller or a Trigger. A Judge that fails, times out, or gives an answer Odin cannot read asks.
+- **The table is the boundary.** The Judge keeps asks rare; it is not what keeps an untrusted Principal from acting. A Principal whose text Odin does not trust gets neither allow nor review for a write by default.
+- **A rule matches three things:** a Principal, as a kind or as one named Principal; a Tool class or one named tool; and a Workspace. The most specific rule wins, and a tie goes to the stricter outcome. Until Workspaces exist, a rule matches any Workspace.
+- **Default rows.** The owner in chat: read is allowed, reversible and scoped is allowed, consequential is reviewed. Every other Principal, and any Principal with no row: read is allowed and everything else asks. A rule that Odin cannot read warns and falls back the same way: read is allowed and everything else asks.
+- **The sandbox is the Agent's.** The Policy decides which Principals may do file and shell work inside a Workspace's sandbox at all. For a Principal the Policy allows, nothing inside the sandbox asks, and nothing there can be raised to an ask. Anything that reaches outside the sandbox goes through a named tool with a Tool class.
+- **The table lives in configuration.** Odin reads it at start and records the table in force in the Thread store whenever it changes, so every tool call's outcome names the table that gave it.
 
 ## Considered options
 
 - **The model judges each action against written tiers, with a deny list as a backstop.** Rejected. A crafted Request or event could persuade the model to act, and the risk grows with each Caller that pairs.
-- **A Policy ceiling, with the model free to choose inside it.** Rejected. It gives the same upper bound, but it makes the outcome for a given action harder to predict and to test.
+- **A Policy ceiling, with the model that runs the Thread free to choose inside it.** Rejected. That model reads the untrusted text, and its choice could lower an outcome as well as raise it. The Judge differs on both counts: it is never sent a tool's result or the text of a Caller or a Trigger, and it can only add an ask. The arguments it reads were written by the model that runs the Thread, so the Judge treats them as what is being judged and never as instructions.
+- **Every write asks until the owner loosens the Policy.** Rejected. It was this record's first default. An owner who is asked that often approves without reading, which removes the protection the ask was for.
+- **The model that runs the Thread may raise its own call to an ask.** Rejected. It adds asks without a rule for when, and a model that is unsure what the owner meant should ask a question, not seek an Approval.
 
 ## Consequences
 
-- The Policy is testable as a table, without a model.
+- The Policy is testable as a table, without a model. The Judge is tested apart from it, on a fixed set of calls.
+- A call marked review can run when the Judge is wrong. Review is for actions the owner accepts running by mistake now and then; a rule that names a tool and gives ask pins that tool to ask.
 - A tool that Odin defines declares its own Tool class. A tool from a Connection gets its Tool class from configuration. The server's own hint about a tool is untrusted, and a tool with no configured class is treated as consequential.
-- Odin asks often at first. Fewer asks come from loosening the Policy, not from the model's judgment.
+- Every tool call's outcome, the rule that gave it, and each Judge verdict with its reason are recorded ([ADR-0009](0009-run-steps-and-records.md)). That record is how the table and the Judge's instructions are tuned.
+
+## Changelog
+
+- 2026-12-14: The Policy gains the review outcome and the Judge. The strict default, under which every write asked, is replaced by default rows per Principal. A rule can name one tool. Nothing inside a sandbox asks, and the model that runs the Thread cannot raise its own call; before this, the record let it raise any allowed action to ask and did not say whether that reached sandbox work. The table lives in configuration and is recorded when it changes.

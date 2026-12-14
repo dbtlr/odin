@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto';
 import { Option, Schema } from 'effect';
 
 // A Context is exactly what one Model call was sent (ADR-0009): the request
-// body, split into an envelope and an ordered list of parts. Each part is
+// body, split into an envelope and an ordered list of parts: the messages,
+// then the tools offered. Each part is
 // stored once by its hash, and the bytes of an Attachment inside a part are
 // named by content id (ADR-0008), so a Context never copies them. A Context is
 // a receipt: nothing reads it to build a request.
 
-/** What a part is: the Agent's instructions, one message, or a whole request kept as one part. */
-export type ContextPartKind = 'instructions' | 'message' | 'request';
+/** What a part is: the Agent's instructions, one message, one tool offered, or a whole request kept as one part. */
+export type ContextPartKind = 'instructions' | 'message' | 'tool' | 'request';
 
 /** Attachment bytes a part names by content id, written as the request wrote them. */
 export interface ContentRef {
@@ -26,9 +27,10 @@ export interface ContextPart {
 }
 
 /**
- * A request as a Context: `envelope` is the body with an empty `messages`
- * array, `parts` are the messages in order, and `parameters` is the body
- * without its messages and model, as JSON. A body that does not split exactly
+ * A request as a Context: `envelope` is the body with empty `messages` and
+ * `tools` arrays, `parts` are the messages in order and then the tools, and
+ * `parameters` is the body without its messages, tools and model, as JSON. A
+ * body that does not split exactly
  * has a null envelope and null parameters, and one `request` part that holds
  * all of it.
  */
@@ -105,22 +107,38 @@ function segmentsOf(text: string, held: ReadonlyArray<HeldContent>): Array<Segme
   );
 }
 
-/** `object` with its `messages` field replaced, every field kept in its place. */
-function withMessages(object: Schema.JsonObject, messages: Schema.Json): Schema.JsonObject {
+/** The request fields whose entries are parts of a Context, in the order the parts follow. */
+const listed = ['messages', 'tools'] as const;
+type Listed = (typeof listed)[number];
+
+/** `object` with the listed fields it has replaced by `lists`, every field kept in its place. */
+function withLists(
+  object: Schema.JsonObject,
+  lists: Readonly<Record<Listed, ReadonlyArray<Schema.Json>>>,
+): Schema.JsonObject {
   return Object.fromEntries(
-    Object.entries(object).map(([key, value]) => [key, key === 'messages' ? messages : value]),
+    Object.entries(object).map(([key, value]) => [
+      key,
+      key === 'messages' || key === 'tools' ? lists[key] : value,
+    ]),
   );
 }
 
-/** The body an envelope and its message texts make, or undefined when they are not JSON. */
-function assemble(envelope: string, messages: ReadonlyArray<string>): string | undefined {
+/** The body an envelope and its parts' texts make, or undefined when they are not JSON. */
+function assemble(
+  envelope: string,
+  parts: ReadonlyArray<{ readonly kind: ContextPartKind; readonly text: string }>,
+): string | undefined {
   const body = jsonObject(envelope);
-  const parsed = messages.map((text) => Option.getOrUndefined(decodeJson(text)));
-  const values = parsed.flatMap((value) => (value === undefined ? [] : [value]));
-  if (body === undefined || values.length !== messages.length) {
-    return undefined;
+  const lists: Record<Listed, Array<Schema.Json>> = { messages: [], tools: [] };
+  for (const { kind, text } of parts) {
+    const value = Option.getOrUndefined(decodeJson(text));
+    if (value === undefined) {
+      return undefined;
+    }
+    lists[kind === 'tool' ? 'tools' : 'messages'].push(value);
   }
-  return JSON.stringify(withMessages(body, values));
+  return body === undefined ? undefined : JSON.stringify(withLists(body, lists));
 }
 
 /** Splits a request body into a Context, naming the bytes of each Attachment in `held` by content id. */
@@ -132,25 +150,36 @@ export function contextOfRequest(body: string, held: ReadonlyArray<HeldContent>)
   };
   const parsed = jsonObject(body);
   const messages = parsed?.['messages'];
-  if (parsed === undefined || messages === undefined || !isJsonArray(messages)) {
+  const tools = parsed?.['tools'] ?? [];
+  if (
+    parsed === undefined ||
+    messages === undefined ||
+    !isJsonArray(messages) ||
+    !isJsonArray(tools)
+  ) {
     return whole;
   }
-  const envelope = JSON.stringify(withMessages(parsed, []));
-  const texts = messages.map((message) => JSON.stringify(message));
+  const envelope = JSON.stringify(withLists(parsed, { messages: [], tools: [] }));
+  const parts = [
+    ...messages.map((message) => {
+      const text = JSON.stringify(message);
+      const kind: ContextPartKind =
+        jsonObject(text)?.['role'] === 'system' ? 'instructions' : 'message';
+      return { kind, text };
+    }),
+    ...tools.map((tool) => ({ kind: 'tool' as const, text: JSON.stringify(tool) })),
+  ];
   // Only a body that the split reproduces exactly is split.
-  if (assemble(envelope, texts) !== body) {
+  if (assemble(envelope, parts) !== body) {
     return whole;
   }
   const parameters = Object.fromEntries(
-    Object.entries(parsed).filter(([key]) => key !== 'messages' && key !== 'model'),
+    Object.entries(parsed).filter(([key]) => !['messages', 'tools', 'model'].includes(key)),
   );
   return {
     envelope,
     parameters: JSON.stringify(parameters),
-    parts: texts.map((text) => ({
-      kind: jsonObject(text)?.['role'] === 'system' ? 'instructions' : 'message',
-      segments: segmentsOf(text, held),
-    })),
+    parts: parts.map(({ kind, text }) => ({ kind, segments: segmentsOf(text, held) })),
   };
 }
 
@@ -162,8 +191,8 @@ export function requestOfContext(
   context: Pick<RequestContext, 'envelope' | 'parts'>,
   content: ReadonlyMap<string, HeldContent>,
 ): string | undefined {
-  const texts: Array<string> = [];
-  for (const { segments } of context.parts) {
+  const texts: Array<{ kind: ContextPartKind; text: string }> = [];
+  for (const { kind, segments } of context.parts) {
     let text = '';
     for (const segment of segments) {
       const held = typeof segment === 'string' ? undefined : content.get(segment.content);
@@ -173,9 +202,11 @@ export function requestOfContext(
       text +=
         held === undefined || typeof segment === 'string' ? segment : written(held, segment.as);
     }
-    texts.push(text);
+    texts.push({ kind, text });
   }
-  return context.envelope === null ? texts.join('') : assemble(context.envelope, texts);
+  return context.envelope === null
+    ? texts.map(({ text }) => text).join('')
+    : assemble(context.envelope, texts);
 }
 
 /** A part's stored body and the hash it is stored under, so equal parts are stored once. */

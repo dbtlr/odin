@@ -1,0 +1,38 @@
+// Test tools the tool loop and recovery tests share: a read and a
+// consequential tool, each running `run` when called. No test runner imports
+// here, so a child process can load this file too.
+import type { Effect } from 'effect';
+import { Schema } from 'effect';
+import { defineTool } from '../../src/tools.ts';
+
+/** A read tool: looks a word up in the glossary. */
+export function lookupWord(run: (word: string) => Effect.Effect<unknown>) {
+  return defineTool({
+    name: 'lookup_word',
+    description: 'Look a word up in the glossary.',
+    toolClass: 'read',
+    input: Schema.Struct({ word: Schema.String }),
+    run: ({ word }) => run(word),
+    approval: ({ word }) => ({
+      request: `Look up “${word}” in the glossary?`,
+      approve: 'Look it up',
+      deny: 'Don’t look it up',
+    }),
+  });
+}
+
+/** A consequential tool: sends a note to someone. */
+export function sendNote(run: (note: string) => Effect.Effect<unknown>) {
+  return defineTool({
+    name: 'send_note',
+    description: 'Send a note.',
+    toolClass: 'consequential',
+    input: Schema.Struct({ note: Schema.String }),
+    run: ({ note }) => run(note),
+    approval: ({ note }) => ({
+      request: `Send the note “${note}”?`,
+      approve: 'Send it',
+      deny: 'Don’t send it',
+    }),
+  });
+}

@@ -1,7 +1,7 @@
 import type { FilingEdit } from '../../filing.ts';
 import type { MessageContent } from './draft-attachments.ts';
 import { fetchServerSentEvents } from '@tanstack/ai-react';
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
 import { useCallback, useEffect, useState } from 'react';
 
 const attachment = Schema.Struct({
@@ -40,7 +40,23 @@ const decodeView = Schema.decodeUnknownSync(
         latest: Schema.Struct(exchange),
       }),
     ),
-    transcript: Schema.Array(Schema.Struct({ ...exchange, replies: Schema.Array(Schema.String) })),
+    transcript: Schema.Array(
+      Schema.Struct({
+        ...exchange,
+        replies: Schema.Array(Schema.String),
+        // A server from before tool calls sends none.
+        toolCalls: Schema.Array(
+          Schema.Struct({
+            id: Schema.String,
+            name: Schema.String,
+            startedAt: Schema.optional(Schema.String),
+            endedAt: Schema.optional(Schema.String),
+            outcome: Schema.optional(Schema.Literals(['returned', 'failed', 'cut-off', 'not-run'])),
+            durationMs: Schema.optional(Schema.NullOr(Schema.Number)),
+          }),
+        ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+      }),
+    ),
   }),
 );
 const isExplanation = Schema.is(Schema.Struct({ error: Schema.String }));
@@ -200,6 +216,11 @@ export function useLiveReply(liveOutput: string | undefined, refresh: () => void
         for await (const chunk of connection.joinRun(id, signal)) {
           if (signal.aborted) {
             return;
+          }
+          // A Run that calls tools writes a message per Model call; the stored
+          // transcript joins them with a blank line, and so does the live one.
+          if (chunk.type === 'TEXT_MESSAGE_START' && text !== '') {
+            text += '\n\n';
           }
           if (chunk.type === 'TEXT_MESSAGE_CONTENT') {
             text += chunk.delta;

@@ -2,7 +2,7 @@ import { attachmentUrl } from '../attachments.ts';
 import type { AttachmentRef } from '../attachments.ts';
 import { cutOffTwiceReason, retryStoppedReason } from './decider.ts';
 import type { Filing, Topic } from './decider.ts';
-import type { InputContent, StoredEvent } from './events.ts';
+import type { InputContent, StoredEvent, ToolCallOutcome } from './events.ts';
 
 /** An Attachment as the chat page shows it, with the route that reads its bytes. */
 export interface ExchangeAttachment extends AttachmentRef {
@@ -32,8 +32,24 @@ export interface ThreadSummary extends Filing {
   readonly activityAt: string;
   readonly latest: Exchange;
 }
+/**
+ * One tool call of a Run, as a reply's details list it: when it started and
+ * ended, and how. A call that never started has no start, and one still
+ * running has no end.
+ */
+export interface ToolCallLine {
+  readonly id: string;
+  readonly name: string;
+  readonly startedAt?: string;
+  readonly endedAt?: string;
+  readonly outcome?: ToolCallOutcome;
+  /** How long the tool ran, or null when it did not run to an end. */
+  readonly durationMs?: number | null;
+}
 export interface TranscriptEntry extends Exchange {
+  /** The texts of the Run's replies, in order; a reply that only called tools has none. */
   readonly replies: ReadonlyArray<string>;
+  readonly toolCalls: ReadonlyArray<ToolCallLine>;
 }
 export interface ChatView {
   readonly topics: ReadonlyArray<Topic>;
@@ -64,6 +80,14 @@ export function chatViewOf(
   const exchanges = new Map<string, Exchange>();
   const byRun = new Map<string, string>();
   const replies = new Map<string, Array<string>>();
+  const toolCalls = new Map<string, Map<string, ToolCallLine>>();
+  /** Updates the line of a Run's tool call, adding it when it is new. */
+  const toolCallLine = (runId: string, id: string, update: Partial<ToolCallLine>) => {
+    const lines = toolCalls.get(runId) ?? new Map<string, ToolCallLine>();
+    const line = lines.get(id) ?? { id, name: update.name ?? '' };
+    lines.set(id, { ...line, ...update });
+    toolCalls.set(runId, lines);
+  };
   const rows = new Map<string, ThreadSummary>();
   const selectedInputs = new Set<string>();
   for (const { event, recordedAt } of events) {
@@ -94,8 +118,25 @@ export function chatViewOf(
     const { runId } = event;
     if (event._tag === 'AssistantMessageRecorded') {
       const texts = replies.get(runId) ?? [];
-      texts.push(event.text);
+      if (event.text !== '') {
+        texts.push(event.text);
+      }
       replies.set(runId, texts);
+      for (const call of event.toolCalls) {
+        toolCallLine(runId, call.id, { name: call.name });
+      }
+      continue;
+    }
+    if (event._tag === 'ToolCallStarted') {
+      toolCallLine(runId, event.toolCallId, { name: event.name, startedAt: recordedAt });
+      continue;
+    }
+    if (event._tag === 'ToolCallEnded') {
+      toolCallLine(runId, event.toolCallId, {
+        endedAt: recordedAt,
+        outcome: event.outcome,
+        durationMs: event.durationMs,
+      });
       continue;
     }
     let latest: Exchange;
@@ -151,7 +192,11 @@ export function chatViewOf(
   for (const id of selectedInputs) {
     const entry = exchanges.get(id);
     if (entry) {
-      transcript.push({ ...entry, replies: replies.get(entry.runId) ?? [] });
+      transcript.push({
+        ...entry,
+        replies: replies.get(entry.runId) ?? [],
+        toolCalls: [...(toolCalls.get(entry.runId)?.values() ?? [])],
+      });
     }
   }
   return { topics, threads: [...rows.values()].reverse(), transcript };

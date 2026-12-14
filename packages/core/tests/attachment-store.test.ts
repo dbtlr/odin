@@ -92,7 +92,14 @@ test('an Input with new attachments stores their bytes and names them in its mes
   const refs = [newImage.ref, newLog.ref];
   expect(result.event).toMatchObject({ input: { kind: 'chat', text: 'Look.', attachments: refs } });
   expect(result.messages).toEqual([
-    { sequence: 3, role: 'user', text: 'Look.', attachments: refs },
+    {
+      sequence: 3,
+      role: 'user',
+      text: 'Look.',
+      attachments: refs,
+      toolCalls: [],
+      toolCallId: null,
+    },
   ]);
   expect(result.image).toEqual(Option.some({ contentType: 'image/png', bytes: pngBytes }));
   expect(result.log).toEqual(
@@ -124,6 +131,8 @@ test('an Input reuses content the store holds, from any Thread, by its id', asyn
     role: 'user',
     text: 'Again.',
     attachments: [{ ...newImage.ref, name: 'renamed.png' }],
+    toolCalls: [],
+    toolCallId: null,
   });
 });
 
@@ -221,7 +230,9 @@ test('an Input with no attachments has a message with none', async () => {
     }),
   );
 
-  expect(messages).toEqual([{ sequence: 3, role: 'user', text: 'Plain.', attachments: [] }]);
+  expect(messages).toEqual([
+    { sequence: 3, role: 'user', text: 'Plain.', attachments: [], toolCalls: [], toolCallId: null },
+  ]);
 });
 
 test('a Thread opened with only attachments takes its title from the first one', async () => {

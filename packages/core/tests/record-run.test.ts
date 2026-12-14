@@ -23,8 +23,12 @@ const unusedStore = {
   threadMessages: () => Effect.die('unused'),
   contextMessages: () => Effect.die('unused'),
   contextPointer: () => Effect.die('unused'),
+  // A Run with no tool calls has none open when it starts or after a reply.
+  openToolCalls: () => Effect.succeed([]),
+  runPrincipal: () => Effect.die('unused'),
   recordContext: () => Effect.die('unused'),
-  modelCalls: () => Effect.die('unused'),
+  // A Run that has made no Model call is under its limit.
+  modelCalls: () => Effect.succeed([]),
   contextRequest: () => Effect.die('unused'),
   attachmentContent: () => Effect.die('unused'),
   revision: Effect.die('unused'),

@@ -9,15 +9,20 @@ import { chat } from '@tanstack/ai-effect';
 import type { AIError } from '@tanstack/ai-effect';
 import type { Stream } from 'effect';
 import type { AgentConfig } from './agent-config.ts';
+import { offeredTools } from './tools.ts';
+import type { ToolRegistry } from './tools.ts';
 
 /** The messages a Run answers: the Thread so far, ending with the new Input. */
 export type RunMessages = Array<UIMessage | ModelMessage>;
 
 /**
- * Starts one Run of the agent loop for an Agent and streams its chunks. The
- * Agent's instructions go to the model as the system prompt. Interrupting the
- * stream aborts the model request. `wrapFetch` sees each model request as it
- * goes out, which is how a Model call's Context is recorded (ADR-0009).
+ * Makes one Model call of a Run for an Agent and streams its chunks. The
+ * Agent's instructions go to the model as the system prompt, and the model is
+ * offered `tools` without their implementations: the call ends with any tool
+ * calls the model makes, and Odin runs them between Model calls (ADR-0011).
+ * Interrupting the stream aborts the model request. `wrapFetch` sees each
+ * model request as it goes out, which is how a Model call's Context is
+ * recorded (ADR-0009).
  *
  * The chunks are TanStack AI's own. Odin's stored event types come with the
  * Thread store (ADR-0002).
@@ -28,6 +33,7 @@ export function startRun({
   messages,
   threadId,
   runId,
+  tools,
   wrapFetch,
 }: {
   readonly agent: AgentConfig;
@@ -35,8 +41,11 @@ export function startRun({
   readonly messages: RunMessages;
   readonly threadId: string;
   readonly runId: string;
+  /** The tools offered. A Run with none offers no tools, and its request carries none. */
+  readonly tools?: ToolRegistry;
   readonly wrapFetch?: FetchWrapper;
 }): Stream.Stream<StreamChunk, AIError> {
+  const offered = tools === undefined ? [] : offeredTools(tools);
   return chat({
     adapter,
     messages,
@@ -45,5 +54,6 @@ export function startRun({
     threadId,
     runId,
     wrapFetch,
+    tools: offered.length === 0 ? undefined : offered,
   });
 }

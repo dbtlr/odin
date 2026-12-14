@@ -257,11 +257,12 @@ test('upgrading a store with a recorded reply gives its Run the step a rebuild g
           modelCallId: 'c1',
           messageId: 'm1',
           text: 'Hi.',
+          toolCalls: [],
         },
         { _tag: 'CompleteRun', runId: 'r1' },
       ]);
       const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE events SET version = 1, payload = json_remove(payload, '$.step', '$.modelCallId') WHERE type = 'AssistantMessageRecorded'`;
+      yield* sql`UPDATE events SET version = 1, payload = json_remove(payload, '$.step', '$.modelCallId', '$.toolCalls') WHERE type = 'AssistantMessageRecorded'`;
       yield* sql`UPDATE events SET version = 1, payload = json_remove(payload, '$.inForce') WHERE type = 'RunStarted'`;
       for (const table of [
         'model_calls',
@@ -269,13 +270,17 @@ test('upgrading a store with a recorded reply gives its Run the step a rebuild g
         'context_entries',
         'context_parts',
         'context_pointers',
+        'tool_calls',
       ]) {
         yield* sql`DROP TABLE ${sql(table)}`;
       }
-      for (const column of ['live_output', 'last_step', 'continued_at_step']) {
+      for (const column of ['live_output', 'last_step', 'last_reply_step', 'continued_at_step']) {
         yield* sql`ALTER TABLE runs DROP COLUMN ${sql(column)}`;
       }
-      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 6`;
+      for (const column of ['tool_calls', 'tool_call_id']) {
+        yield* sql`ALTER TABLE messages DROP COLUMN ${sql(column)}`;
+      }
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 6`;
     }),
   );
 
@@ -307,13 +312,17 @@ test('upgrading a store fills the new Run columns and context pointers as a rebu
         'context_entries',
         'context_parts',
         'context_pointers',
+        'tool_calls',
       ]) {
         yield* sql`DROP TABLE ${sql(table)}`;
       }
-      for (const column of ['live_output', 'last_step', 'continued_at_step']) {
+      for (const column of ['live_output', 'last_step', 'last_reply_step', 'continued_at_step']) {
         yield* sql`ALTER TABLE runs DROP COLUMN ${sql(column)}`;
       }
-      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 6`;
+      for (const column of ['tool_calls', 'tool_call_id']) {
+        yield* sql`ALTER TABLE messages DROP COLUMN ${sql(column)}`;
+      }
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 6`;
     }),
   );
 

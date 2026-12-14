@@ -4,6 +4,7 @@ import {
   StoreError,
   ThreadStore,
   makeRunStop,
+  readToolsOnly,
   recordRun,
   recoverRuns,
   startRun,
@@ -11,6 +12,7 @@ import {
   textAdapterFor,
   threadModelMessages,
   threadStoreLayer,
+  toolRegistry,
 } from '@odin/core';
 import type {
   AgentConfig,
@@ -69,6 +71,13 @@ function forgetLiveRun(runId: string, stop: RunStop): Effect.Effect<void> {
 
 /** The owner, who is behind every chat Input and every stop so far. */
 const owner = { kind: 'owner' } as const;
+
+/**
+ * The tools the Agent can call. Until the Policy decides each call, the
+ * server registers read tools only, and it has none of its own yet; a Run
+ * with no tools offers the model none.
+ */
+const serverTools = readToolsOnly(toolRegistry([]));
 
 /** What is in force for a Run that starts or continues under `saved` (ADR-0007). */
 function inForceOf(saved: SavedSettings): RunInForce {
@@ -279,14 +288,21 @@ function streamRun({
   readonly stop: RunStop;
   readonly storeContext: Context.Context<ThreadStore>;
 }): Effect.Effect<Response, StoreError> {
-  return Effect.gen(function* () {
-    const messages = yield* threadModelMessages(threadId);
+  return Effect.sync(() => {
     const run = recordRun({
       runId,
       threadId,
       step,
       model: { provider, model: agent.model.model },
-      chunks: (wrapFetch) => startRun({ agent, adapter, messages, threadId, runId, wrapFetch }),
+      tools: serverTools,
+      // Each Model call is sent the Thread's stored messages as they are then,
+      // with the tool calls and results recorded so far.
+      chunks: (wrapFetch) =>
+        Stream.unwrap(
+          Effect.map(threadModelMessages(threadId), (messages) =>
+            startRun({ agent, adapter, messages, threadId, runId, tools: serverTools, wrapFetch }),
+          ),
+        ),
       stop,
     }).pipe(
       Stream.map((chunk) => {
@@ -301,7 +317,7 @@ function streamRun({
     return toServerSentEventsResponse(Stream.toAsyncIterable(run), {
       durability: { adapter: memoryStream({ runId: liveOutputId }) },
     });
-  }).pipe(Effect.provideContext(storeContext));
+  });
 }
 
 /**
@@ -504,11 +520,12 @@ export function respondToChatQuery(request: Request): Effect.Effect<Response> {
       const messages = yield* store.threadMessages(threadId);
       const running = yield* store.runningRun(threadId);
       return Response.json({
-        messages: messages.map((message) => ({
-          id: String(message.sequence),
-          role: message.role,
-          parts: snapshotParts(message),
-        })),
+        // A tool call's result, and a reply that only called tools, are not chat messages.
+        messages: messages.flatMap((message) =>
+          message.role === 'tool' || (message.role === 'assistant' && message.text === '')
+            ? []
+            : [{ id: String(message.sequence), role: message.role, parts: snapshotParts(message) }],
+        ),
         // The chat client joins `runId`, so it names the live output to follow.
         activeRun: Option.match(running, {
           onNone: () => null,

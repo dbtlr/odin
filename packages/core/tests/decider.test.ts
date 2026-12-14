@@ -1,11 +1,18 @@
 import { Result } from 'effect';
 import { describe, expect, test } from 'vite-plus/test';
-import { cutOffTwiceReason, decide, emptyDecisionState } from '../src/thread-store/decider.ts';
+import {
+  cutOffTwiceReason,
+  decide,
+  emptyDecisionState,
+  toolCallCutOff,
+  toolCallNotRun,
+} from '../src/thread-store/decider.ts';
 import type {
   AgentRecord,
   Command,
   DecisionState,
   RunRecord,
+  ToolCallRecord,
 } from '../src/thread-store/decider.ts';
 import type { OdinEvent } from '../src/thread-store/events.ts';
 import { inForce } from './fixtures/store-commands.ts';
@@ -41,6 +48,7 @@ const running: RunRecord = {
   status: 'running',
   liveOutput: 'r1',
   lastStep: 0,
+  lastReplyStep: 0,
   continuedAtStep: null,
 };
 
@@ -335,6 +343,7 @@ describe('a running Run', () => {
         modelCallId: 'c1',
         messageId: 'm1',
         text: 'Hello from Odin.',
+        toolCalls: [],
       },
     ]);
   });
@@ -388,9 +397,9 @@ describe('Recover Run', () => {
   });
 
   test('completes a Run whose reply was recorded, without another model call', () => {
-    expect(events(stateWith({ run: { ...running, lastStep: 1 } }), recover)).toEqual([
-      { _tag: 'RunCompleted', threadId: 't1', runId: 'r1' },
-    ]);
+    expect(
+      events(stateWith({ run: { ...running, lastStep: 1, lastReplyStep: 1 } }), recover),
+    ).toEqual([{ _tag: 'RunCompleted', threadId: 't1', runId: 'r1' }]);
   });
 
   test('fails a Run cut off twice at the same step', () => {
@@ -424,5 +433,237 @@ describe('Recover Run', () => {
     for (const status of ['completed', 'failed'] as const) {
       expect(rejection(stateWith({ run: { ...running, status } }), recover)).toBe('RunEnded');
     }
+  });
+});
+
+/** Tool call `id` of Run r1, from the reply at step 1, not yet started. */
+function requested(id: string, name = 'lookup'): ToolCallRecord {
+  return {
+    id,
+    runId: 'r1',
+    name,
+    arguments: '{"word":"odin"}',
+    replyStep: 1,
+    toolClass: null,
+    started: false,
+    ended: false,
+  };
+}
+
+/** Run r1 at `lastStep`, whose reply at step 1 made `toolCalls`. */
+function withToolCalls(
+  toolCalls: ReadonlyArray<ToolCallRecord>,
+  run: Partial<RunRecord> = {},
+): DecisionState {
+  return {
+    ...stateWith({ run: { ...running, lastStep: 1, lastReplyStep: 1, ...run } }),
+    toolCalls,
+  };
+}
+
+describe('Tool calls', () => {
+  test("records a reply with its tool calls on the Run's own Thread", () => {
+    const toolCalls = [{ id: 'call-1', name: 'lookup', arguments: '{"word":"odin"}' }];
+
+    expect(
+      events(stateWith({ run: running }), {
+        _tag: 'RecordAssistantMessage',
+        runId: 'r1',
+        step: 1,
+        modelCallId: 'c1',
+        messageId: 'm1',
+        text: '',
+        toolCalls,
+      }),
+    ).toEqual([
+      {
+        _tag: 'AssistantMessageRecorded',
+        threadId: 't1',
+        runId: 'r1',
+        step: 1,
+        modelCallId: 'c1',
+        messageId: 'm1',
+        text: '',
+        toolCalls,
+      },
+    ]);
+  });
+
+  test('starts a requested call with its name, Tool class, Principal and arguments', () => {
+    expect(
+      events(withToolCalls([requested('call-1')]), {
+        _tag: 'StartToolCall',
+        runId: 'r1',
+        step: 2,
+        toolCallId: 'call-1',
+        toolClass: 'read',
+        principal: owner,
+      }),
+    ).toEqual([
+      {
+        _tag: 'ToolCallStarted',
+        threadId: 't1',
+        runId: 'r1',
+        step: 2,
+        toolCallId: 'call-1',
+        name: 'lookup',
+        toolClass: 'read',
+        principal: owner,
+        arguments: '{"word":"odin"}',
+      },
+    ]);
+  });
+
+  test('records the result of a call with the time it took', () => {
+    expect(
+      events(withToolCalls([{ ...requested('call-1'), started: true, toolClass: 'read' }]), {
+        _tag: 'EndToolCall',
+        runId: 'r1',
+        step: 3,
+        toolCallId: 'call-1',
+        outcome: 'returned',
+        content: '{"found":true}',
+        durationMs: 12,
+      }),
+    ).toEqual([
+      {
+        _tag: 'ToolCallEnded',
+        threadId: 't1',
+        runId: 'r1',
+        step: 3,
+        toolCallId: 'call-1',
+        outcome: 'returned',
+        content: '{"found":true}',
+        durationMs: 12,
+      },
+    ]);
+  });
+
+  test('rejects a call the Run did not request, a second start, and a second result', () => {
+    const start = {
+      _tag: 'StartToolCall',
+      runId: 'r1',
+      step: 2,
+      toolCallId: 'call-1',
+      toolClass: 'read',
+      principal: owner,
+    } as const;
+    const end = {
+      _tag: 'EndToolCall',
+      runId: 'r1',
+      step: 3,
+      toolCallId: 'call-1',
+      outcome: 'returned',
+      content: 'null',
+      durationMs: 1,
+    } as const;
+
+    expect(rejection(withToolCalls([]), start)).toBe('ToolCallNotFound');
+    expect(rejection(withToolCalls([{ ...requested('call-1'), started: true }]), start)).toBe(
+      'ToolCallNotOpen',
+    );
+    expect(rejection(withToolCalls([{ ...requested('call-1'), ended: true }]), end)).toBe(
+      'ToolCallNotOpen',
+    );
+  });
+
+  test('a stop records every call without a result first: one that started as cut off, one that did not as not run', () => {
+    const state = withToolCalls(
+      [{ ...requested('call-1'), started: true, toolClass: 'consequential' }, requested('call-2')],
+      { lastStep: 2 },
+    );
+
+    expect(events(state, { _tag: 'StopRun', runId: 'r1', principal: owner })).toEqual([
+      {
+        _tag: 'ToolCallEnded',
+        threadId: 't1',
+        runId: 'r1',
+        step: 3,
+        toolCallId: 'call-1',
+        outcome: 'cut-off',
+        content: toolCallCutOff.stop,
+        durationMs: null,
+      },
+      {
+        _tag: 'ToolCallEnded',
+        threadId: 't1',
+        runId: 'r1',
+        step: 4,
+        toolCallId: 'call-2',
+        outcome: 'not-run',
+        content: toolCallNotRun,
+        durationMs: null,
+      },
+      { _tag: 'RunStopped', threadId: 't1', runId: 'r1', principal: owner },
+    ]);
+  });
+
+  test('a failure records every call without a result first', () => {
+    const state = withToolCalls([{ ...requested('call-1'), started: true, toolClass: 'read' }], {
+      lastStep: 2,
+    });
+
+    expect(events(state, { _tag: 'FailRun', runId: 'r1', reason: 'boom' })).toEqual([
+      expect.objectContaining({ outcome: 'cut-off', content: toolCallCutOff.failure, step: 3 }),
+      { _tag: 'RunFailed', threadId: 't1', runId: 'r1', reason: 'boom' },
+    ]);
+  });
+});
+
+describe('Recover Run with tool calls', () => {
+  const recover: Command = { _tag: 'RecoverRun', runId: 'r1', liveOutputId: 'o2', inForce };
+
+  test('continues a Run whose last reply made tool calls, rather than completing it', () => {
+    expect(events(withToolCalls([requested('call-1')]), recover)).toEqual([
+      { _tag: 'RunContinued', threadId: 't1', runId: 'r1', step: 1, liveOutputId: 'o2', inForce },
+    ]);
+  });
+
+  test('continues a Run whose tool calls all have results, for its next model call', () => {
+    const state = withToolCalls(
+      [{ ...requested('call-1'), started: true, ended: true, toolClass: 'read' }],
+      { lastStep: 3 },
+    );
+
+    expect(events(state, recover)).toEqual([
+      { _tag: 'RunContinued', threadId: 't1', runId: 'r1', step: 3, liveOutputId: 'o2', inForce },
+    ]);
+  });
+
+  test('records a call that is not a read and was cut off as cut off, and leaves a read to run again', () => {
+    const state = withToolCalls(
+      [
+        { ...requested('call-1'), started: true, ended: true, toolClass: 'read' },
+        { ...requested('call-2', 'write'), started: true, toolClass: 'consequential' },
+        { ...requested('call-3'), started: true, toolClass: 'read' },
+      ],
+      { lastStep: 5 },
+    );
+
+    expect(events(state, recover)).toEqual([
+      {
+        _tag: 'ToolCallEnded',
+        threadId: 't1',
+        runId: 'r1',
+        step: 6,
+        toolCallId: 'call-2',
+        outcome: 'cut-off',
+        content: toolCallCutOff.restart,
+        durationMs: null,
+      },
+      { _tag: 'RunContinued', threadId: 't1', runId: 'r1', step: 6, liveOutputId: 'o2', inForce },
+    ]);
+  });
+
+  test('a Run cut off twice at the same step records its open calls before it fails', () => {
+    const state = withToolCalls([{ ...requested('call-1'), started: true, toolClass: 'read' }], {
+      lastStep: 2,
+      continuedAtStep: 2,
+    });
+
+    expect(events(state, recover)).toEqual([
+      expect.objectContaining({ toolCallId: 'call-1', outcome: 'cut-off', step: 3 }),
+      { _tag: 'RunFailed', threadId: 't1', runId: 'r1', reason: cutOffTwiceReason },
+    ]);
   });
 });

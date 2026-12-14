@@ -21,6 +21,18 @@ export {
 } from './agent-identity.ts';
 export { textAdapterFor } from './model-adapter.ts';
 export { startRun, type RunMessages } from './run.ts';
+export {
+  defineTool,
+  offeredTools,
+  readToolsOnly,
+  toolRegistry,
+  ToolError,
+  type ApprovalText,
+  type OdinTool,
+  type PreparedCall,
+  type ToolClass,
+  type ToolRegistry,
+} from './tools.ts';
 export { serverStatus, type ServerStatus } from './server-status.ts';
 export {
   CommandRejected,
@@ -35,7 +47,12 @@ export {
   type ThreadRecord,
   type Topic,
 } from './thread-store/decider.ts';
-export { type OdinEvent, type RunInForce, type StoredEvent } from './thread-store/events.ts';
+export {
+  type OdinEvent,
+  type RunInForce,
+  type StoredEvent,
+  type ToolCallOutcome,
+} from './thread-store/events.ts';
 export type {
   ModelCallOutcome,
   ModelCallPurpose,
@@ -63,6 +80,7 @@ export type {
   Exchange,
   ExchangeAttachment,
   ThreadSummary,
+  ToolCallLine,
   TranscriptEntry,
 } from './thread-store/chat-view.ts';
 export type { AgentSection } from './thread-store/events.ts';

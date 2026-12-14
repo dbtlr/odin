@@ -41,11 +41,19 @@ const expectedTurn = {
     status: 'completed',
     liveOutput: 'r1',
     lastStep: 1,
+    lastReplyStep: 1,
     continuedAtStep: null,
   }),
   messages: [
-    { sequence: 3, role: 'user', text: 'Hello?', attachments: [] },
-    { sequence: 5, role: 'assistant', text: 'Hello from Odin.', attachments: [] },
+    { sequence: 3, role: 'user', text: 'Hello?', attachments: [], toolCalls: [], toolCallId: null },
+    {
+      sequence: 5,
+      role: 'assistant',
+      text: 'Hello from Odin.',
+      attachments: [],
+      toolCalls: [],
+      toolCallId: null,
+    },
   ],
 };
 
@@ -103,7 +111,9 @@ test('a rejected command in a batch records none of the batch', async () => {
   const messages = await withStore(
     Effect.flatMap(ThreadStore, (store) => store.threadMessages('t1')),
   );
-  expect(messages).toEqual([{ sequence: 3, role: 'user', text: 'Hello?', attachments: [] }]);
+  expect(messages).toEqual([
+    { sequence: 3, role: 'user', text: 'Hello?', attachments: [], toolCalls: [], toolCallId: null },
+  ]);
 });
 
 test('a failed projection update rolls back the events of its transaction', async () => {
@@ -220,6 +230,7 @@ test("a Thread's running Run is read until it ends, and the next turn then start
       status: 'running',
       liveOutput: 'r1',
       lastStep: 0,
+      lastReplyStep: 0,
       continuedAtStep: null,
     }),
   );
@@ -234,8 +245,15 @@ test("a Thread's messages carry the sequence number of the event that recorded e
   );
 
   expect(messages).toEqual([
-    { sequence: 3, role: 'user', text: 'Hello?', attachments: [] },
-    { sequence: 5, role: 'assistant', text: 'Hello from Odin.', attachments: [] },
+    { sequence: 3, role: 'user', text: 'Hello?', attachments: [], toolCalls: [], toolCallId: null },
+    {
+      sequence: 5,
+      role: 'assistant',
+      text: 'Hello from Odin.',
+      attachments: [],
+      toolCalls: [],
+      toolCallId: null,
+    },
   ]);
 });
 
@@ -279,7 +297,7 @@ test('the list and transcript agree on a Run cut off twice and only show this Ag
       latest,
     },
   ]);
-  expect(view.transcript).toEqual([{ ...latest, replies: [] }]);
+  expect(view.transcript).toEqual([{ ...latest, replies: [], toolCalls: [] }]);
 });
 
 test('a list row keeps its first title and offers the latest message after a stopped continuation', async () => {

@@ -18,13 +18,16 @@ import type {
   InputRecord,
   RunRecord,
   ThreadRecord,
+  ToolCallRecord,
 } from './decider.ts';
 import {
   decodeStoredEvent,
   encodeEventPayload,
   InputContent,
   Principal,
+  RequestedToolCall,
   streamIdOf,
+  ToolClass,
 } from './events.ts';
 import type { OdinEvent, StoredEvent } from './events.ts';
 import { threadStoreMigrations } from './migrations.ts';
@@ -34,14 +37,21 @@ import type { ModelCallEnd, ModelCallRecord, ModelCallStart } from './model-call
 /** The Thread store could not read or write its database. */
 export class StoreError extends Data.TaggedError('StoreError')<{ readonly message: string }> {}
 
-/** One entry of the conversation the model sees. */
+/**
+ * One entry of the conversation the model sees: an Input, a reply, or the
+ * result of a tool call, whose role is `tool`.
+ */
 export interface ThreadMessage {
   /** The sequence number of the event that recorded the message. */
   readonly sequence: number;
-  readonly role: 'user' | 'assistant';
+  readonly role: 'user' | 'assistant' | 'tool';
   readonly text: string;
   /** A `user` message's attachments, in the order the owner added them. */
   readonly attachments: ReadonlyArray<AttachmentRef>;
+  /** An `assistant` message's tool calls, in the order the model made them. */
+  readonly toolCalls: ReadonlyArray<RequestedToolCall>;
+  /** For a `tool` message, the tool call it is the result of. */
+  readonly toolCallId: string | null;
 }
 
 /** An attachment's stored bytes and the content type the server checked. */
@@ -84,6 +94,12 @@ export class ThreadStore extends Context.Service<
     readonly contextMessages: (
       threadId: string,
     ) => Effect.Effect<ReadonlyArray<ThreadMessage>, StoreError>;
+    /** The tool calls of a Run that have no recorded result, in the order its replies made them. */
+    readonly openToolCalls: (
+      runId: string,
+    ) => Effect.Effect<ReadonlyArray<ToolCallRecord>, StoreError>;
+    /** The Principal of the Input that started a Run. */
+    readonly runPrincipal: (runId: string) => Effect.Effect<Option.Option<Principal>, StoreError>;
     /** The sequence of the event the Thread's context pointer is at. */
     readonly contextPointer: (threadId: string) => Effect.Effect<Option.Option<number>, StoreError>;
     /** Writes a Model call's record as it begins (ADR-0009). Not an event. */
@@ -178,6 +194,7 @@ const RunRow = Schema.Struct({
   status: Schema.Literals(['running', 'completed', 'stopped', 'failed']),
   live_output: Schema.String,
   last_step: Schema.Number,
+  last_reply_step: Schema.Number,
   continued_at_step: Schema.NullOr(Schema.Number),
 });
 function toRunRecord(row: typeof RunRow.Type): RunRecord {
@@ -188,9 +205,27 @@ function toRunRecord(row: typeof RunRow.Type): RunRecord {
     status: row.status,
     liveOutput: row.live_output,
     lastStep: row.last_step,
+    lastReplyStep: row.last_reply_step,
     continuedAtStep: row.continued_at_step,
   };
 }
+const runColumns =
+  'id, thread_id, input_id, status, live_output, last_step, last_reply_step, continued_at_step';
+const ToolCallRow = Schema.Struct({
+  id: Schema.String,
+  runId: Schema.String,
+  name: Schema.String,
+  arguments: Schema.String,
+  replyStep: Schema.Number,
+  toolClass: Schema.NullOr(ToolClass),
+  started: Schema.Number,
+  ended: Schema.Number,
+});
+function toToolCallRecord(row: typeof ToolCallRow.Type): ToolCallRecord {
+  return { ...row, started: row.started === 1, ended: row.ended === 1 };
+}
+const RequestedToolCalls = Schema.Array(RequestedToolCall);
+const encodeToolCalls = Schema.encodeSync(Schema.fromJsonString(RequestedToolCalls));
 const AttachmentRefs = Schema.Array(
   Schema.Struct({
     id: Schema.String,
@@ -202,9 +237,11 @@ const AttachmentRefs = Schema.Array(
 const encodeAttachmentRefs = Schema.encodeSync(Schema.fromJsonString(AttachmentRefs));
 const MessageRow = Schema.Struct({
   sequence: Schema.Number,
-  role: Schema.Literals(['user', 'assistant']),
+  role: Schema.Literals(['user', 'assistant', 'tool']),
   text: Schema.String,
   attachments: Schema.fromJsonString(AttachmentRefs),
+  toolCalls: Schema.fromJsonString(RequestedToolCalls),
+  toolCallId: Schema.NullOr(Schema.String),
 });
 const HeldContentRow = Schema.Struct({
   id: Schema.String,
@@ -278,35 +315,41 @@ export const makeThreadStore = Effect.gen(function* () {
     );
   const run = (id: string) =>
     Effect.map(
-      first(
-        RunRow,
-        sql`SELECT id, thread_id, input_id, status, live_output, last_step, continued_at_step FROM runs WHERE id = ${id}`,
-      ),
+      first(RunRow, sql`SELECT ${sql.literal(runColumns)} FROM runs WHERE id = ${id}`),
       Option.map(toRunRecord),
     );
   const runningRun = (threadId: string) =>
     Effect.map(
       first(
         RunRow,
-        sql`SELECT id, thread_id, input_id, status, live_output, last_step, continued_at_step FROM runs WHERE thread_id = ${threadId} AND status = 'running'`,
+        sql`SELECT ${sql.literal(runColumns)} FROM runs WHERE thread_id = ${threadId} AND status = 'running'`,
       ),
       Option.map(toRunRecord),
     );
 
   const runningRuns = Effect.map(
-    rows(
-      RunRow,
-      sql`SELECT id, thread_id, input_id, status, live_output, last_step, continued_at_step FROM runs WHERE status = 'running'`,
-    ),
+    rows(RunRow, sql`SELECT ${sql.literal(runColumns)} FROM runs WHERE status = 'running'`),
     (found) => found.map(toRunRecord),
   );
   const runsOfInput = (inputId: string) =>
     Effect.map(
-      rows(
-        RunRow,
-        sql`SELECT id, thread_id, input_id, status, live_output, last_step, continued_at_step FROM runs WHERE input_id = ${inputId}`,
-      ),
+      rows(RunRow, sql`SELECT ${sql.literal(runColumns)} FROM runs WHERE input_id = ${inputId}`),
       (found) => found.map(toRunRecord),
+    );
+
+  /** A Run's tool calls in the order its replies made them; with `open`, only those with no result. */
+  const toolCallsOf = (runId: string, open = false) =>
+    Effect.map(
+      rows(
+        ToolCallRow,
+        sql`
+          SELECT id, run_id AS runId, name, arguments, reply_step AS replyStep, tool_class AS toolClass,
+            started_step IS NOT NULL AS started, ended_step IS NOT NULL AS ended
+          FROM tool_calls WHERE run_id = ${runId} ${open ? sql`AND ended_step IS NULL` : sql``}
+          ORDER BY reply_step, position
+        `,
+      ),
+      (found) => found.map(toToolCallRecord),
     );
 
   /** Loads the records a command names into a decision state. */
@@ -360,6 +403,7 @@ export const makeThreadStore = Effect.gen(function* () {
         ),
       );
       return {
+        toolCalls: runId === undefined ? [] : yield* toolCallsOf(runId),
         heldContent: new Map(
           held
             .flat()
@@ -481,8 +525,40 @@ export const makeThreadStore = Effect.gen(function* () {
       case 'AssistantMessageRecorded':
         return Effect.all([
           sql`
-            INSERT INTO messages (sequence, thread_id, role, text)
-            VALUES (${sequence}, ${event.threadId}, 'assistant', ${event.text})
+            INSERT INTO messages (sequence, thread_id, role, text, tool_calls)
+            VALUES (${sequence}, ${event.threadId}, 'assistant', ${event.text}, ${encodeToolCalls(event.toolCalls)})
+          `,
+          sql`
+            UPDATE runs SET last_step = MAX(last_step, ${event.step}),
+              last_reply_step = MAX(last_reply_step, ${event.step})
+            WHERE id = ${event.runId}
+          `,
+          ...event.toolCalls.map(
+            (call, position) => sql`
+              INSERT INTO tool_calls (run_id, id, thread_id, reply_step, position, name, arguments)
+              VALUES (${event.runId}, ${call.id}, ${event.threadId}, ${event.step}, ${position}, ${call.name}, ${call.arguments})
+            `,
+          ),
+        ]).pipe(Effect.asVoid);
+      case 'ToolCallStarted':
+        return Effect.all([
+          sql`
+            UPDATE tool_calls SET tool_class = ${event.toolClass},
+              principal = ${encodePrincipal(event.principal)}, started_step = ${event.step}
+            WHERE run_id = ${event.runId} AND id = ${event.toolCallId}
+          `,
+          sql`UPDATE runs SET last_step = MAX(last_step, ${event.step}) WHERE id = ${event.runId}`,
+        ]).pipe(Effect.asVoid);
+      case 'ToolCallEnded':
+        return Effect.all([
+          sql`
+            UPDATE tool_calls SET ended_step = ${event.step}, outcome = ${event.outcome},
+              duration_ms = ${event.durationMs}
+            WHERE run_id = ${event.runId} AND id = ${event.toolCallId}
+          `,
+          sql`
+            INSERT INTO messages (sequence, thread_id, role, text, tool_call_id)
+            VALUES (${sequence}, ${event.threadId}, 'tool', ${event.content}, ${event.toolCallId})
           `,
           sql`UPDATE runs SET last_step = MAX(last_step, ${event.step}) WHERE id = ${event.runId}`,
         ]).pipe(Effect.asVoid);
@@ -601,7 +677,7 @@ export const makeThreadStore = Effect.gen(function* () {
   const messagesQuery = (threadId: string, from: number) =>
     rows(
       MessageRow,
-      sql`SELECT sequence, role, text, attachments FROM messages WHERE thread_id = ${threadId} AND sequence >= ${from} ORDER BY sequence`,
+      sql`SELECT sequence, role, text, attachments, tool_calls AS toolCalls, tool_call_id AS toolCallId FROM messages WHERE thread_id = ${threadId} AND sequence >= ${from} ORDER BY sequence`,
     );
 
   const contextPointer = (threadId: string) =>
@@ -706,6 +782,7 @@ export const makeThreadStore = Effect.gen(function* () {
         yield* sql`DELETE FROM runs`;
         yield* sql`DELETE FROM messages`;
         yield* sql`DELETE FROM context_pointers`;
+        yield* sql`DELETE FROM tool_calls`;
         const log = yield* events;
         yield* Effect.forEach(log, project, { discard: true });
       }),
@@ -735,6 +812,15 @@ export const makeThreadStore = Effect.gen(function* () {
       ),
     threadMessages: (threadId) => messagesQuery(threadId, 0),
     contextMessages,
+    openToolCalls: (runId) => toolCallsOf(runId, true),
+    runPrincipal: (runId) =>
+      Effect.map(
+        first(
+          Schema.Struct({ principal: Schema.fromJsonString(Principal) }),
+          sql`SELECT i.principal FROM runs r JOIN inputs i ON i.id = r.input_id WHERE r.id = ${runId}`,
+        ),
+        Option.map((row) => row.principal),
+      ),
     contextPointer,
     startModelCall: (call) => modelCallRecords.start(call).pipe(Effect.mapError(toStoreError)),
     recordContext: ({ modelCallId, threadId, body }) =>

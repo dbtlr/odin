@@ -8,11 +8,15 @@ import { Effect, Option, Stream } from 'effect';
 import type { SqlClient } from 'effect/sql';
 import { afterEach, beforeEach, expect, test } from 'vite-plus/test';
 import { startRun } from '../src/run.ts';
-import { cutOffTwiceReason } from '../src/thread-store/decider.ts';
+import { cutOffTwiceReason, toolCallCutOff } from '../src/thread-store/decider.ts';
+import { threadModelMessages } from '../src/thread-store/model-messages.ts';
 import { recordRun } from '../src/thread-store/record-run.ts';
 import { recoverRuns } from '../src/thread-store/recovery.ts';
 import { ThreadStore, threadStoreLayer } from '../src/thread-store/store.ts';
-import { agent, inForce, modelSelection, openTurn } from './fixtures.ts';
+import { toolRegistry } from '../src/tools.ts';
+import { agent, inForce, modelSelection, openTurn, owner } from './fixtures.ts';
+import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
+import { lookupWord, sendNote } from './fixtures/test-tools.ts';
 
 const childScript = fileURLToPath(new URL('fixtures/run-until-killed.ts', import.meta.url));
 
@@ -31,9 +35,16 @@ function withStore<A, E>(program: Effect.Effect<A, E, ThreadStore | SqlClient.Sq
   return Effect.runPromise(program.pipe(Effect.provide(threadStoreLayer({ file }))));
 }
 
-/** Starts Run r1 on Thread t1 in a child process and kills it with SIGKILL while the reply streams. */
-async function killMidRun(): Promise<void> {
-  const child = spawn(process.execPath, [childScript, file], { stdio: ['ignore', 'pipe', 'pipe'] });
+/**
+ * Starts Run r1 on Thread t1 in a child process and kills it with SIGKILL at
+ * `point`: while the reply streams, by default (see fixtures/run-until-killed.ts).
+ */
+async function killMidRun(
+  point: 'reply' | 'read-tool' | 'write-tool' | 'after-result' = 'reply',
+): Promise<void> {
+  const child = spawn(process.execPath, [childScript, file, point], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   let stderr = '';
   child.stderr.on('data', (data: Buffer) => {
     stderr += data.toString();
@@ -159,6 +170,7 @@ test('a Run cut off by a killed process continues under its own id with a new li
         status: 'running',
         liveOutput: 'o2',
         lastStep: 0,
+        lastReplyStep: 0,
         continuedAtStep: 0,
       },
       step: 0,
@@ -284,4 +296,142 @@ test('opening the store does not settle a running Run', async () => {
   const r1 = await withStore(runStatus('r1'));
 
   expect(r1).toEqual(Option.some('running'));
+});
+
+/**
+ * Recovers the Runs a killed process left, then continues Run r1 as the
+ * server would, from the step after its last recorded one, with both test
+ * tools registered and the model answering "Done.". Reports what each tool
+ * ran, the log, the continued Model call's request, and the Run's status.
+ */
+const recoverAndContinue = Effect.gen(function* () {
+  const store = yield* ThreadStore;
+  const [continued] = yield* recover('o2');
+  const ran: Array<string> = [];
+  const tools = toolRegistry([
+    lookupWord((word) =>
+      Effect.sync(() => {
+        ran.push(`lookup_word ${word}`);
+        return { word, found: true };
+      }),
+    ),
+    sendNote((note) =>
+      Effect.sync(() => {
+        ran.push(`send_note ${note}`);
+        return { sent: true };
+      }),
+    ),
+  ]);
+  const model = scriptedCompletions([{ text: 'Done.' }]);
+  yield* recordRun({
+    runId: 'r1',
+    threadId: 't1',
+    step: (continued?.step ?? 0) + 1,
+    model: modelSelection,
+    tools,
+    chunks: (wrapFetch) =>
+      Stream.unwrap(
+        Effect.map(threadModelMessages('t1'), (messages) =>
+          startRun({
+            agent,
+            adapter: model.adapter,
+            messages,
+            threadId: 't1',
+            runId: 'r1',
+            tools,
+            wrapFetch: model.wrapFetch(wrapFetch),
+          }),
+        ),
+      ),
+  }).pipe(Stream.runDrain);
+  const calls = yield* store.modelCalls('r1');
+  const lastRequest = yield* store.contextRequest(calls.at(-1)!.id);
+  return {
+    continued,
+    ran,
+    log: (yield* store.events).map(({ event }) => event),
+    lastRequest: requestOf(Option.getOrThrow(lastRequest)),
+    r1: yield* runStatus('r1'),
+  };
+});
+
+/** The tool call steps of a log: each reply's tool calls, each start, and each result. */
+const toolSteps = (log: ReadonlyArray<{ readonly _tag: string }>) =>
+  log.flatMap((event) =>
+    event._tag === 'ToolCallStarted' || event._tag === 'ToolCallEnded' ? [event] : [],
+  );
+
+test('after a restart, a tool call with a recorded result is not run again, and the Run goes on from the next Model call', async () => {
+  await killMidRun('after-result');
+
+  const result = await withStore(recoverAndContinue);
+
+  expect(result.continued).toMatchObject({ step: 3 });
+  expect(result.ran).toEqual([]);
+  expect(toolSteps(result.log)).toMatchObject([
+    { _tag: 'ToolCallStarted', step: 2, toolCallId: 'call-1', toolClass: 'read', principal: owner },
+    { _tag: 'ToolCallEnded', step: 3, toolCallId: 'call-1', outcome: 'returned' },
+  ]);
+  expect(result.lastRequest.messages.at(-1)).toEqual({
+    role: 'tool',
+    tool_call_id: 'call-1',
+    content: '{"word":"Run","found":true}',
+  });
+  expect(result.log.at(-2)).toMatchObject({
+    _tag: 'AssistantMessageRecorded',
+    step: 4,
+    text: 'Done.',
+  });
+  expect(result.r1).toEqual(Option.some('completed'));
+});
+
+test('after a restart, a read that was cut off runs again, with no second start', async () => {
+  await killMidRun('read-tool');
+
+  const result = await withStore(recoverAndContinue);
+
+  expect(result.continued).toMatchObject({ step: 2 });
+  expect(result.ran).toEqual(['lookup_word Run']);
+  expect(toolSteps(result.log)).toMatchObject([
+    { _tag: 'ToolCallStarted', step: 2, toolCallId: 'call-1', toolClass: 'read' },
+    { _tag: 'ToolCallEnded', step: 3, toolCallId: 'call-1', outcome: 'returned' },
+  ]);
+  expect(result.r1).toEqual(Option.some('completed'));
+});
+
+test('after a restart, a call that is not a read and was cut off is recorded as cut off, the model is told, and nothing runs it again', async () => {
+  await killMidRun('write-tool');
+
+  const result = await withStore(recoverAndContinue);
+
+  expect(result.continued).toMatchObject({ step: 3 });
+  expect(result.ran).toEqual([]);
+  expect(toolSteps(result.log)).toEqual([
+    expect.objectContaining({
+      _tag: 'ToolCallStarted',
+      step: 2,
+      toolClass: 'consequential',
+      principal: owner,
+    }),
+    {
+      _tag: 'ToolCallEnded',
+      threadId: 't1',
+      runId: 'r1',
+      step: 3,
+      toolCallId: 'call-1',
+      outcome: 'cut-off',
+      content: toolCallCutOff.restart,
+      durationMs: null,
+    },
+  ]);
+  // Recovery records the cut-off call in the transaction that continues the Run.
+  expect(result.log.findIndex(({ _tag }) => _tag === 'RunContinued')).toBe(
+    result.log.findIndex(({ _tag }) => _tag === 'ToolCallEnded') + 1,
+  );
+  expect(result.lastRequest.messages.at(-1)).toEqual({
+    role: 'tool',
+    tool_call_id: 'call-1',
+    content: toolCallCutOff.restart,
+  });
+  expect(result.r1).toEqual(Option.some('completed'));
 });

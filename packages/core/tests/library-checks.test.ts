@@ -1,0 +1,422 @@
+// The TanStack AI behaviors Odin's tool loop relies on, checked against model
+// stand-ins (ADR-0011). Each test's name says which behavior it guards, so a
+// library release that changes one fails here first. The results chose the
+// loop's shape; see the Changelog of docs/decisions/0011-loop-from-public-interfaces.md.
+import {
+  chat,
+  readInterruptBinding,
+  toolDefinition,
+  validateInterruptResumeBatch,
+} from '@tanstack/ai';
+import type { StreamChunk } from '@tanstack/ai';
+import { fakeText } from '@tanstack/ai/testing';
+import { toolSchema } from '@tanstack/ai-effect';
+import { openaiCompatibleText } from '@tanstack/ai-openai/compatible';
+import { Schema } from 'effect';
+import { expect, test } from 'vite-plus/test';
+
+const lookupDefinition = toolDefinition({
+  name: 'lookup',
+  description: 'Look a word up.',
+  inputSchema: toolSchema(Schema.Struct({ word: Schema.String })),
+});
+const writeDefinition = toolDefinition({
+  name: 'write',
+  description: 'Write a note.',
+  inputSchema: toolSchema(Schema.Struct({ note: Schema.String })),
+});
+
+async function collect(stream: AsyncIterable<StreamChunk>): Promise<Array<StreamChunk>> {
+  const chunks: Array<StreamChunk> = [];
+  for await (const chunk of stream) {
+    chunks.push(chunk);
+  }
+  return chunks;
+}
+
+const types = (chunks: ReadonlyArray<StreamChunk>): Array<string> => chunks.map(({ type }) => type);
+const results = (chunks: ReadonlyArray<StreamChunk>) =>
+  chunks.flatMap((chunk) =>
+    chunk.type === 'TOOL_CALL_RESULT' ? [{ id: chunk.toolCallId, content: chunk.content }] : [],
+  );
+
+/** One model turn that calls `lookup` and then `write`. */
+const twoCalls = {
+  toolCalls: [
+    { name: 'lookup', input: { word: 'odin' }, id: 'call-lookup' },
+    { name: 'write', input: { note: 'hi' }, id: 'call-write' },
+  ],
+};
+
+/** Server tools that count how often each one runs. */
+function countedTools() {
+  const runs = { lookup: 0, write: 0 };
+  return {
+    runs,
+    lookup: lookupDefinition.server(async () => {
+      runs.lookup += 1;
+      return { found: true };
+    }),
+    write: writeDefinition.server(async () => {
+      runs.write += 1;
+      return { written: true };
+    }),
+  };
+}
+
+// Check 1: through public hooks, one tool call can be held back without a
+// result while the loop stops cleanly before the next model call. It does not
+// hold: each hook either gives the call a result or ends the run.
+
+test('check 1 does not hold: a guard that skips a call gives the model a result for it', async () => {
+  const model = fakeText();
+  model.setResponses([twoCalls, { text: 'Done.' }]);
+  const tools = countedTools();
+
+  const chunks = await collect(
+    chat({
+      adapter: model,
+      messages: [{ role: 'user', content: 'Note it.' }],
+      threadId: 't1',
+      tools: [tools.lookup, tools.write],
+      middleware: [
+        {
+          onGuardToolCall: (_context, call) =>
+            call.toolName === 'write' ? { type: 'skip', result: null } : undefined,
+        },
+      ],
+    }),
+  );
+
+  expect(tools.runs).toEqual({ lookup: 1, write: 0 });
+  expect(results(chunks)).toEqual([
+    { id: 'call-lookup', content: '{"found":true}' },
+    { id: 'call-write', content: 'null' },
+  ]);
+  // The skipped call's result went to the model in a second model call.
+  expect(model.state.callCount).toBe(2);
+});
+
+test('check 1 does not hold: a guard that aborts ends the run with no terminal chunk and drops the result of a call that ran', async () => {
+  const model = fakeText();
+  model.setResponses([twoCalls, { text: 'Done.' }]);
+  const tools = countedTools();
+  const ends: Array<string> = [];
+
+  const chunks = await collect(
+    chat({
+      adapter: model,
+      messages: [{ role: 'user', content: 'Note it.' }],
+      threadId: 't1',
+      tools: [tools.lookup, tools.write],
+      middleware: [
+        {
+          onGuardToolCall: (_context, call) =>
+            call.toolName === 'write' ? { type: 'abort', reason: 'held back' } : undefined,
+          onAbort: () => void ends.push('abort'),
+          onFinish: () => void ends.push('finish'),
+          onError: () => void ends.push('error'),
+        },
+      ],
+    }),
+  );
+
+  expect(tools.runs).toEqual({ lookup: 1, write: 0 });
+  expect(ends).toEqual(['abort']);
+  expect(results(chunks)).toEqual([]);
+  expect(types(chunks).at(-1)).toBe('TOOL_CALL_END');
+  expect(model.state.callCount).toBe(1);
+});
+
+test('check 1 does not hold: onShouldContinue stops the loop only after every call of the turn has a result', async () => {
+  const model = fakeText();
+  model.setResponses([twoCalls, { text: 'Done.' }]);
+  const tools = countedTools();
+
+  const chunks = await collect(
+    chat({
+      adapter: model,
+      messages: [{ role: 'user', content: 'Note it.' }],
+      threadId: 't1',
+      tools: [tools.lookup, tools.write],
+      middleware: [{ onShouldContinue: () => false }],
+    }),
+  );
+
+  expect(model.state.callCount).toBe(1);
+  expect(tools.runs).toEqual({ lookup: 1, write: 1 });
+  expect(results(chunks).map(({ id }) => id)).toEqual(['call-lookup', 'call-write']);
+});
+
+test('check 1, what holds per tool: a tool handed over without an implementation is held back with no result, and the loop stops before the next model call', async () => {
+  const model = fakeText();
+  model.setResponses([twoCalls, { text: 'Done.' }]);
+
+  const chunks = await collect(
+    chat({
+      adapter: model,
+      messages: [{ role: 'user', content: 'Note it.' }],
+      threadId: 't1',
+      tools: [lookupDefinition, writeDefinition],
+    }),
+  );
+
+  expect(model.state.callCount).toBe(1);
+  expect(results(chunks)).toEqual([]);
+  expect(chunks.filter((chunk) => chunk.type === 'TOOL_CALL_END')).toMatchObject([
+    { toolCallId: 'call-lookup', input: { word: 'odin' } },
+    { toolCallId: 'call-write', input: { note: 'hi' } },
+  ]);
+  expect(chunks.at(-1)).toMatchObject({
+    type: 'RUN_FINISHED',
+    metadata: { tanstack: { finishReason: 'tool_calls' } },
+  });
+});
+
+test('check 1, what holds per tool: a chat() given tool calls and their results in its history calls the model once', async () => {
+  const model = fakeText();
+  model.setResponses([{ text: 'It means the Allfather.' }, { text: 'A second call.' }]);
+
+  const chunks = await collect(
+    chat({
+      adapter: model,
+      messages: [
+        { role: 'user', content: 'Look it up.' },
+        {
+          role: 'assistant',
+          content: null,
+          toolCalls: [
+            {
+              id: 'call-lookup',
+              type: 'function',
+              function: { name: 'lookup', arguments: '{"word":"odin"}' },
+            },
+          ],
+        },
+        { role: 'tool', toolCallId: 'call-lookup', content: '{"found":true}' },
+      ],
+      threadId: 't1',
+      tools: [lookupDefinition],
+    }),
+  );
+
+  expect(model.state.callCount).toBe(1);
+  expect(results(chunks)).toEqual([]);
+  expect(chunks.at(-1)).toMatchObject({
+    type: 'RUN_FINISHED',
+    metadata: { tanstack: { finishReason: 'stop' } },
+  });
+});
+
+// Check 2: a multi-turn chat() gives a reliable signal that each model turn
+// finished cleanly. It holds, through the OpenAI-compatible adapter Odin uses.
+
+/** A Chat Completions stream: each chunk as one Server-Sent Event, ending with [DONE] when `done`. */
+function completionStream(deltas: ReadonlyArray<unknown>, done: boolean): Response {
+  const events = deltas.map((delta) => `data: ${JSON.stringify(delta)}\n\n`).join('');
+  return new Response(events + (done ? 'data: [DONE]\n\n' : ''), {
+    headers: { 'content-type': 'text/event-stream' },
+  });
+}
+
+/** One Chat Completions chunk with `delta`, and `finish` as its finish reason. */
+function completionChunk(delta: unknown, finish: string | null = null) {
+  return {
+    id: 'completion',
+    object: 'chat.completion.chunk',
+    created: 0,
+    model: 'test-model',
+    choices: [{ index: 0, delta, finish_reason: finish }],
+  };
+}
+
+const lookupCall = {
+  role: 'assistant',
+  tool_calls: [
+    {
+      index: 0,
+      id: 'call-lookup',
+      type: 'function',
+      function: { name: 'lookup', arguments: '{"word":"odin"}' },
+    },
+  ],
+};
+
+/** Runs chat() through the OpenAI-compatible adapter against one scripted response per model call. */
+async function chatCompletions(responses: ReadonlyArray<() => Response>) {
+  let calls = 0;
+  let lookups = 0;
+  const lookup = lookupDefinition.server(async () => {
+    lookups += 1;
+    return { found: true };
+  });
+  const chunks = await collect(
+    chat({
+      adapter: openaiCompatibleText('test-model', {
+        baseURL: 'https://models.example/v1',
+        apiKey: 'test',
+        api: 'chat-completions',
+      }),
+      messages: [{ role: 'user', content: 'Look it up.' }],
+      threadId: 't1',
+      tools: [lookup],
+      wrapFetch: () => async () => {
+        const response = responses[calls];
+        calls += 1;
+        if (response === undefined) {
+          throw new Error('The model stand-in has no more responses.');
+        }
+        return response();
+      },
+    }),
+  );
+  return { chunks, calls, lookups };
+}
+
+test('check 2 holds: each model turn that finishes cleanly ends with its own RUN_FINISHED, before its tools run', async () => {
+  const { chunks, calls } = await chatCompletions([
+    () => completionStream([completionChunk(lookupCall), completionChunk({}, 'tool_calls')], true),
+    () =>
+      completionStream(
+        [completionChunk({ role: 'assistant', content: 'Found.' }), completionChunk({}, 'stop')],
+        true,
+      ),
+  ]);
+
+  expect(calls).toBe(2);
+  expect(
+    chunks.flatMap((chunk) =>
+      chunk.type === 'RUN_FINISHED' || chunk.type === 'TOOL_CALL_RESULT' ? [chunk.type] : [],
+    ),
+  ).toEqual(['RUN_FINISHED', 'TOOL_CALL_RESULT', 'RUN_FINISHED']);
+  expect(
+    chunks.flatMap((chunk) =>
+      chunk.type === 'RUN_FINISHED' ? [chunk.metadata?.tanstack?.finishReason] : [],
+    ),
+  ).toEqual(['tool_calls', 'stop']);
+});
+
+test('check 2 holds: a later turn whose stream breaks ends its message, then reports RUN_ERROR with no RUN_FINISHED', async () => {
+  const { chunks, calls } = await chatCompletions([
+    () => completionStream([completionChunk(lookupCall), completionChunk({}, 'tool_calls')], true),
+    () => completionStream([completionChunk({ role: 'assistant', content: 'Fou' })], false),
+  ]);
+
+  expect(calls).toBe(2);
+  const afterResult = types(chunks).slice(types(chunks).indexOf('TOOL_CALL_RESULT') + 1);
+  expect(afterResult).toEqual([
+    'TEXT_MESSAGE_START',
+    'TEXT_MESSAGE_CONTENT',
+    'TEXT_MESSAGE_END',
+    'RUN_ERROR',
+  ]);
+});
+
+test('check 2 holds: a turn whose stream breaks after a tool call reports RUN_ERROR, and its tool does not run', async () => {
+  const { chunks, calls, lookups } = await chatCompletions([
+    () => completionStream([completionChunk(lookupCall)], false),
+  ]);
+
+  expect(calls).toBe(1);
+  expect(lookups).toBe(0);
+  expect(types(chunks).at(-1)).toBe('RUN_ERROR');
+  expect(types(chunks)).not.toContain('RUN_FINISHED');
+});
+
+// Check 3: the library's interrupt and resume protocol can be made durable
+// from its public exports alone. It holds: a paused call continues in a new
+// chat(), with a new adapter, from stored JSON.
+
+const approvedWriteDefinition = toolDefinition({
+  name: 'write',
+  description: 'Write a note.',
+  // A JSON Schema: the approval's response schema is built from it.
+  inputSchema: {
+    type: 'object',
+    properties: { note: { type: 'string' } },
+    required: ['note'],
+  },
+  needsApproval: true,
+});
+
+test('check 3 holds: a call paused for approval continues in a fresh chat() from stored JSON alone', async () => {
+  let writes = 0;
+  const write = approvedWriteDefinition.server(async () => {
+    writes += 1;
+    return { written: true };
+  });
+  const first = fakeText();
+  first.setResponses([{ toolCalls: [{ name: 'write', input: { note: 'hi' }, id: 'call-write' }] }]);
+  const paused = await collect(
+    chat({
+      adapter: first,
+      messages: [{ role: 'user', content: 'Note it.' }],
+      threadId: 't1',
+      runId: 'r1',
+      tools: [write],
+    }),
+  );
+  const stored = JSON.stringify({
+    finished: paused.findLast((chunk) => chunk.type === 'RUN_FINISHED'),
+    snapshot: paused.findLast((chunk) => chunk.type === 'MESSAGES_SNAPSHOT'),
+  });
+  expect(writes).toBe(0);
+
+  // Everything below reads only `stored`, as a new process would.
+  const { finished, snapshot } = JSON.parse(stored);
+  const [descriptor] = finished.outcome.interrupts;
+  const binding = readInterruptBinding(descriptor);
+  expect(binding).toMatchObject({ kind: 'tool-approval', toolCallId: 'call-write' });
+  const resume = [
+    { interruptId: descriptor.id, status: 'resolved' as const, payload: { approved: true } },
+  ];
+  const validated = await validateInterruptResumeBatch({
+    threadId: 't1',
+    interruptedRunId: 'r1',
+    generation: 0,
+    // The stored descriptor is the record's payload: it carries the response schema.
+    pending: [{ interruptId: descriptor.id, payload: descriptor, binding: binding! }],
+    resume,
+    tools: [write],
+  });
+  expect(validated.errors).toEqual([]);
+  const second = fakeText();
+  second.setResponses([{ text: 'Written.' }]);
+  const continued = await collect(
+    chat({
+      adapter: second,
+      messages: snapshot.messages,
+      threadId: 't1',
+      runId: 'r2',
+      parentRunId: 'r1',
+      resume,
+      tools: [write],
+    }),
+  );
+
+  expect(writes).toBe(1);
+  expect(results(continued)).toEqual([{ id: 'call-write', content: '{"written":true}' }]);
+  expect(continued.at(-1)).toMatchObject({ type: 'RUN_FINISHED', runId: 'r2' });
+});
+
+test('check 3 caveat: an approval cannot be built for a tool whose input schema comes from toolSchema of @tanstack/ai-effect', async () => {
+  const model = fakeText();
+  model.setResponses([{ toolCalls: [{ name: 'write', input: { note: 'hi' } }] }]);
+  const write = toolDefinition({
+    name: 'write',
+    description: 'Write a note.',
+    inputSchema: toolSchema(Schema.Struct({ note: Schema.String })),
+    needsApproval: true,
+  }).server(async () => ({ written: true }));
+
+  await expect(
+    collect(
+      chat({
+        adapter: model,
+        messages: [{ role: 'user', content: 'Note it.' }],
+        threadId: 't1',
+        tools: [write],
+      }),
+    ),
+  ).rejects.toThrow('Expected a supported SchemaInput.');
+});

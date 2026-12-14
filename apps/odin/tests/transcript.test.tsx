@@ -14,6 +14,7 @@ const entry = {
   startedAt: '2026-12-12T11:00:00Z',
   endedAt: '2026-12-12T11:00:14Z',
   replies: ['First part'],
+  toolCalls: [],
   status: 'stopped' as const,
 };
 test('a stopped reply keeps its text and offers Send again only while latest', async () => {
@@ -79,3 +80,54 @@ test('an open failure folds when a later Input replaces it as latest', () => {
     'false',
   );
 });
+
+test("a reply's details list each tool call it made, with its outcome and time", async () => {
+  render(
+    <Reply
+      identity={identity}
+      entry={{
+        ...entry,
+        status: 'completed',
+        toolCalls: [
+          {
+            id: 'c1',
+            name: 'lookup_word',
+            startedAt: '2026-12-12T11:00:02Z',
+            endedAt: '2026-12-12T11:00:05Z',
+            outcome: 'returned',
+            durationMs: 3200,
+          },
+          {
+            id: 'c2',
+            name: 'forget_word',
+            endedAt: '2026-12-12T11:00:05Z',
+            outcome: 'failed',
+            durationMs: null,
+          },
+          {
+            id: 'c3',
+            name: 'send_note',
+            startedAt: '2026-12-12T11:00:06Z',
+            endedAt: '2026-12-12T11:00:09Z',
+            outcome: 'cut-off',
+            durationMs: null,
+          },
+        ],
+      }}
+    />,
+  );
+  await userEvent.setup().click(screen.getByRole('button', { name: /Replied in/ }));
+  const lines = screen.getAllByRole('listitem').map((item) => item.textContent);
+  expect(lines).toEqual([
+    `Started at ${clockOf('2026-12-12T11:00:00Z')}`,
+    `Ran lookup_word at ${clockOf('2026-12-12T11:00:02Z')} in 3s`,
+    `forget_word failed at ${clockOf('2026-12-12T11:00:05Z')}`,
+    `send_note was cut off at ${clockOf('2026-12-12T11:00:06Z')}; its outcome is unknown`,
+    `Finished at ${clockOf('2026-12-12T11:00:14Z')}`,
+  ]);
+  expect(screen.getByText('lookup_word').tagName).toBe('CODE');
+});
+
+function clockOf(iso: string) {
+  return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+}

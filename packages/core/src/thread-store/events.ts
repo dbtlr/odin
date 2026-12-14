@@ -184,10 +184,32 @@ const assistantMessageV1 = Schema.TaggedStruct('AssistantMessageRecorded', {
   text: Schema.String,
 });
 
+const assistantMessageV2 = Schema.TaggedStruct('AssistantMessageRecorded', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  step: Schema.Number,
+  modelCallId: Schema.NullOr(Schema.String),
+  messageId: Schema.String,
+  text: Schema.String,
+});
+
+/** The risk level of a tool (docs/glossary.md, Tool class). */
+export const ToolClass = Schema.Literals(['read', 'reversible-scoped', 'consequential']);
+export type ToolClass = typeof ToolClass.Type;
+
+/** One tool call as the model wrote it: its id, the tool's name, and its arguments as JSON text. */
+export const RequestedToolCall = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  arguments: Schema.String,
+});
+export type RequestedToolCall = typeof RequestedToolCall.Type;
+
 /**
  * A model message with the `assistant` role, the Agent's reply, recorded as a
- * step of its Run. `modelCallId` names the Model call that produced it, and is
- * null only for a reply recorded before version 2.
+ * step of its Run with the tool calls it made. `modelCallId` names the Model
+ * call that produced it, and is null only for a reply recorded before version
+ * 2. A reply recorded before version 3 called no tool.
  */
 export const AssistantMessageRecorded = Schema.TaggedStruct('AssistantMessageRecorded', {
   threadId: Schema.String,
@@ -196,6 +218,47 @@ export const AssistantMessageRecorded = Schema.TaggedStruct('AssistantMessageRec
   modelCallId: Schema.NullOr(Schema.String),
   messageId: Schema.String,
   text: Schema.String,
+  toolCalls: Schema.Array(RequestedToolCall),
+});
+
+/**
+ * A tool call about to run, recorded as a step of its Run before the tool
+ * runs (ADR-0009): the tool's Tool class, and the Principal of the Input
+ * that started the Run.
+ */
+export const ToolCallStarted = Schema.TaggedStruct('ToolCallStarted', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  step: Schema.Number,
+  toolCallId: Schema.String,
+  name: Schema.String,
+  toolClass: ToolClass,
+  principal: Principal,
+  arguments: Schema.String,
+});
+
+/**
+ * How a tool call ended: the tool returned or failed, the call was cut off
+ * while it ran so its outcome is unknown, or it never ran because its Run
+ * ended first.
+ */
+export const ToolCallOutcome = Schema.Literals(['returned', 'failed', 'cut-off', 'not-run']);
+export type ToolCallOutcome = typeof ToolCallOutcome.Type;
+
+/**
+ * A tool call's result, recorded as a step of its Run. `content` is what the
+ * model is sent as the result: the tool's result, its error, or the sentence
+ * that says why there is none. `durationMs` is how long the tool ran, or null
+ * when it did not run to an end.
+ */
+export const ToolCallEnded = Schema.TaggedStruct('ToolCallEnded', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  step: Schema.Number,
+  toolCallId: Schema.String,
+  outcome: ToolCallOutcome,
+  content: Schema.String,
+  durationMs: Schema.NullOr(Schema.Number),
 });
 
 export const RunCompleted = Schema.TaggedStruct('RunCompleted', {
@@ -232,6 +295,8 @@ export const OdinEvent = Schema.Union([
   RunStarted,
   RunContinued,
   AssistantMessageRecorded,
+  ToolCallStarted,
+  ToolCallEnded,
   RunCompleted,
   RunStopped,
   RunFailed,
@@ -254,7 +319,9 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   InputReceived: 2,
   RunStarted: 2,
   RunContinued: 1,
-  AssistantMessageRecorded: 2,
+  AssistantMessageRecorded: 3,
+  ToolCallStarted: 1,
+  ToolCallEnded: 1,
   RunCompleted: 1,
   RunStopped: 1,
   RunFailed: 1,
@@ -293,6 +360,9 @@ const decodeInputV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(inputRece
 const decodeRunStartedV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(runStartedV1));
 const decodeAssistantMessageV1 = Schema.decodeUnknownEffect(
   Schema.fromJsonString(assistantMessageV1),
+);
+const decodeAssistantMessageV2 = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(assistantMessageV2),
 );
 const decodeCurrent = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinEvent));
 
@@ -344,7 +414,14 @@ export function decodeStoredEvent({
     // call, which recorded no Model call row.
     return decodeAssistantMessageV1(payload).pipe(
       Effect.mapError(() => invalid),
-      Effect.map((event): OdinEvent => ({ ...event, step: 1, modelCallId: null })),
+      Effect.map((event): OdinEvent => ({ ...event, step: 1, modelCallId: null, toolCalls: [] })),
+    );
+  }
+  if (type === 'AssistantMessageRecorded' && version === 2) {
+    // Version 2 was recorded before the Agent called tools.
+    return decodeAssistantMessageV2(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, toolCalls: [] })),
     );
   }
   if (!isOdinEventType(type) || currentEventVersion[type] !== version) {

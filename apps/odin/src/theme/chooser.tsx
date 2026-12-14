@@ -23,6 +23,7 @@ const example = {
   replies: [
     'Start at the fish market, then walk along the water to Bryggen.\n\n- Take the funicular before eleven.',
   ],
+  toolCalls: [],
 };
 
 interface Props {

@@ -48,9 +48,24 @@ interface StoredFile {
 
 /**
  * One stored message as the model sees it. A message with attachments is its
- * text, when it has any, then each text file, then each image.
+ * text, when it has any, then each text file, then each image. A reply carries
+ * its tool calls, and a tool call's result names the call.
  */
 function modelMessageOf(message: ThreadMessage, files: ReadonlyArray<StoredFile>): ModelMessage {
+  if (message.role === 'tool') {
+    return { role: 'tool', content: message.text, toolCallId: message.toolCallId ?? undefined };
+  }
+  if (message.toolCalls.length > 0) {
+    return {
+      role: message.role,
+      content: message.text === '' ? null : message.text,
+      toolCalls: message.toolCalls.map((call) => ({
+        id: call.id,
+        type: 'function',
+        function: { name: call.name, arguments: call.arguments },
+      })),
+    };
+  }
   if (files.length === 0) {
     return { role: message.role, content: message.text };
   }

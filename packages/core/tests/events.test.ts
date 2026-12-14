@@ -112,6 +112,7 @@ const storedSamples: ReadonlyArray<{
       modelCallId: null,
       messageId: 'm1',
       text: 'Hi.',
+      toolCalls: [],
     },
   },
   {
@@ -119,6 +120,32 @@ const storedSamples: ReadonlyArray<{
     version: 2,
     payload:
       '{"_tag":"AssistantMessageRecorded","threadId":"t1","runId":"r1","step":1,"modelCallId":"c1","messageId":"m1","text":"Hi."}',
+    // Version 2 was recorded before the Agent called tools.
+    decoded: {
+      _tag: 'AssistantMessageRecorded',
+      threadId: 't1',
+      runId: 'r1',
+      step: 1,
+      modelCallId: 'c1',
+      messageId: 'm1',
+      text: 'Hi.',
+      toolCalls: [],
+    },
+  },
+  {
+    type: 'AssistantMessageRecorded',
+    version: 3,
+    payload: String.raw`{"_tag":"AssistantMessageRecorded","threadId":"t1","runId":"r1","step":1,"modelCallId":"c1","messageId":"m1","text":"","toolCalls":[{"id":"call-1","name":"lookup","arguments":"{\"word\":\"odin\"}"}]}`,
+  },
+  {
+    type: 'ToolCallStarted',
+    version: 1,
+    payload: String.raw`{"_tag":"ToolCallStarted","threadId":"t1","runId":"r1","step":2,"toolCallId":"call-1","name":"lookup","toolClass":"read","principal":{"kind":"owner"},"arguments":"{\"word\":\"odin\"}"}`,
+  },
+  {
+    type: 'ToolCallEnded',
+    version: 1,
+    payload: String.raw`{"_tag":"ToolCallEnded","threadId":"t1","runId":"r1","step":3,"toolCallId":"call-1","outcome":"returned","content":"{\"found\":true}","durationMs":12}`,
   },
   {
     type: 'RunContinued',

@@ -1,6 +1,13 @@
 import { Data, Result } from 'effect';
 import type { AttachmentRef } from '../attachments.ts';
-import type { AgentSection, OdinEvent, Principal, RunInForce } from './events.ts';
+import type {
+  AgentSection,
+  OdinEvent,
+  Principal,
+  RequestedToolCall,
+  RunInForce,
+  ToolClass,
+} from './events.ts';
 
 // The decider turns a command and the state it needs into events, or a
 // rejection. It does no I/O and reads no clock: the store loads the state from
@@ -67,8 +74,25 @@ export interface RunRecord {
   readonly liveOutput: string;
   /** The Run's last recorded step, or 0 when it has recorded none. */
   readonly lastStep: number;
+  /** The step of the Run's last recorded reply, or 0 when it has recorded none. */
+  readonly lastReplyStep: number;
   /** The step the Run last continued from after a restart, or null when it never continued. */
   readonly continuedAtStep: number | null;
+}
+
+/** One tool call a Run's reply made, and how far it has got. */
+export interface ToolCallRecord {
+  readonly id: string;
+  readonly runId: string;
+  readonly name: string;
+  /** The arguments as the model wrote them, as JSON text. */
+  readonly arguments: string;
+  /** The step of the reply that made the call. */
+  readonly replyStep: number;
+  /** The tool's Tool class, once the call has started. */
+  readonly toolClass: ToolClass | null;
+  readonly started: boolean;
+  readonly ended: boolean;
 }
 
 /**
@@ -90,6 +114,8 @@ export interface DecisionState {
   readonly runs: ReadonlyMap<string, RunRecord>;
   /** For Receive Input, the held content of each attachment it reuses. */
   readonly heldContent: ReadonlyMap<string, HeldContent>;
+  /** For a command on a Run, the tool calls of the Run, in the order its replies made them. */
+  readonly toolCalls: ReadonlyArray<ToolCallRecord>;
 }
 
 export const emptyDecisionState: DecisionState = {
@@ -101,6 +127,7 @@ export const emptyDecisionState: DecisionState = {
   inputs: new Map(),
   runs: new Map(),
   heldContent: new Map(),
+  toolCalls: [],
 };
 
 export type Command =
@@ -175,6 +202,27 @@ export type Command =
       readonly modelCallId: string;
       readonly messageId: string;
       readonly text: string;
+      /** The tool calls the message made. None when omitted. */
+      readonly toolCalls?: ReadonlyArray<RequestedToolCall>;
+    }
+  | {
+      readonly _tag: 'StartToolCall';
+      readonly runId: string;
+      readonly step: number;
+      readonly toolCallId: string;
+      readonly toolClass: ToolClass;
+      /** The Principal of the Input that started the Run. */
+      readonly principal: Principal;
+    }
+  | {
+      readonly _tag: 'EndToolCall';
+      readonly runId: string;
+      readonly step: number;
+      readonly toolCallId: string;
+      /** A call is cut off here only when it must not run again (ADR-0009). */
+      readonly outcome: 'returned' | 'failed' | 'cut-off';
+      readonly content: string;
+      readonly durationMs: number | null;
     }
   | { readonly _tag: 'CompleteRun'; readonly runId: string }
   | { readonly _tag: 'StopRun'; readonly runId: string; readonly principal: Principal }
@@ -199,6 +247,22 @@ export const cutOffTwiceReason =
 export const retryStoppedReason =
   'The Odin server stopped before the Run was settled. The Run was already a retry of its Input, so it is not retried again.';
 
+/**
+ * What the model is sent as the result of a tool call that started and has no
+ * recorded result when its Run is cut off, by a restart, a stop or a failure.
+ * Its outcome is unknown, and Odin does not run it again (ADR-0009).
+ */
+export const toolCallCutOff = {
+  restart:
+    'The Odin server restarted while this tool call was running, so its outcome is unknown. Odin did not run it again. Check whether it took effect before you call it again.',
+  stop: 'The owner stopped the Run while this tool call was running, so its outcome is unknown.',
+  failure: 'The Run failed while this tool call was running, so its outcome is unknown.',
+} as const;
+
+/** What the model is sent for a tool call that never started because its Run ended first. */
+export const toolCallNotRun =
+  'This tool call did not run, because its Run ended before it started.';
+
 /** The rule a rejected command broke. */
 export type RejectionRule =
   | 'InvalidTopic'
@@ -218,7 +282,9 @@ export type RejectionRule =
   | 'ThreadRunning'
   | 'ThreadSettled'
   | 'RunNotFound'
-  | 'RunEnded';
+  | 'RunEnded'
+  | 'ToolCallNotFound'
+  | 'ToolCallNotOpen';
 
 /** A command the store refused. `message` says which rule it broke. */
 export class CommandRejected extends Data.TaggedError('CommandRejected')<{
@@ -467,7 +533,62 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (run.status !== 'running') {
         return reject('RunEnded', `Run ${command.runId} has already ${run.status}.`);
       }
-      return accept(runEvent(run, command));
+      // A Run that ends early leaves no tool call without a result, so its
+      // Thread's next Context has a result for every call (ADR-0009).
+      const closed =
+        command._tag === 'StopRun'
+          ? closeOpenToolCalls(run, state.toolCalls, toolCallCutOff.stop)
+          : command._tag === 'FailRun'
+            ? closeOpenToolCalls(run, state.toolCalls, toolCallCutOff.failure)
+            : [];
+      return accept(...closed, runEvent(run, command));
+    }
+    case 'StartToolCall':
+    case 'EndToolCall': {
+      const run = state.runs.get(command.runId);
+      if (run === undefined) {
+        return reject('RunNotFound', `No Run has the id ${command.runId}.`);
+      }
+      if (run.status !== 'running') {
+        return reject('RunEnded', `Run ${command.runId} has already ${run.status}.`);
+      }
+      const call = state.toolCalls.find(({ id }) => id === command.toolCallId);
+      if (call === undefined) {
+        return reject(
+          'ToolCallNotFound',
+          `Run ${command.runId} made no tool call ${command.toolCallId}.`,
+        );
+      }
+      if (call.ended || (command._tag === 'StartToolCall' && call.started)) {
+        return reject(
+          'ToolCallNotOpen',
+          `Tool call ${command.toolCallId} has already ${call.ended ? 'ended' : 'started'}.`,
+        );
+      }
+      const { threadId } = run;
+      const { step, toolCallId } = command;
+      return command._tag === 'StartToolCall'
+        ? accept({
+            _tag: 'ToolCallStarted',
+            threadId,
+            runId: run.id,
+            step,
+            toolCallId,
+            name: call.name,
+            toolClass: command.toolClass,
+            principal: command.principal,
+            arguments: call.arguments,
+          })
+        : accept({
+            _tag: 'ToolCallEnded',
+            threadId,
+            runId: run.id,
+            step,
+            toolCallId,
+            outcome: command.outcome,
+            content: command.content,
+            durationMs: command.durationMs,
+          });
     }
     case 'RecoverRun': {
       const run = state.runs.get(command.runId);
@@ -478,17 +599,29 @@ export function decide(state: DecisionState, command: Command): Decision {
         return reject('RunEnded', `Run ${command.runId} has already ${run.status}.`);
       }
       const { threadId } = run;
-      if (loopEndedAt(run)) {
+      if (loopEnded(run, state.toolCalls)) {
         return accept({ _tag: 'RunCompleted', threadId, runId: run.id });
       }
       if (continuedAt(run, state.runs) === run.lastStep) {
-        return accept({ _tag: 'RunFailed', threadId, runId: run.id, reason: cutOffTwiceReason });
+        return accept(...closeOpenToolCalls(run, state.toolCalls, toolCallCutOff.restart), {
+          _tag: 'RunFailed',
+          threadId,
+          runId: run.id,
+          reason: cutOffTwiceReason,
+        });
       }
-      return accept({
+      // A read that a restart cut off runs again when the Run continues. Any
+      // other call that started has an unknown outcome, and runs no more.
+      const cutOff = closeOpenToolCalls(
+        run,
+        state.toolCalls.filter((call) => call.started && call.toolClass !== 'read'),
+        toolCallCutOff.restart,
+      );
+      return accept(...cutOff, {
         _tag: 'RunContinued',
         threadId,
         runId: run.id,
-        step: run.lastStep,
+        step: run.lastStep + cutOff.length,
         liveOutputId: command.liveOutputId,
         inForce: command.inForce,
       });
@@ -502,11 +635,37 @@ export function decide(state: DecisionState, command: Command): Decision {
 
 /**
  * Whether a Run's recorded steps already end its loop, so that it only needs
- * Run completed. A Run makes one model call and calls no tool yet, so a
- * recorded reply is its last step.
+ * Run completed: its last recorded step is a reply that called no tool.
  */
-function loopEndedAt(run: RunRecord): boolean {
-  return run.lastStep > 0;
+function loopEnded(run: RunRecord, toolCalls: ReadonlyArray<ToolCallRecord>): boolean {
+  return (
+    run.lastStep > 0 &&
+    run.lastStep === run.lastReplyStep &&
+    !toolCalls.some(({ replyStep }) => replyStep === run.lastReplyStep)
+  );
+}
+
+/**
+ * Records a result for each of `toolCalls` that has none, as the steps after
+ * the Run's last: `cutOff` for a call that started, whose outcome is unknown,
+ * and not run for a call that never started.
+ */
+function closeOpenToolCalls(
+  run: RunRecord,
+  toolCalls: ReadonlyArray<ToolCallRecord>,
+  cutOff: string,
+): Array<OdinEvent> {
+  const open = toolCalls.filter(({ ended }) => !ended);
+  return open.map((call, index) => ({
+    _tag: 'ToolCallEnded',
+    threadId: run.threadId,
+    runId: run.id,
+    step: run.lastStep + index + 1,
+    toolCallId: call.id,
+    outcome: call.started ? 'cut-off' : 'not-run',
+    content: call.started ? cutOff : toolCallNotRun,
+    durationMs: null,
+  }));
 }
 
 /**
@@ -544,6 +703,7 @@ function runEvent(
         modelCallId: command.modelCallId,
         messageId: command.messageId,
         text: command.text,
+        toolCalls: command.toolCalls ?? [],
       };
     case 'CompleteRun':
       return { _tag: 'RunCompleted', threadId, runId: run.id };

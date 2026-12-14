@@ -71,3 +71,48 @@ test.each([
   expect(context.parts.map(({ kind }) => kind)).toEqual(['request']);
   expect(requestOfContext(context, byId)).toBe(body);
 });
+
+/** A request that offers two tools and carries a tool call and its result. */
+const toolRequest = JSON.stringify({
+  model: 'test-model',
+  messages: [
+    { role: 'system', content: 'You are Odin.' },
+    { role: 'user', content: 'Look it up.' },
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [
+        {
+          id: 'call-1',
+          type: 'function',
+          function: { name: 'lookup_word', arguments: '{"word":"Run"}' },
+        },
+      ],
+    },
+    { role: 'tool', tool_call_id: 'call-1', content: '{"found":true}' },
+  ],
+  tools: [
+    {
+      type: 'function',
+      function: { name: 'lookup_word', description: 'Look a word up.', parameters: {} },
+    },
+    { type: 'function', function: { name: 'now', description: 'Say the time.', parameters: {} } },
+  ],
+  stream: true,
+});
+
+test('each tool offered is a part of its own, after the messages, and the request is reproduced byte for byte', () => {
+  const context = contextOfRequest(toolRequest, []);
+
+  expect(context.parts.map(({ kind }) => kind)).toEqual([
+    'instructions',
+    'message',
+    'message',
+    'message',
+    'tool',
+    'tool',
+  ]);
+  expect(context.envelope).toBe('{"model":"test-model","messages":[],"tools":[],"stream":true}');
+  expect(context.parameters).toBe('{"stream":true}');
+  expect(requestOfContext(context, byId)).toBe(toolRequest);
+});

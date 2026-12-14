@@ -156,4 +156,34 @@ export const threadStoreMigrations = Migrator.fromRecord({
     `;
     yield* sql`CREATE TABLE context_parts (hash TEXT PRIMARY KEY, body TEXT NOT NULL)`;
   }),
+
+  // The Agent calls tools (ADR-0009). A reply's tool calls and a tool call's
+  // result are messages, and the tool calls of each Run are a projection of
+  // their own. Every earlier reply called no tool, so the defaults and a Run's
+  // last reply step, its last step, are what a rebuild would give.
+  '0007_tool_calls': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE messages ADD COLUMN tool_calls TEXT NOT NULL DEFAULT '[]'`;
+    yield* sql`ALTER TABLE messages ADD COLUMN tool_call_id TEXT`;
+    yield* sql`ALTER TABLE runs ADD COLUMN last_reply_step INTEGER NOT NULL DEFAULT 0`;
+    yield* sql`UPDATE runs SET last_reply_step = last_step`;
+    yield* sql`
+      CREATE TABLE tool_calls (
+        run_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        reply_step INTEGER NOT NULL,
+        position INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        arguments TEXT NOT NULL,
+        tool_class TEXT,
+        principal TEXT,
+        started_step INTEGER,
+        ended_step INTEGER,
+        outcome TEXT,
+        duration_ms INTEGER,
+        PRIMARY KEY (run_id, id)
+      )
+    `;
+  }),
 });

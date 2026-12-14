@@ -3,6 +3,7 @@ import type { SqlClient } from 'effect/sql';
 import type { SqlError } from 'effect/sql/SqlError';
 import { contextOfRequest, requestOfContext, storedPart } from './context.ts';
 import type { ContextPart, HeldContent, Segment } from './context.ts';
+import { RequestedToolCall } from './events.ts';
 
 // Model call and Context records (ADR-0009). They sit beside the event log in
 // the same database file and are not projections: a rebuild neither clears
@@ -26,10 +27,11 @@ export interface ModelCallStart {
   readonly startedAt: string;
 }
 
-/** One whole message of a response, as the model sent it. */
+/** One whole message of a response, as the model sent it, with the tool calls the model made. */
 export interface ResponseMessage {
   readonly messageId: string;
   readonly text: string;
+  readonly toolCalls?: ReadonlyArray<RequestedToolCall>;
 }
 
 /** How a Model call ended: the model finished, it failed or broke off, or the owner stopped it. */
@@ -66,7 +68,11 @@ export interface ModelCallRecord extends ModelCallStart {
 const Json = Schema.fromJsonString(Schema.Unknown);
 const NullableJson = Schema.NullOr(Json);
 const ResponseMessages = Schema.Array(
-  Schema.Struct({ messageId: Schema.String, text: Schema.String }),
+  Schema.Struct({
+    messageId: Schema.String,
+    text: Schema.String,
+    toolCalls: Schema.optionalKey(Schema.Array(RequestedToolCall)),
+  }),
 );
 const encodeJson = Schema.encodeSync(Json);
 const encodeResponse = Schema.encodeSync(Schema.fromJsonString(ResponseMessages));
@@ -93,7 +99,7 @@ const ModelCallRow = Schema.Struct({
 });
 const ContextRow = Schema.Struct({ envelope: Schema.NullOr(Schema.String) });
 const EntryRow = Schema.Struct({
-  kind: Schema.Literals(['instructions', 'message', 'request']),
+  kind: Schema.Literals(['instructions', 'message', 'tool', 'request']),
   body: Schema.String,
 });
 const SegmentsJson = Schema.fromJsonString(

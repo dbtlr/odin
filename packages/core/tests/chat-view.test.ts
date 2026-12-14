@@ -55,6 +55,7 @@ test('a Run that continued after a restart is timed from when it continued', () 
         modelCallId: 'c1',
         messageId: 'm1',
         text: 'Hi.',
+        toolCalls: [],
       }),
       at(6, '2026-12-12T11:30:14.000Z', { _tag: 'RunCompleted', threadId: 't1', runId: 'r1' }),
     ],

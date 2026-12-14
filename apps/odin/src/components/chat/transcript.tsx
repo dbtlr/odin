@@ -1,4 +1,4 @@
-import type { TranscriptEntry } from '@odin/core';
+import type { ToolCallLine, TranscriptEntry } from '@odin/core';
 import { Button } from '@ui-sdk/react/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible';
 import Markdown from 'react-markdown';
@@ -27,6 +27,50 @@ function Chevron() {
       />
     </svg>
   );
+}
+
+/** How long a tool ran: whole seconds or minutes, and "under 1s" for anything shorter. */
+function toolTime(ms: number) {
+  if (ms < 1000) {
+    return 'under 1s';
+  }
+  const seconds = Math.floor(ms / 1000);
+  return seconds < 60 ? seconds + 's' : Math.floor(seconds / 60) + 'm';
+}
+
+/** One tool call as a line of a reply's details: its name, when it ran, and how it ended. */
+function ToolCall({ call }: { readonly call: ToolCallLine }) {
+  const name = <code>{call.name}</code>;
+  const at = clock(call.startedAt ?? call.endedAt ?? '');
+  switch (call.outcome) {
+    case 'returned':
+      return (
+        <li>
+          Ran {name} at {at}
+          {typeof call.durationMs === 'number' ? ` in ${toolTime(call.durationMs)}` : ''}
+        </li>
+      );
+    case 'failed':
+      return (
+        <li>
+          {name} failed at {at}
+        </li>
+      );
+    case 'cut-off':
+      return (
+        <li>
+          {name} was cut off at {at}; its outcome is unknown
+        </li>
+      );
+    case 'not-run':
+      return <li>{name} did not run</li>;
+    default:
+      return (
+        <li>
+          Running {name} since {at}
+        </li>
+      );
+  }
 }
 
 function Details({
@@ -63,6 +107,9 @@ function Details({
       <li>
         {entry.restartedAt ? 'Continued' : 'Started'} at {clock(entry.startedAt)}
       </li>
+      {entry.toolCalls.map((call) => (
+        <ToolCall key={call.id} call={call} />
+      ))}
       <li>
         {stopped ? 'You stopped the reply' : 'Finished'} at {end}
       </li>

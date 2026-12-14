@@ -369,12 +369,18 @@ test('after a restart, a tool call with a recorded result is not run again, and 
   expect(result.continued).toMatchObject({ step: 3 });
   expect(result.ran).toEqual([]);
   expect(toolSteps(result.log)).toMatchObject([
-    { _tag: 'ToolCallStarted', step: 2, toolCallId: 'call-1', toolClass: 'read', principal: owner },
-    { _tag: 'ToolCallEnded', step: 3, toolCallId: 'call-1', outcome: 'returned' },
+    {
+      _tag: 'ToolCallStarted',
+      step: 2,
+      toolCallId: 'odin-call-1',
+      toolClass: 'read',
+      principal: owner,
+    },
+    { _tag: 'ToolCallEnded', step: 3, toolCallId: 'odin-call-1', outcome: 'returned' },
   ]);
   expect(result.lastRequest.messages.at(-1)).toEqual({
     role: 'tool',
-    tool_call_id: 'call-1',
+    tool_call_id: 'odin-call-1',
     content: '{"word":"Run","found":true}',
   });
   expect(result.log.at(-2)).toMatchObject({
@@ -393,8 +399,8 @@ test('after a restart, a read that was cut off runs again, with no second start'
   expect(result.continued).toMatchObject({ step: 2 });
   expect(result.ran).toEqual(['lookup_word Run']);
   expect(toolSteps(result.log)).toMatchObject([
-    { _tag: 'ToolCallStarted', step: 2, toolCallId: 'call-1', toolClass: 'read' },
-    { _tag: 'ToolCallEnded', step: 3, toolCallId: 'call-1', outcome: 'returned' },
+    { _tag: 'ToolCallStarted', step: 2, toolCallId: 'odin-call-1', toolClass: 'read' },
+    { _tag: 'ToolCallEnded', step: 3, toolCallId: 'odin-call-1', outcome: 'returned' },
   ]);
   expect(result.r1).toEqual(Option.some('completed'));
 });
@@ -418,7 +424,7 @@ test('after a restart, a call that is not a read and was cut off is recorded as 
       threadId: 't1',
       runId: 'r1',
       step: 3,
-      toolCallId: 'call-1',
+      toolCallId: 'odin-call-1',
       outcome: 'cut-off',
       content: toolCallCutOff.restart,
       durationMs: null,
@@ -430,7 +436,7 @@ test('after a restart, a call that is not a read and was cut off is recorded as 
   );
   expect(result.lastRequest.messages.at(-1)).toEqual({
     role: 'tool',
-    tool_call_id: 'call-1',
+    tool_call_id: 'odin-call-1',
     content: toolCallCutOff.restart,
   });
   expect(result.r1).toEqual(Option.some('completed'));

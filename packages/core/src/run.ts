@@ -5,6 +5,7 @@ import type {
   StreamChunk,
   UIMessage,
 } from '@tanstack/ai';
+import { maxIterations } from '@tanstack/ai';
 import { chat } from '@tanstack/ai-effect';
 import type { AIError } from '@tanstack/ai-effect';
 import type { Stream } from 'effect';
@@ -16,7 +17,8 @@ import type { ToolRegistry } from './tools.ts';
 export type RunMessages = Array<UIMessage | ModelMessage>;
 
 /**
- * Makes one Model call of a Run for an Agent and streams its chunks. The
+ * Makes one Model call of a Run for an Agent, one chat() limited to one model
+ * turn, and streams its chunks. The
  * Agent's instructions go to the model as the system prompt, and the model is
  * offered `tools` without their implementations: the call ends with any tool
  * calls the model makes, and Odin runs them between Model calls (ADR-0011).
@@ -55,5 +57,8 @@ export function startRun({
     runId,
     wrapFetch,
     tools: offered.length === 0 ? undefined : offered,
+    // One model turn: chat() never calls the model again on a tool result it
+    // produced itself, such as its error for a tool it was not offered.
+    agentLoopStrategy: maxIterations(1),
   });
 }

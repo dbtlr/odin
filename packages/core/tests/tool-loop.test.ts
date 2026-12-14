@@ -1,19 +1,30 @@
 import { EventType } from '@tanstack/ai';
 import type { StreamChunk } from '@tanstack/ai';
+import { chat } from '@tanstack/ai-effect';
 import { Deferred, Effect, Fiber, Option, Schema, Stream } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import { startRun } from '../src/run.ts';
 import { toolCallCutOff } from '../src/thread-store/decider.ts';
 import { threadModelMessages } from '../src/thread-store/model-messages.ts';
-import { makeRunStop, recordRun } from '../src/thread-store/record-run.ts';
+import { libraryAnsweredToolCall, makeRunStop, recordRun } from '../src/thread-store/record-run.ts';
 import { recoverRuns } from '../src/thread-store/recovery.ts';
 import type { RunStop } from '../src/thread-store/record-run.ts';
+import type { Command } from '../src/thread-store/decider.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
-import { defineTool, toolRegistry, ToolError } from '../src/tools.ts';
+import { defineTool, offeredTools, toolRegistry, ToolError } from '../src/tools.ts';
 import type { ToolRegistry } from '../src/tools.ts';
 import { defaultPolicy } from '../src/policy.ts';
 import type { PolicyInForce } from '../src/policy.ts';
-import { agent, inForce, modelSelection, openTurn, owner, tempStoreRunner } from './fixtures.ts';
+import {
+  agent,
+  inForce,
+  modelSelection,
+  openTurn,
+  owner,
+  tempStoreRunner,
+  toolCallIds,
+} from './fixtures.ts';
+import { turn as historyTurn } from './fixtures/history.ts';
 import { allowConsequential } from './fixtures/test-tools.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
 import type { ScriptedReply } from './fixtures/chat-completions.ts';
@@ -43,9 +54,11 @@ function lookupTool() {
 }
 
 /**
- * Starts Run r1 on Thread t1 and records it through the tool loop, the model
- * answering `responses` in turn and each model call sent the Thread's stored
- * messages. Reads back the log, the Model calls and each request body.
+ * Starts Run r1 on Thread t1, after `history`, and records it through the tool
+ * loop, the model answering `responses` in turn and each model call sent the
+ * Thread's stored messages. Odin's tool call ids are `odin-call-1` and on.
+ * Each Model call is `modelCall`, Odin's `startRun` by default.
+ * Reads back the log, the Model calls and each request body.
  */
 function loop({
   responses,
@@ -53,6 +66,8 @@ function loop({
   stop,
   maxModelCalls,
   policy,
+  history = [],
+  modelCall = startRun,
   consume = Stream.runCollect,
 }: {
   readonly responses: ReadonlyArray<ScriptedReply>;
@@ -60,12 +75,14 @@ function loop({
   readonly stop?: RunStop;
   readonly maxModelCalls?: number;
   readonly policy?: PolicyInForce;
+  readonly history?: ReadonlyArray<Command>;
+  readonly modelCall?: typeof startRun;
   readonly consume?: (stream: RunStream) => Effect.Effect<unknown, RunError, ThreadStore>;
 }) {
   return Effect.gen(function* () {
     const store = yield* ThreadStore;
     yield* store.execute({ _tag: 'ConfigureAgent', agent });
-    yield* store.executeAll(openTurn);
+    yield* store.executeAll([...history, ...openTurn]);
     const model = scriptedCompletions(responses);
     const bodies: Array<string> = [];
     yield* consume(
@@ -77,10 +94,11 @@ function loop({
         stop,
         maxModelCalls,
         policy,
+        newToolCallId: toolCallIds(),
         chunks: (wrapFetch) =>
           Stream.unwrap(
             Effect.map(threadModelMessages('t1'), (messages) =>
-              startRun({
+              modelCall({
                 agent,
                 adapter: model.adapter,
                 messages,
@@ -136,14 +154,14 @@ test('the loop calls a registered tool, records it with its Tool class and Princ
       modelCallId: result.calls[0]?.id,
       messageId: expect.any(String),
       text: '',
-      toolCalls: [{ id: 'call-1', name: 'lookup_word', arguments: '{"word":"Run"}' }],
+      toolCalls: [{ id: 'odin-call-1', name: 'lookup_word', arguments: '{"word":"Run"}' }],
     },
     {
       _tag: 'ToolCallStarted',
       threadId: 't1',
       runId: 'r1',
       step: 2,
-      toolCallId: 'call-1',
+      toolCallId: 'odin-call-1',
       name: 'lookup_word',
       toolClass: 'read',
       principal: owner,
@@ -154,7 +172,7 @@ test('the loop calls a registered tool, records it with its Tool class and Princ
       threadId: 't1',
       runId: 'r1',
       step: 3,
-      toolCallId: 'call-1',
+      toolCallId: 'odin-call-1',
       outcome: 'returned',
       content: '{"word":"Run","meaning":"One execution of the agent loop."}',
       durationMs: expect.any(Number),
@@ -204,7 +222,7 @@ test('each Context holds the tools offered, and the second holds the tool call a
       content: null,
       tool_calls: [
         {
-          id: 'call-1',
+          id: 'odin-call-1',
           type: 'function',
           function: { name: 'lookup_word', arguments: '{"word":"Run"}' },
         },
@@ -212,7 +230,7 @@ test('each Context holds the tools offered, and the second holds the tool call a
     },
     {
       role: 'tool',
-      tool_call_id: 'call-1',
+      tool_call_id: 'odin-call-1',
       content: '{"word":"Run","meaning":"One execution of the agent loop."}',
     },
   ]);
@@ -253,7 +271,7 @@ test('a Run that reaches its limit of Model calls fails and says so, and the too
     reason: 'The Run made 2 Model calls without finishing, which is the most a Run may make.',
   });
   expect(log.filter(({ _tag }) => _tag === 'ToolCallEnded').at(-1)).toMatchObject({
-    toolCallId: 'call-2',
+    toolCallId: 'odin-call-2',
     outcome: 'not-run',
   });
 });
@@ -414,7 +432,7 @@ test('a tool that fails is recorded with its error, which the model is sent', as
   });
   expect(requestOf(bodies[1]).messages.at(-1)).toEqual({
     role: 'tool',
-    tool_call_id: 'call-1',
+    tool_call_id: 'odin-call-1',
     content: 'The glossary is offline.',
   });
   expect(log.at(-1)).toMatchObject({ _tag: 'RunCompleted' });
@@ -441,13 +459,13 @@ test('a call to a tool that is not registered, or with arguments that do not fit
   expect(log.filter(({ _tag }) => _tag === 'ToolCallStarted')).toEqual([]);
   expect(log.filter(({ _tag }) => _tag === 'ToolCallEnded')).toMatchObject([
     {
-      toolCallId: 'call-1',
+      toolCallId: 'odin-call-1',
       outcome: 'failed',
       content: 'No tool named delete_everything is available.',
       durationMs: null,
     },
     {
-      toolCallId: 'call-2',
+      toolCallId: 'odin-call-2',
       outcome: 'failed',
       content: expect.stringContaining('The arguments do not fit the input of lookup_word'),
       durationMs: null,
@@ -499,7 +517,7 @@ test('a stop while a tool runs interrupts the tool and records the call as cut o
       threadId: 't1',
       runId: 'r1',
       step: 3,
-      toolCallId: 'call-1',
+      toolCallId: 'odin-call-1',
       outcome: 'cut-off',
       content: toolCallCutOff.stop,
       durationMs: null,
@@ -508,7 +526,7 @@ test('a stop while a tool runs interrupts the tool and records the call as cut o
   ]);
   expect(run).toMatchObject({ value: { status: 'stopped' } });
   // The next Run's context has a result for every tool call.
-  expect(messages.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'call-1' });
+  expect(messages.at(-1)).toMatchObject({ role: 'tool', toolCallId: 'odin-call-1' });
 });
 
 test('the live output carries each tool call result after its call', async () => {
@@ -531,7 +549,7 @@ test('the live output carries each tool call result after its call', async () =>
     types.indexOf(EventType.TOOL_CALL_END),
   );
   expect(chunks.find(({ type }) => type === EventType.TOOL_CALL_RESULT)).toMatchObject({
-    toolCallId: 'call-1',
+    toolCallId: 'odin-call-1',
     content: '{"word":"Run","meaning":"One execution of the agent loop."}',
   });
 });
@@ -579,16 +597,252 @@ test("the transcript lists a reply's tool calls with their outcome and time, and
       replies: ['Found.'],
       toolCalls: [
         {
-          id: 'call-1',
+          id: 'odin-call-1',
           name: 'lookup_word',
           startedAt: expect.any(String),
           endedAt: expect.any(String),
           outcome: 'returned',
           durationMs: expect.any(Number),
         },
-        { id: 'call-2', name: 'forget_word', outcome: 'failed', durationMs: null },
+        { id: 'odin-call-2', name: 'forget_word', outcome: 'failed', durationMs: null },
       ],
     },
   ]);
   expect(view.transcript[0]?.toolCalls[1]).not.toHaveProperty('startedAt');
+});
+
+// Odin gives each tool call an id of its own, so a provider that reuses its
+// ids never makes two calls look like one (docs/thread-store.md, "The tool loop").
+
+/** Each tool call event's tag, Run and id, in log order. */
+const toolCallSteps = (log: ReadonlyArray<{ readonly _tag: string }>) =>
+  log.flatMap((event) =>
+    'toolCallId' in event && 'runId' in event ? [[event._tag, event.runId, event.toolCallId]] : [],
+  );
+
+test('a Run whose second reply reuses the provider id of its first records and runs both calls', async () => {
+  const { tool, calls: ran } = lookupTool();
+  const { log, run } = await withStore(
+    loop({
+      responses: [
+        { toolCalls: [{ ...lookupCall, arguments: '{"word":"Run"}' }] },
+        { toolCalls: [{ ...lookupCall, arguments: '{"word":"Thread"}' }] },
+        { text: 'Both found.' },
+      ],
+      tools: toolRegistry([tool]),
+    }),
+  );
+
+  expect(ran).toEqual(['Run', 'Thread']);
+  expect(
+    log.flatMap((event) =>
+      event._tag === 'AssistantMessageRecorded' ? [event.toolCalls.map(({ id }) => id)] : [],
+    ),
+  ).toEqual([['odin-call-1'], ['odin-call-2'], []]);
+  expect(toolCallSteps(log)).toEqual([
+    ['ToolCallDecided', 'r1', 'odin-call-1'],
+    ['ToolCallStarted', 'r1', 'odin-call-1'],
+    ['ToolCallEnded', 'r1', 'odin-call-1'],
+    ['ToolCallDecided', 'r1', 'odin-call-2'],
+    ['ToolCallStarted', 'r1', 'odin-call-2'],
+    ['ToolCallEnded', 'r1', 'odin-call-2'],
+  ]);
+  expect(Option.getOrUndefined(run)).toMatchObject({ status: 'completed' });
+});
+
+test('one reply with two tool calls under the same provider id records and runs each once', async () => {
+  const { tool, calls: ran } = lookupTool();
+  const { log } = await withStore(
+    loop({
+      responses: [
+        {
+          toolCalls: [
+            { ...lookupCall, arguments: '{"word":"a"}' },
+            { ...lookupCall, arguments: '{"word":"b"}' },
+          ],
+        },
+        { text: 'Both found.' },
+      ],
+      tools: toolRegistry([tool]),
+    }),
+  );
+
+  expect(ran).toEqual(['a', 'b']);
+  expect(log.find((event) => event._tag === 'AssistantMessageRecorded')).toMatchObject({
+    toolCalls: [
+      { id: 'odin-call-1', arguments: '{"word":"a"}' },
+      { id: 'odin-call-2', arguments: '{"word":"b"}' },
+    ],
+  });
+  expect(
+    log.flatMap((event) =>
+      event._tag === 'ToolCallEnded' ? [[event.toolCallId, event.outcome]] : [],
+    ),
+  ).toEqual([
+    ['odin-call-1', 'returned'],
+    ['odin-call-2', 'returned'],
+  ]);
+});
+
+test("the Model call's record keeps the provider's id, and the next request carries Odin's", async () => {
+  const { tool } = lookupTool();
+  const { calls, bodies } = await withStore(
+    loop({
+      responses: [{ toolCalls: [lookupCall] }, { text: 'Found.' }],
+      tools: toolRegistry([tool]),
+    }),
+  );
+
+  expect(calls[0]?.response).toEqual([
+    { messageId: expect.any(String), text: '', toolCalls: [lookupCall] },
+  ]);
+  const second = requestOf(bodies[1]);
+  expect(second.messages.slice(-2)).toMatchObject([
+    { role: 'assistant', tool_calls: [{ id: 'odin-call-1' }] },
+    { role: 'tool', tool_call_id: 'odin-call-1' },
+  ]);
+  expect(bodies[1]).not.toContain('"call-1"');
+});
+
+test('a reply that calls only an unknown tool records the call as failed, tells the model, and the Run goes on', async () => {
+  const { tool } = lookupTool();
+  const { log, calls, bodies, requests, run } = await withStore(
+    loop({
+      responses: [
+        { toolCalls: [{ id: 'call-1', name: 'delete_everything', arguments: '{}' }] },
+        { text: 'There is no such tool.' },
+      ],
+      tools: toolRegistry([tool]),
+    }),
+  );
+
+  // One request for each Model call: the library did not answer the call and go on.
+  expect(calls).toHaveLength(2);
+  expect(requests).toBe(2);
+  expect(log.filter(({ _tag }) => _tag === 'ToolCallEnded')).toMatchObject([
+    {
+      toolCallId: 'odin-call-1',
+      outcome: 'failed',
+      content: 'No tool named delete_everything is available.',
+    },
+  ]);
+  expect(requestOf(bodies[1]).messages.at(-1)).toEqual({
+    role: 'tool',
+    tool_call_id: 'odin-call-1',
+    content: 'No tool named delete_everything is available.',
+  });
+  expect(Option.getOrUndefined(run)).toMatchObject({ status: 'completed' });
+});
+
+/** History from before Odin gave tool calls their own ids: the provider's id call-1 and its result. */
+const historyWithProviderId = historyTurn({
+  thread: 't1',
+  n: 1,
+  said: 'Look up Run.',
+  replied: 'Found it.',
+  toolCalls: [lookupCall],
+});
+const staleResult = '{}';
+
+test('a call whose provider id an old result in the history has is decided and run as its own call', async () => {
+  const { tool, calls: ran } = lookupTool();
+  const { log, bodies, requests, chunks } = await withStore(
+    Effect.gen(function* () {
+      const collected: Array<StreamChunk> = [];
+      const result = yield* loop({
+        responses: [{ toolCalls: [lookupCall] }, { text: 'Found Run again.' }],
+        tools: toolRegistry([tool]),
+        history: historyWithProviderId,
+        consume: (stream) =>
+          Stream.runForEach(stream, (chunk) => Effect.sync(() => collected.push(chunk))),
+      });
+      return { ...result, chunks: collected };
+    }),
+  );
+
+  const fresh = '{"word":"Run","meaning":"One execution of the agent loop."}';
+  expect(ran).toEqual(['Run']);
+  expect(toolCallSteps(log.filter((event) => 'runId' in event && event.runId === 'r1'))).toEqual([
+    ['ToolCallDecided', 'r1', 'odin-call-1'],
+    ['ToolCallStarted', 'r1', 'odin-call-1'],
+    ['ToolCallEnded', 'r1', 'odin-call-1'],
+  ]);
+  expect(log.find((event) => event._tag === 'ToolCallEnded' && event.runId === 'r1')).toMatchObject(
+    { outcome: 'returned', content: fresh },
+  );
+  expect(log.at(-1)).toMatchObject({ _tag: 'RunCompleted', runId: 'r1' });
+  // The library's answer from the old result never reaches the live output,
+  // and with one model turn it never reaches the model: the only requests are
+  // Odin's two Model calls, and the second carries the tool's own result.
+  expect(chunks.filter(({ type }) => type === EventType.TOOL_CALL_RESULT)).toMatchObject([
+    { toolCallId: 'odin-call-1', content: fresh },
+  ]);
+  expect(requests).toBe(2);
+  expect(requestOf(bodies[1]).messages.at(-1)).toEqual({
+    role: 'tool',
+    tool_call_id: 'odin-call-1',
+    content: fresh,
+  });
+  expect(
+    requestOf(bodies[1]).messages.filter((message) =>
+      JSON.stringify(message).includes(staleResult),
+    ),
+  ).toHaveLength(1);
+});
+
+/** A Model call that lets chat() take as many model turns as it likes, as a library that ignored Odin's limit would. */
+const chatWithoutTurnLimit: typeof startRun = ({
+  agent: { instructions },
+  adapter,
+  messages,
+  threadId,
+  runId,
+  tools,
+  wrapFetch,
+}) =>
+  chat({
+    adapter,
+    messages,
+    systemPrompts: [instructions],
+    stream: true,
+    threadId,
+    runId,
+    wrapFetch,
+    tools: tools === undefined ? undefined : offeredTools(tools),
+  });
+
+test('a Model call in which the library answers a tool call and goes on by itself fails the Run and records nothing of it', async () => {
+  const { tool, calls: ran } = lookupTool();
+  const { log, run, chunks } = await withStore(
+    Effect.gen(function* () {
+      const collected: Array<StreamChunk> = [];
+      const result = yield* loop({
+        responses: [{ toolCalls: [lookupCall] }, { text: 'Answered from an old result.' }],
+        tools: toolRegistry([tool]),
+        history: historyWithProviderId,
+        modelCall: chatWithoutTurnLimit,
+        consume: (stream) =>
+          Stream.runForEach(stream, (chunk) => Effect.sync(() => collected.push(chunk))),
+      });
+      return { ...result, chunks: collected };
+    }),
+  );
+
+  expect(ran).toEqual([]);
+  const ofRun = log.filter((event) => 'runId' in event && event.runId === 'r1');
+  expect(ofRun.map(({ _tag }) => _tag)).toEqual([
+    'RunStarted',
+    'AssistantMessageRecorded',
+    'ToolCallEnded',
+    'RunFailed',
+  ]);
+  expect(ofRun.at(-2)).toMatchObject({ toolCallId: 'odin-call-1', outcome: 'not-run' });
+  expect(ofRun.at(-1)).toMatchObject({ reason: libraryAnsweredToolCall });
+  expect(Option.getOrUndefined(run)).toMatchObject({ status: 'failed' });
+  expect(chunks.filter(({ type }) => type === EventType.TOOL_CALL_RESULT)).toEqual([]);
+  expect(chunks.filter(({ type }) => type === EventType.TEXT_MESSAGE_CONTENT)).toEqual([]);
+  expect(chunks.at(-1)).toMatchObject({
+    type: EventType.RUN_ERROR,
+    message: libraryAnsweredToolCall,
+  });
 });

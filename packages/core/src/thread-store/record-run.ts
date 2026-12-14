@@ -33,6 +33,23 @@ const reachedLimit = (limit: number) =>
 const endedEarly = "The model's stream ended before the Run finished.";
 
 /**
+ * Why a Run fails when TanStack AI answers a tool call itself and goes on to a
+ * second model turn inside one Model call, despite the one-turn limit
+ * (ADR-0011).
+ */
+export const libraryAnsweredToolCall =
+  'The model library answered a tool call on its own, so Odin failed the Run instead of sending the model a result no tool produced for it.';
+
+/**
+ * Makes the id Odin gives a tool call: `call_` and 24 hexadecimal digits, which
+ * every provider accepts as a tool call id. The provider's own id is never a
+ * key, because a provider can reuse it.
+ */
+export function odinToolCallId(): string {
+  return `call_${randomUUID().replaceAll('-', '').slice(0, 24)}`;
+}
+
+/**
  * What the model is sent for a tool call the Policy did not allow, which
  * never reached its tool (ADR-0003). The Judge and Approvals do not exist
  * yet, so a call that asks or is reviewed is refused too.
@@ -76,8 +93,27 @@ function notStarted(call: ToolCallRecord, reason: string): ToolCallEnd {
   return { toolCallId: call.id, outcome: 'failed', content: reason, durationMs: null };
 }
 
-/** The tool calls a Model call made, by id in the order they began: each with its tool's name and its arguments so far. */
-type DraftToolCalls = ReadonlyMap<string, { readonly name: string; readonly arguments: string }>;
+/**
+ * One tool call a Model call made, as the stream assembles it: Odin's id for
+ * it, the provider's id, its tool's name and its arguments so far.
+ */
+interface DraftToolCall {
+  readonly id: string;
+  readonly providerId: string;
+  readonly name: string;
+  readonly arguments: string;
+}
+
+/**
+ * The tool calls a Model call made, by their place in the reply. Two calls
+ * that arrive with the same provider id are two calls.
+ */
+type DraftToolCalls = ReadonlyArray<DraftToolCall>;
+
+/** The call that a chunk with the provider's `providerId` continues: the last one begun with that id. */
+function continuedCall(toolCalls: DraftToolCalls, providerId: string): number {
+  return toolCalls.findLastIndex((call) => call.providerId === providerId);
+}
 
 /**
  * Where the Model call in progress stands: its id and step, the text of each
@@ -112,7 +148,7 @@ function newCall(step: number): CallRecording {
     id: randomUUID(),
     step,
     drafts: new Map(),
-    toolCalls: new Map(),
+    toolCalls: [],
     started: false,
     ended: false,
     startedAt: 0,
@@ -124,11 +160,16 @@ function newCall(step: number): CallRecording {
  * The messages a Model call produced, each with the text it has, and the tool
  * calls the call made on the last of them, or on a message of their own when
  * the call wrote no text. Tool calls count only for a call that finished.
+ * Each call carries Odin's id, or the provider's for the response as received.
  */
-function replyOf(call: CallRecording, finished: boolean): Array<ResponseMessage> {
+function replyOf(
+  call: CallRecording,
+  finished: boolean,
+  ids: 'odin' | 'provider' = 'odin',
+): Array<ResponseMessage> {
   const toolCalls = finished
-    ? [...call.toolCalls].map(([id, { name, arguments: text }]) => ({
-        id,
+    ? call.toolCalls.map(({ id, providerId, name, arguments: text }) => ({
+        id: ids === 'odin' ? id : providerId,
         name,
         arguments: text,
       }))
@@ -212,7 +253,9 @@ export const makeRunStop: Effect.Effect<RunStop> = Effect.gen(function* () {
  * receives.
  *
  * When the model finishes a call cleanly, its reply commits with its tool
- * calls and the Model call's end in one transaction. A reply that called no
+ * calls and the Model call's end in one transaction. Each tool call gets an id
+ * from `newToolCallId`, used everywhere after; the provider's id stays only in
+ * the Model call's record of the response. A reply that called no
  * tool ends the Run, and Run completed commits next. Otherwise the Policy
  * decides each tool call before it starts (ADR-0003), from the Tool class and
  * the Principal of the Run's Input, and the decision commits with the call's
@@ -240,6 +283,7 @@ export function recordRun({
   policy = defaultPolicy,
   stop,
   maxModelCalls = maxModelCallsPerRun,
+  newToolCallId = odinToolCallId,
 }: {
   readonly runId: string;
   readonly threadId: string;
@@ -257,6 +301,8 @@ export function recordRun({
   readonly stop?: RunStop;
   /** The most Model calls the Run may make, counted across restarts and including one a restart cut off. */
   readonly maxModelCalls?: number;
+  /** Makes the id Odin gives each tool call the model makes. `odinToolCallId` by default. */
+  readonly newToolCallId?: () => string;
 }): Stream.Stream<StreamChunk, AIError | StoreError | CommandRejected, ThreadStore> {
   return Stream.unwrap(
     Effect.gen(function* () {
@@ -340,9 +386,11 @@ export function recordRun({
               firstChunkMs:
                 call.firstChunkAt === undefined ? null : call.firstChunkAt - call.startedAt,
               ...details,
+              // The response as received: each tool call with the provider's id,
+              // in the order of the reply's record, which holds Odin's.
               response:
                 outcome === 'finished'
-                  ? replyOf(call, true)
+                  ? replyOf(call, true, 'provider')
                   : [...call.drafts].map(([messageId, text]) => ({ messageId, text })),
             },
             commands,
@@ -363,7 +411,7 @@ export function recordRun({
             { usage: chunk.usage ?? null, finishReason, error: null },
             reply,
           );
-          if ((yield* Ref.get(recording)).call.toolCalls.size > 0) {
+          if ((yield* Ref.get(recording)).call.toolCalls.length > 0) {
             return yield* Ref.update(recording, (state) => ({ ...state, toolsNext: true }));
           }
           yield* end([{ _tag: 'CompleteRun', runId }], 'completed');
@@ -399,25 +447,28 @@ export function recordRun({
                   (call.drafts.get(chunk.messageId) ?? '') + chunk.delta,
                 ),
               }));
-            case 'TOOL_CALL_START':
+            case 'TOOL_CALL_START': {
+              const id = newToolCallId();
               return yield* updateCall((call) => ({
                 ...call,
-                toolCalls: new Map(call.toolCalls).set(chunk.toolCallId, {
-                  name: chunk.toolCallName,
-                  arguments: '',
-                }),
+                toolCalls: [
+                  ...call.toolCalls,
+                  { id, providerId: chunk.toolCallId, name: chunk.toolCallName, arguments: '' },
+                ],
               }));
+            }
             case 'TOOL_CALL_ARGS':
               return yield* updateCall((call) => {
-                const started = call.toolCalls.get(chunk.toolCallId);
-                return started === undefined
+                const at = continuedCall(call.toolCalls, chunk.toolCallId);
+                return at === -1
                   ? call
                   : {
                       ...call,
-                      toolCalls: new Map(call.toolCalls).set(chunk.toolCallId, {
-                        ...started,
-                        arguments: started.arguments + chunk.delta,
-                      }),
+                      toolCalls: call.toolCalls.map((started, index) =>
+                        index === at
+                          ? { ...started, arguments: started.arguments + chunk.delta }
+                          : started,
+                      ),
                     };
               });
             case 'RUN_FINISHED':
@@ -427,6 +478,50 @@ export function recordRun({
             default:
               return;
           }
+        });
+
+      /**
+       * Records one chunk of a Model call and answers the chunks to pass on,
+       * and whether the call ends there. Only Odin answers tool calls
+       * (ADR-0011), and each Model call is one chat() limited to one model
+       * turn (run.ts). So:
+       * - A tool result never comes from Odin's Model call. It is the
+       *   library's own answer to a call: its error for a tool it was not
+       *   offered, or a result in its input with the call's id. Odin answers
+       *   every call itself, so the library's result is dropped, wherever it
+       *   arrives: neither recorded nor passed on.
+       * - After the turn's RUN_FINISHED, chat() closes its loop with a second
+       *   RUN_FINISHED marked `loopStopped`, which carries no reply. It is
+       *   dropped too.
+       * - Anything else after the turn finished means the library went on by
+       *   itself with a second model turn, on a result no tool of Odin's
+       *   produced. That turn never reaches the record: the Run fails.
+       */
+      const passOn = (chunk: StreamChunk) =>
+        Effect.gen(function* () {
+          const { call, ended } = yield* Ref.get(recording);
+          if (ended) {
+            return { pass: [], last: true };
+          }
+          if (
+            chunk.type === 'TOOL_CALL_RESULT' ||
+            (call.ended &&
+              chunk.type === 'RUN_FINISHED' &&
+              chunk.metadata?.tanstack?.loopStopped === true)
+          ) {
+            return { pass: [], last: false };
+          }
+          if (call.ended) {
+            yield* fail(libraryAnsweredToolCall);
+            const notice: StreamChunk = {
+              type: EventType.RUN_ERROR,
+              message: libraryAnsweredToolCall,
+              timestamp: Date.now(),
+            };
+            return { pass: [notice], last: true };
+          }
+          yield* record(chunk);
+          return { pass: [chunk], last: false };
         });
 
       // One Model call, with its record begun before its request goes out.
@@ -444,7 +539,11 @@ export function recordRun({
             }
             return next(input, init);
           };
-          return chunks(wrapFetch).pipe(Stream.tap(record));
+          return chunks(wrapFetch).pipe(
+            Stream.mapEffect(passOn),
+            Stream.takeUntil(({ last }) => last),
+            Stream.flatMap(({ pass }) => Stream.fromIterable(pass)),
+          );
         }),
       );
 

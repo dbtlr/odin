@@ -6,6 +6,18 @@ import { Schema } from 'effect';
 import { policyInForce, readPolicy } from '../../src/policy.ts';
 import { defineTool } from '../../src/tools.ts';
 
+/**
+ * The ids Odin gives tool calls, fixed for a test: `odin-call-1`, then
+ * `odin-call-2`, and so on. Each call of this function starts a new count.
+ */
+export function toolCallIds(): () => string {
+  let made = 0;
+  return () => {
+    made += 1;
+    return `odin-call-${made}`;
+  };
+}
+
 /** A Policy that lets the owner's consequential calls run without review, so a test can run one. */
 export const allowConsequential = policyInForce(
   readPolicy({ rules: [{ principal: 'owner', toolClass: 'consequential', outcome: 'allow' }] }),

@@ -10,7 +10,7 @@ import { recordRun, toolCallRefused } from '../src/thread-store/record-run.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { defineTool, toolRegistry } from '../src/tools.ts';
 import type { ToolClass } from '../src/tools.ts';
-import { agent, inForce, modelSelection, owner, tempStoreRunner } from './fixtures.ts';
+import { agent, inForce, modelSelection, owner, tempStoreRunner, toolCallIds } from './fixtures.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
 import type { ScriptedReply } from './fixtures/chat-completions.ts';
 
@@ -41,7 +41,8 @@ const call = (id: string, name: string) => ({ id, name, arguments: '{"note":"hi"
 
 /**
  * Receives Input `inputId` on Thread t1 and records Run `runId` through the
- * tool loop under `policy`, the model answering `responses` in turn.
+ * tool loop under `policy`, the model answering `responses` in turn. Odin's
+ * tool call ids come from `newToolCallId`: `odin-call-1` and on by default.
  */
 function turn({
   runId,
@@ -49,12 +50,14 @@ function turn({
   responses,
   tools,
   policy,
+  newToolCallId = toolCallIds(),
 }: {
   readonly runId: string;
   readonly inputId: string;
   readonly responses: ReadonlyArray<ScriptedReply>;
   readonly tools: ReturnType<typeof toolRegistry>;
   readonly policy: PolicyInForce;
+  readonly newToolCallId?: () => string;
 }) {
   return Effect.gen(function* () {
     const store = yield* ThreadStore;
@@ -78,6 +81,7 @@ function turn({
         model: modelSelection,
         tools,
         policy,
+        newToolCallId,
         chunks: (wrapFetch) =>
           Stream.unwrap(
             Effect.map(threadModelMessages('t1'), (messages) =>
@@ -130,7 +134,7 @@ test('a call the Policy denies never reaches its implementation, and the model i
       _tag: 'ToolCallDecided',
       threadId: 't1',
       runId: 'r1',
-      toolCallId: 'call-1',
+      toolCallId: 'odin-call-1',
       toolClass: 'reversible-scoped',
       principal: owner,
       outcome: 'deny',
@@ -143,7 +147,7 @@ test('a call the Policy denies never reaches its implementation, and the model i
       threadId: 't1',
       runId: 'r1',
       step: 2,
-      toolCallId: 'call-1',
+      toolCallId: 'odin-call-1',
       outcome: 'refused',
       content: toolCallRefused.deny,
       durationMs: null,
@@ -153,7 +157,7 @@ test('a call the Policy denies never reaches its implementation, and the model i
     requestOf(Option.getOrThrow(secondRequest ?? Option.none())).messages.at(-1),
   ).toMatchObject({
     role: 'tool',
-    tool_call_id: 'call-1',
+    tool_call_id: 'odin-call-1',
     content: toolCallRefused.deny,
   });
   expect(events.at(-1)).toMatchObject({ _tag: 'RunCompleted' });
@@ -278,6 +282,44 @@ test('the table in force is recorded once, and again only when it changes', asyn
   ]);
 });
 
+test('two Runs on one Thread whose model reuses a tool call id each decide and run their own call', async () => {
+  // Some providers number a response's tool calls from zero every time, so a
+  // Thread's next Run can make a call with an id an earlier Run already used.
+  const { tool, ran } = countedTool('lookup_note', 'read');
+  const tools = toolRegistry([tool]);
+  const responses = [{ toolCalls: [call('call-1', 'lookup_note')] }, { text: 'Read.' }];
+  const newToolCallId = toolCallIds();
+
+  const events = await withStore(
+    Effect.gen(function* () {
+      for (const [runId, inputId] of [
+        ['r1', 'i1'],
+        ['r2', 'i2'],
+      ] as const) {
+        yield* turn({ runId, inputId, responses, tools, policy: defaultPolicy, newToolCallId });
+      }
+      return yield* log;
+    }),
+  );
+
+  expect(ran).toEqual(['hi', 'hi']);
+  expect(
+    events.flatMap((event) =>
+      event._tag.startsWith('ToolCall') && 'toolCallId' in event
+        ? [[event._tag, event.runId, event.toolCallId]]
+        : [],
+    ),
+  ).toEqual([
+    ['ToolCallDecided', 'r1', 'odin-call-1'],
+    ['ToolCallStarted', 'r1', 'odin-call-1'],
+    ['ToolCallEnded', 'r1', 'odin-call-1'],
+    ['ToolCallDecided', 'r2', 'odin-call-2'],
+    ['ToolCallStarted', 'r2', 'odin-call-2'],
+    ['ToolCallEnded', 'r2', 'odin-call-2'],
+  ]);
+  expect(events.filter(({ _tag }) => _tag === 'RunCompleted')).toHaveLength(2);
+});
+
 test('putting a table in force warns of each unreadable rule and records the table', async () => {
   const warn = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   const policy = configuredPolicyOf({ rules: [{ tool: 'delete_note', outcome: 'block' }] });
@@ -361,8 +403,18 @@ test('rebuilding the projections reproduces the recorded tables and each decisio
   expect(rebuilt).toEqual(live);
   expect(live.tables).toHaveLength(1);
   expect(live.toolCalls).toMatchObject([
-    { id: 'call-1', policy_outcome: 'allow', policy_table: defaultPolicy.id, outcome: 'returned' },
-    { id: 'call-2', policy_outcome: 'review', policy_table: defaultPolicy.id, outcome: 'refused' },
+    {
+      id: 'odin-call-1',
+      policy_outcome: 'allow',
+      policy_table: defaultPolicy.id,
+      outcome: 'returned',
+    },
+    {
+      id: 'odin-call-2',
+      policy_outcome: 'review',
+      policy_table: defaultPolicy.id,
+      outcome: 'refused',
+    },
   ]);
 });
 
@@ -398,7 +450,7 @@ test('upgrading a store from before the Policy gives what a rebuild gives', asyn
   );
 
   expect(upgraded).toEqual(rebuilt);
-  expect(upgraded.toolCalls).toMatchObject([{ id: 'call-1', policy_outcome: null }]);
+  expect(upgraded.toolCalls).toMatchObject([{ id: 'odin-call-1', policy_outcome: null }]);
 });
 
 /** The table in force for a configuration whose policy section is `section`. */

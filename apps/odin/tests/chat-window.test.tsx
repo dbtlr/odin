@@ -30,6 +30,7 @@ function snapshot(status: string = 'stopped') {
     {
       threadId: 'one',
       pinned: true,
+      settledAt: null,
       topicId: 'fleet',
       title: 'First question',
       titleFromAttachment: false,
@@ -39,6 +40,7 @@ function snapshot(status: string = 'stopped') {
     {
       threadId: 'two',
       pinned: true,
+      settledAt: null,
       topicId: null,
       title: 'Second question',
       titleFromAttachment: false,

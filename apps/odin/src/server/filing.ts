@@ -31,6 +31,10 @@ function commandFor(edit: FilingEdit, agentId: string): Command {
       };
     case 'pin':
       return { _tag: 'SetThreadPin', agentId, threadId: edit.threadId, pinned: edit.pinned };
+    case 'settle':
+      return { _tag: 'SettleThread', agentId, threadId: edit.threadId };
+    case 'return':
+      return { _tag: 'ReturnThread', agentId, threadId: edit.threadId };
   }
 }
 export function respondToFiling(request: Request) {

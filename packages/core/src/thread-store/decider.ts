@@ -26,6 +26,8 @@ export interface Topic {
 export interface Filing {
   readonly topicId: string | null;
   readonly pinned: boolean;
+  /** The ISO time the Thread settled, or null for a Thread in the list. */
+  readonly settledAt: string | null;
 }
 
 export interface ThreadRecord {
@@ -65,7 +67,7 @@ export interface RunRecord {
 
 /**
  * The records a command is decided against. The store loads the ones the
- * command names; for Start Run, `runs` also holds the Thread's running Run, and
+ * command names; for Start Run and Settle Thread, `runs` also holds the Thread's running Run, and
  * for Recover Run, every Run of the recovered Run's Input and any Run that
  * already has the retry's id.
  */
@@ -87,7 +89,7 @@ export interface DecisionState {
 
 export const emptyDecisionState: DecisionState = {
   topics: [],
-  filing: { topicId: null, pinned: false },
+  filing: { topicId: null, pinned: false, settledAt: null },
   sections: [],
   agents: new Map(),
   threads: new Map(),
@@ -129,6 +131,8 @@ export type Command =
       readonly threadId: string;
       readonly pinned: boolean;
     }
+  | { readonly _tag: 'SettleThread'; readonly agentId: string; readonly threadId: string }
+  | { readonly _tag: 'ReturnThread'; readonly agentId: string; readonly threadId: string }
   | {
       readonly _tag: 'SaveAgentSection';
       readonly agentId: string;
@@ -191,6 +195,8 @@ export type RejectionRule =
   | 'InputAlreadyStartedRun'
   | 'RunExists'
   | 'ThreadBusy'
+  | 'ThreadRunning'
+  | 'ThreadSettled'
   | 'RunNotFound'
   | 'RunEnded';
 
@@ -276,6 +282,30 @@ export function decide(state: DecisionState, command: Command): Decision {
         ? accept()
         : accept({ _tag: 'ThreadMoved', threadId, topicId: command.topicId });
     }
+    case 'SettleThread':
+    case 'ReturnThread': {
+      const { threadId, agentId } = command;
+      if (state.threads.get(threadId)?.agentName !== agentId) {
+        return reject('ThreadNotFound', 'This Thread is unavailable.');
+      }
+      if (command._tag === 'ReturnThread') {
+        return state.filing.settledAt === null
+          ? accept()
+          : accept({ _tag: 'ThreadReturned', threadId });
+      }
+      if (state.filing.settledAt !== null) {
+        return accept();
+      }
+      const running = [...state.runs.values()].some(
+        (run) => run.threadId === threadId && run.status === 'running',
+      );
+      return running
+        ? reject(
+            'ThreadRunning',
+            'This Thread has a reply in progress. Settle it when the reply finishes.',
+          )
+        : accept({ _tag: 'ThreadSettled', threadId });
+    }
     case 'SaveAgentSection': {
       const { agentId, section, revision } = command;
       if (!state.agents.has(agentId) || state.sections.some((row) => row.agentId !== agentId)) {
@@ -351,13 +381,17 @@ export function decide(state: DecisionState, command: Command): Decision {
         }
         refs.push({ id, name, contentType: held.contentType, size: held.size });
       }
-      return accept({
+      const received = {
         _tag: 'InputReceived',
         threadId: command.threadId,
         inputId: command.inputId,
         principal: command.principal,
         input: { ...command.input, attachments: refs },
-      });
+      } as const;
+      // A new Input returns a settled Thread.
+      return state.filing.settledAt === null
+        ? accept(received)
+        : accept(received, { _tag: 'ThreadReturned', threadId: command.threadId });
     }
     case 'StartRun': {
       if (!state.threads.has(command.threadId)) {
@@ -381,6 +415,9 @@ export function decide(state: DecisionState, command: Command): Decision {
       }
       if (state.runs.has(command.runId)) {
         return reject('RunExists', `A Run with the id ${command.runId} already exists.`);
+      }
+      if (state.filing.settledAt !== null) {
+        return reject('ThreadSettled', 'This Thread is settled. Return it before starting a Run.');
       }
       const busy = [...state.runs.values()].find(
         (run) => run.threadId === command.threadId && run.status === 'running',

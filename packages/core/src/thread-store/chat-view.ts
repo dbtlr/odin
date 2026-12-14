@@ -67,7 +67,9 @@ export function chatViewOf(
       !('threadId' in event) ||
       event._tag === 'ThreadOpened' ||
       event._tag === 'ThreadMoved' ||
-      event._tag === 'ThreadPinSet'
+      event._tag === 'ThreadPinSet' ||
+      event._tag === 'ThreadSettled' ||
+      event._tag === 'ThreadReturned'
     ) {
       continue;
     }
@@ -122,6 +124,7 @@ export function chatViewOf(
     rows.set(threadId, {
       topicId: filings.get(threadId)?.topicId ?? null,
       pinned: filings.get(threadId)?.pinned ?? false,
+      settledAt: filings.get(threadId)?.settledAt ?? null,
       threadId,
       ...titles.get(threadId)!,
       activityAt: recordedAt,

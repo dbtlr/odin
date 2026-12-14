@@ -1217,6 +1217,70 @@ test('filing uses the hosted Agent and a refused first Topic sends no model requ
   });
 }, 30_000);
 
+test('settling a Thread keeps its place, waits for a running reply, and a chat message returns it', async () => {
+  const threadId = 'settling';
+  const url = appUrl('/api/threads?threadId=' + threadId);
+  const change = (body: unknown) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const row = async () => {
+    const view = Schema.decodeUnknownSync(
+      Schema.Struct({
+        threads: Schema.Array(
+          Schema.Struct({
+            threadId: Schema.String,
+            settledAt: Schema.NullOr(Schema.String),
+            activityAt: Schema.String,
+          }),
+        ),
+      }),
+    )(await (await fetch(url)).json());
+    return view.threads;
+  };
+  expect((await change({ action: 'settle' })).status).toBe(400);
+  expect((await change({ action: 'return', threadId: '' })).status).toBe(400);
+  const release = holdNextReply();
+  const live = sseReader(
+    await postChat({
+      threadId,
+      runId: 'settling-run',
+      messages: [{ role: 'user', content: 'Hi' }],
+    }),
+  );
+  await live.until('TEXT_MESSAGE_CONTENT');
+  const busy = await change({ action: 'settle', threadId });
+  expect(busy.status).toBe(409);
+  expect(await busy.json()).toEqual({
+    error: 'This Thread has a reply in progress. Settle it when the reply finishes.',
+  });
+  release();
+  await live.rest();
+  const before = await row();
+  expect((await change({ action: 'settle', threadId })).status).toBe(200);
+  expect((await change({ action: 'settle', threadId })).status).toBe(200);
+  const after = await row();
+  expect(after.map((r) => r.threadId)).toEqual(before.map((r) => r.threadId));
+  const settled = after.find((r) => r.threadId === threadId);
+  const unsettled = before.find((r) => r.threadId === threadId);
+  expect(settled?.settledAt).toEqual(expect.any(String));
+  expect(settled?.activityAt).toBe(unsettled?.activityAt);
+  expect((await change({ action: 'return', threadId })).status).toBe(200);
+  expect((await change({ action: 'return', threadId })).status).toBe(200);
+  expect((await row()).find((r) => r.threadId === threadId)?.settledAt).toBeNull();
+  await change({ action: 'settle', threadId });
+  const again = await postChat({
+    threadId,
+    runId: 'settling-run-2',
+    messages: [{ role: 'user', content: 'Hi again' }],
+  });
+  expect(again.status).toBe(200);
+  await again.text();
+  expect((await row()).find((r) => r.threadId === threadId)?.settledAt).toBeNull();
+}, 30_000);
+
 // Chat Attachments (docs/thread-store.md, "A chat message" and "Reading an attachment").
 
 const pngBytes = Buffer.concat([

@@ -120,9 +120,14 @@ const FilingRow = Schema.Struct({
   threadId: Schema.String,
   topicId: Schema.NullOr(Schema.String),
   pinned: Schema.Number,
+  settledAt: Schema.NullOr(Schema.String),
 });
 function filingOf(row: typeof FilingRow.Type | undefined) {
-  return { topicId: row?.topicId ?? null, pinned: row?.pinned === 1 };
+  return {
+    topicId: row?.topicId ?? null,
+    pinned: row?.pinned === 1,
+    settledAt: row?.settledAt ?? null,
+  };
 }
 const ThreadRow = Schema.Struct({ id: Schema.String, agent_name: Schema.String });
 const InputRow = Schema.Struct({
@@ -269,8 +274,10 @@ export const makeThreadStore = Effect.gen(function* () {
         threadId === undefined ? Effect.succeedNone : thread(threadId),
         inputId === undefined ? Effect.succeedNone : input(inputId),
         runId === undefined ? Effect.succeedNone : run(runId),
-        // Start Run is rejected while the Thread already has a Run running.
-        command._tag === 'StartRun' ? runningRun(command.threadId) : Effect.succeedNone,
+        // Start Run and Settle Thread are rejected while the Thread has a Run running.
+        command._tag === 'StartRun' || command._tag === 'SettleThread'
+          ? runningRun(command.threadId)
+          : Effect.succeedNone,
       ]);
       const runs = new Map(keyed(runRecord, (record) => record.id));
       for (const record of Option.toArray(threadRunning)) {
@@ -310,10 +317,15 @@ export const makeThreadStore = Effect.gen(function* () {
             ? yield* topics(agentName, command._tag === 'CreateTopic' ? command.topicId : undefined)
             : [],
         filing: filingOf(
-          command._tag === 'MoveThread' || command._tag === 'SetThreadPin'
+          command._tag === 'MoveThread' ||
+            command._tag === 'SetThreadPin' ||
+            command._tag === 'SettleThread' ||
+            command._tag === 'ReturnThread' ||
+            command._tag === 'ReceiveInput' ||
+            command._tag === 'StartRun'
             ? (yield* rows(
                 FilingRow,
-                sql`SELECT thread_id AS threadId, topic_id AS topicId, pinned FROM thread_filing WHERE thread_id=${command.threadId}`,
+                sql`SELECT thread_id AS threadId, topic_id AS topicId, pinned, settled_at AS settledAt FROM thread_filing WHERE thread_id=${command.threadId}`,
               ))[0]
             : undefined,
         ),
@@ -332,7 +344,12 @@ export const makeThreadStore = Effect.gen(function* () {
     });
 
   /** Applies one stored event to the projections. */
-  const project = ({ sequence, event, eventId }: StoredEvent): Effect.Effect<void, SqlError> => {
+  const project = ({
+    sequence,
+    event,
+    eventId,
+    recordedAt,
+  }: StoredEvent): Effect.Effect<void, SqlError> => {
     switch (event._tag) {
       case 'AgentSectionSaved':
         return sql`
@@ -368,6 +385,14 @@ export const makeThreadStore = Effect.gen(function* () {
         });
       case 'ThreadPinSet':
         return sql`INSERT INTO thread_filing(thread_id,pinned) VALUES (${event.threadId},${Number(event.pinned)}) ON CONFLICT(thread_id) DO UPDATE SET pinned=excluded.pinned`.pipe(
+          Effect.asVoid,
+        );
+      case 'ThreadSettled':
+        return sql`INSERT INTO thread_filing(thread_id,settled_at) VALUES (${event.threadId},${recordedAt}) ON CONFLICT(thread_id) DO UPDATE SET settled_at=excluded.settled_at`.pipe(
+          Effect.asVoid,
+        );
+      case 'ThreadReturned':
+        return sql`UPDATE thread_filing SET settled_at=NULL WHERE thread_id=${event.threadId}`.pipe(
           Effect.asVoid,
         );
       case 'ThreadOpened':
@@ -530,7 +555,7 @@ export const makeThreadStore = Effect.gen(function* () {
           );
           const filings = yield* rows(
             FilingRow,
-            sql`SELECT f.thread_id AS threadId,f.topic_id AS topicId,f.pinned FROM thread_filing f JOIN threads t ON t.id=f.thread_id WHERE t.agent_name=${name}`,
+            sql`SELECT f.thread_id AS threadId,f.topic_id AS topicId,f.pinned,f.settled_at AS settledAt FROM thread_filing f JOIN threads t ON t.id=f.thread_id WHERE t.agent_name=${name}`,
           );
           const log = yield* readEvents(sql`
     WITH visible AS (

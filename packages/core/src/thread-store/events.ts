@@ -337,6 +337,40 @@ export const ToolCallDecided = Schema.TaggedStruct('ToolCallDecided', {
   raisedForUnreadableRule: Schema.Boolean,
 });
 
+/** What the Judge answers about a reviewed tool call: let it run, or raise it to an ask (ADR-0003). */
+export const JudgeVerdict = Schema.Literals(['run', 'ask']);
+export type JudgeVerdict = typeof JudgeVerdict.Type;
+
+/**
+ * Why Odin could not read a Judge's answer, which makes the verdict ask: its
+ * Model call failed, it timed out, its answer was not exactly one of the two
+ * verdicts, it asked with no reason, or its answer was too long.
+ */
+export const JudgeFailure = Schema.Literals([
+  'failed',
+  'timeout',
+  'unreadable',
+  'no-reason',
+  'too-long',
+]);
+export type JudgeFailure = typeof JudgeFailure.Type;
+
+/**
+ * The Judge's verdict on a call the Policy decided review, recorded before the
+ * call starts or asks the owner. `reason` is the Judge's one line, or, when
+ * `failure` names why Odin could not read the answer, the sentence that says
+ * so. `modelCallId` names the Judge's Model call. It is not a step of the Run.
+ */
+export const JudgeVerdictRecorded = Schema.TaggedStruct('JudgeVerdictRecorded', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  toolCallId: Schema.String,
+  verdict: JudgeVerdict,
+  reason: Schema.String,
+  failure: Schema.NullOr(JudgeFailure),
+  modelCallId: Schema.String,
+});
+
 /**
  * A tool call about to run, recorded as a step of its Run before the tool
  * runs (ADR-0009): the tool's Tool class, and the Principal of the Input
@@ -503,6 +537,7 @@ export const OdinEvent = Schema.Union([
   ApprovalRequested,
   RunWaiting,
   ApprovalAnswered,
+  JudgeVerdictRecorded,
 ]);
 export type OdinEvent = typeof OdinEvent.Type;
 export type OdinEventType = OdinEvent['_tag'];
@@ -534,6 +569,7 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   ApprovalRequested: 1,
   RunWaiting: 1,
   ApprovalAnswered: 1,
+  JudgeVerdictRecorded: 1,
 };
 
 /** The stream of the Policy's tables: the Odin server has one Policy. */

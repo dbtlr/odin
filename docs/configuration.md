@@ -67,6 +67,7 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 | `store`              | object          | Optional. Where the Thread store keeps its data.                                                               |
 | `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                |
 | `policy`             | object          | Optional. The [Policy](#the-policy)'s table: what each Principal may do with each tool.                        |
+| `judge`              | object          | Optional. The [Judge](#the-judge)'s model and timeout.                                                         |
 
 A relative `store.file` resolves against the server's working directory, like `ODIN_CONFIG`. The server creates the file when it does not exist. SQLite also keeps `-wal` and `-shm` files beside it. Git ignores `odin.db` and those files. See [thread-store.md](thread-store.md) for what the store holds.
 
@@ -87,7 +88,7 @@ The Policy decides every tool call before it starts ([ADR-0003](decisions/0003-p
 | Outcome  | What happens                                                                                                                                          |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `allow`  | The call runs.                                                                                                                                        |
-| `review` | A Judge reads the call, and lets it run or raises it to an ask. Until the Judge exists, the call does not run and the model is told why.              |
+| `review` | A [Judge](#the-judge) reads the call, and lets it run or raises it to an ask, which waits for the owner's Approval as `ask` does.                     |
 | `ask`    | The Run waits for the owner's Approval. An approved call runs as approved; a declined call does not run, and the model is told the owner declined it. |
 | `deny`   | The call does not run, and the model is told that the Policy denies it.                                                                               |
 
@@ -149,6 +150,28 @@ The policy’s rule 2 cannot be read: it names the Tool class "destructive", whi
 While any rule is unreadable, the readable rules and the default rows still decide each call, with one change: when the outcome for a call whose tool is not a `read` is `allow` or `review`, it becomes `ask`. A `deny` stays `deny`, and a read keeps its outcome. The unreadable rule might have denied or asked about anything, so no call other than a read that it could have covered runs unasked. A read keeps its outcome, so a rule that was meant to deny a read and cannot be read leaves that read allowed until it is fixed. Fix the rule and restart the server to lift this.
 
 The server reads the table when it starts and keeps it until it restarts. It records the table in the Thread store whenever the table differs from the last one recorded, and each tool call's record names the table, the rule and the outcome that decided it. See [The Policy's records](thread-store.md#the-policys-records).
+
+## The Judge
+
+The Judge reads each call the Policy marks `review`, and lets it run or raises it to an ask ([thread-store.md](thread-store.md#the-judge)). It is one small Model call per reviewed call. The optional top-level `judge` object selects the model it calls and how long one call may take:
+
+```json
+{
+  "judge": {
+    "model": { "provider": "Fleet gateway", "model": "claude-haiku-5-5" },
+    "timeoutSeconds": 20
+  }
+}
+```
+
+| Field            | Value                                                                                                                                                                                                                                            |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `model`          | Optional. The Judge's model selection: `provider`, the name of a configured provider (`Default` is the endpoint in `agent.model`, and any other name comes from [`providers`](#provider-menu)), and `model`, the model id that provider expects. |
+| `timeoutSeconds` | Optional. A positive number: how long one Judge call may take before it counts as unanswered and the call asks the owner. Defaults to 30.                                                                                                        |
+
+With no `model`, the Judge calls the Agent's own model: the provider and model saved in **Settings → Model**. A selection names its model in this file and is not changed from Settings. A `provider` that names no configured provider fails the file, and the error names the provider and lists the configured ones. The Judge's key is read from the `apiKeyEnv` of its provider when it is called; a key that is not set does not stop a Run, but each reviewed call then asks the owner, with a reason that says the Judge could not be read. A small, fast model suits the Judge: it answers one short JSON object.
+
+`pnpm --filter @odin/core eval:judge` runs the Judge's example calls against the model this section selects, or else against `agent.model`, and prints each verdict with its reason. Set `ODIN_CONFIG` to the file it should read.
 
 ## Chat themes
 
@@ -242,6 +265,7 @@ A request that cannot read the configuration fails, and its error says what to f
 
 - **No file at the path.** The error names the path, `ODIN_CONFIG`, and the example file.
 - **The file is not valid JSON, or a field is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
+- **The Judge's selection names a provider that is not configured.** The error names the path, the provider and the configured providers.
 
 An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes.
 

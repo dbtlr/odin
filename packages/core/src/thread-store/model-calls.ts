@@ -10,15 +10,23 @@ import { RequestedToolCall } from './events.ts';
 // nor reads them, and the store never deletes a row. A provider key's value
 // and the request's headers are never recorded.
 
-/** Why a Model call was made: a reply now; a Judge's verdict and a Compaction later. */
-export type ModelCallPurpose = 'reply';
+/**
+ * Why a Model call was made: a reply of the Agent, or a Judge's verdict on a
+ * reviewed tool call. A Compaction adds a purpose later.
+ */
+export const ModelCallPurpose = Schema.Literals(['reply', 'judge']);
+export type ModelCallPurpose = typeof ModelCallPurpose.Type;
 
 /** A Model call as it begins, before its request goes out. */
 export interface ModelCallStart {
   readonly id: string;
   readonly runId: string;
   readonly threadId: string;
-  /** The step of the Run this call records when it finishes. */
+  /**
+   * The step of the Run this call records when it finishes. A Judge's call
+   * records no step: it names the step of the reply that made the call it
+   * reviews.
+   */
   readonly step: number;
   readonly purpose: ModelCallPurpose;
   /** The provider's configured name, never its key. */
@@ -83,7 +91,7 @@ const ModelCallRow = Schema.Struct({
   runId: Schema.String,
   threadId: Schema.String,
   step: Schema.Number,
-  purpose: Schema.Literal('reply'),
+  purpose: ModelCallPurpose,
   provider: Schema.String,
   model: Schema.String,
   parameters: Schema.NullOr(Schema.fromJsonString(Schema.Json)),
@@ -120,7 +128,10 @@ const ContentRow = Schema.Struct({
 /** A Context that names Attachment content the store does not hold. */
 class MissingContent extends Data.TaggedError('MissingContent')<{ readonly message: string }> {}
 
-type Failure = SqlError | Schema.SchemaError | MissingContent;
+/** A Model call asked for on a Run that is not running: one that waits or has ended. */
+class RunNotRunning extends Data.TaggedError('RunNotRunning')<{ readonly message: string }> {}
+
+type Failure = SqlError | Schema.SchemaError | MissingContent | RunNotRunning;
 
 const decodeRows =
   <S extends Schema.Constraint>(row: S) =>
@@ -129,11 +140,29 @@ const decodeRows =
 
 /** The Model call and Context records on the store's SQL client. */
 export function makeModelCallRecords(sql: SqlClient.SqlClient) {
+  /**
+   * Records the start of a Model call, for a Run that is running only. The
+   * check and the record are one statement, so a Run that a Stop ended a
+   * moment ago, such as one stopped between an answer and its continuation,
+   * sends nothing to a model: the request goes out only after this record.
+   */
   const start = (call: ModelCallStart): Effect.Effect<void, Failure> =>
-    sql`
-      INSERT INTO model_calls (id, run_id, thread_id, step, purpose, provider, model, started_at)
-      VALUES (${call.id}, ${call.runId}, ${call.threadId}, ${call.step}, ${call.purpose}, ${call.provider}, ${call.model}, ${call.startedAt})
-    `.pipe(Effect.asVoid);
+    Effect.flatMap(
+      sql`
+        INSERT INTO model_calls (id, run_id, thread_id, step, purpose, provider, model, started_at)
+        SELECT ${call.id}, ${call.runId}, ${call.threadId}, ${call.step}, ${call.purpose}, ${call.provider}, ${call.model}, ${call.startedAt}
+        WHERE EXISTS (SELECT 1 FROM runs WHERE id = ${call.runId} AND status = 'running')
+        RETURNING id
+      `,
+      (recorded) =>
+        recorded.length === 0
+          ? Effect.fail(
+              new RunNotRunning({
+                message: `Run ${call.runId} is not running, so it makes no Model call.`,
+              }),
+            )
+          : Effect.void,
+    );
 
   /** Records a request body as the call's Context, naming `held` Attachment bytes by content id. */
   const recordContext = (

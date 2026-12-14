@@ -271,3 +271,58 @@ test('a server can offer a named provider and seed waiting phrases', async () =>
     expect(await failureMessage(loadOdinConfig(path))).toContain('providers');
   }
 });
+
+// The Judge's section (docs/configuration.md, "The Judge").
+
+const gateway = {
+  name: 'Fleet gateway',
+  baseURL: 'https://gateway.example/v1',
+  apiKeyEnv: 'GW_KEY',
+};
+
+test('a judge section loads with a provider and model selection and a timeout', async () => {
+  const judge = {
+    model: { provider: 'Fleet gateway', model: 'small-model' },
+    timeoutSeconds: 20,
+  };
+  const path = await writeConfig(JSON.stringify({ ...validConfig, providers: [gateway], judge }));
+
+  const config = await Effect.runPromise(loadOdinConfig(path));
+
+  expect(config.judge).toEqual(judge);
+});
+
+test("a judge selection may name the Default provider, which is the Agent's own endpoint", async () => {
+  const judge = { model: { provider: 'Default', model: 'small-model' } };
+  const path = await writeConfig(JSON.stringify({ ...validConfig, judge }));
+
+  expect((await Effect.runPromise(loadOdinConfig(path))).judge).toEqual(judge);
+});
+
+test('a judge selection that names an unknown provider is a configuration error that names it', async () => {
+  const path = await writeConfig(
+    JSON.stringify({
+      ...validConfig,
+      providers: [gateway],
+      judge: { model: { provider: 'Nowhere', model: 'small-model' } },
+    }),
+  );
+
+  const message = await failureMessage(loadOdinConfig(path));
+
+  expect(message).toContain(path);
+  expect(message).toContain('judge.model.provider');
+  expect(message).toContain('Nowhere');
+  expect(message).toContain('Default, Fleet gateway');
+});
+
+test('a judge timeout that is not a positive number of seconds, or a field the section does not take, names the field', async () => {
+  for (const judge of [{ timeoutSeconds: 0 }, { timeoutSeconds: 'soon' }, { prompt: 'Be kind.' }]) {
+    const path = await writeConfig(JSON.stringify({ ...validConfig, judge }));
+
+    const message = await failureMessage(loadOdinConfig(path));
+
+    expect(message).toContain(path);
+    expect(message).toContain(Object.keys(judge)[0]);
+  }
+});

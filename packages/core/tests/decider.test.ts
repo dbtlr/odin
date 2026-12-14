@@ -460,6 +460,7 @@ function requested(id: string, name = 'lookup'): ToolCallRecord {
     started: false,
     ended: false,
     approval: null,
+    verdict: null,
   };
 }
 
@@ -1005,5 +1006,93 @@ describe('Approvals', () => {
       { _tag: 'ToolCallEnded', outcome: 'not-run', content: toolCallRetired },
       { _tag: 'RunStopped' },
     ]);
+  });
+});
+
+/** The Judge's verdict on call-1, with a reason. */
+const judged = (verdict: 'run' | 'ask', toolCallId = 'call-1'): Command => ({
+  _tag: 'RecordJudgeVerdict',
+  runId: 'r1',
+  toolCallId,
+  verdict,
+  reason: verdict === 'run' ? 'The owner asked for this note.' : 'The owner named someone else.',
+  failure: null,
+  modelCallId: 'judge-call-1',
+});
+/** Call-1, decided review, with `verdict` once judged. */
+const reviewed = (verdict: ToolCallRecord['verdict'] = null): ToolCallRecord => ({
+  ...decided('call-1', 'review'),
+  toolClass: 'consequential',
+  verdict,
+});
+describe("The Judge's verdict", () => {
+  const start: Command = {
+    _tag: 'StartToolCall',
+    runId: 'r1',
+    step: 2,
+    toolCallId: 'call-1',
+    toolClass: 'consequential',
+    principal: owner,
+  };
+  const askOwner: Command = {
+    _tag: 'RequestApproval',
+    runId: 'r1',
+    toolCallId: 'call-1',
+    approvalId: 'a-call-1',
+    text: { request: 'Send it?', approve: 'Send', deny: 'Don’t' },
+    why: { source: 'judge', reason: 'The owner named someone else.' },
+  };
+
+  test("records the verdict on a reviewed call with its reason and the Judge's Model call", () => {
+    expect(events(withToolCalls([reviewed()]), judged('ask'))).toEqual([
+      {
+        _tag: 'JudgeVerdictRecorded',
+        threadId: 't1',
+        runId: 'r1',
+        toolCallId: 'call-1',
+        verdict: 'ask',
+        reason: 'The owner named someone else.',
+        failure: null,
+        modelCallId: 'judge-call-1',
+      },
+    ]);
+  });
+
+  test('judges only a call the Policy decided review, and only once', () => {
+    for (const outcome of ['allow', 'ask', 'deny'] as const) {
+      expect(rejection(withToolCalls([decided('call-1', outcome)]), judged('run'))).toBe(
+        'ToolCallNotReviewed',
+      );
+    }
+    expect(rejection(withToolCalls([requested('call-1')]), judged('run'))).toBe(
+      'ToolCallNotReviewed',
+    );
+    expect(rejection(withToolCalls([reviewed('ask')]), judged('run'))).toBe('ToolCallNotReviewed');
+    expect(rejection(withToolCalls([{ ...reviewed(), ended: true }]), judged('run'))).toBe(
+      'ToolCallNotOpen',
+    );
+    expect(rejection(withToolCalls([]), judged('run'))).toBe('ToolCallNotFound');
+    expect(rejection(withToolCalls([reviewed()], { status: 'waiting' }), judged('run'))).toBe(
+      'RunEnded',
+    );
+  });
+
+  test('a reviewed call starts only after a verdict of run', () => {
+    expect(events(withToolCalls([reviewed('run')]), start)).toMatchObject([
+      { _tag: 'ToolCallStarted', toolCallId: 'call-1' },
+    ]);
+    expect(rejection(withToolCalls([reviewed()]), start)).toBe('ToolCallNotAllowed');
+    expect(rejection(withToolCalls([reviewed('ask')]), start)).toBe('ToolCallNotAllowed');
+  });
+
+  test("a Judge's Approval is asked only after a verdict of ask", () => {
+    expect(events(withToolCalls([reviewed('ask')]), askOwner)).toMatchObject([
+      {
+        _tag: 'ApprovalRequested',
+        why: { source: 'judge', reason: 'The owner named someone else.' },
+      },
+    ]);
+    expect(rejection(withToolCalls([reviewed()]), askOwner)).toBe('ToolCallNotAsked');
+    expect(rejection(withToolCalls([reviewed('run')]), askOwner)).toBe('ToolCallNotAsked');
   });
 });

@@ -519,3 +519,92 @@ test('check 3 caveat: an approval cannot be built for a tool whose input schema 
     ),
   ).rejects.toThrow('Expected a supported SchemaInput.');
 });
+
+// Check 5: structured output through the OpenAI-compatible adapter, which the
+// Judge's verdict relies on (docs/thread-store.md, "The Judge").
+
+const verdictSchema = toolSchema(
+  Schema.Struct({ verdict: Schema.Literals(['run', 'ask']), reason: Schema.String }),
+);
+
+/** Runs one structured chat() against `response`, and answers its chunks and the request bodies sent. */
+async function structuredChat(response: () => Response) {
+  const bodies: Array<string> = [];
+  const chunks = await collect(
+    chat({
+      adapter: openaiCompatibleText('test-model', {
+        baseURL: 'https://models.example/v1',
+        apiKey: 'test',
+        api: 'chat-completions',
+      }),
+      messages: [{ role: 'user', content: 'Judge it.' }],
+      systemPrompts: ['Answer with a verdict.'],
+      threadId: 't1',
+      outputSchema: verdictSchema,
+      stream: true,
+      agentLoopStrategy: maxIterations(1),
+      wrapFetch: () => async (_input, init) => {
+        bodies.push(String(init?.body));
+        return response();
+      },
+    }),
+  );
+  return { chunks, bodies };
+}
+
+test('check 5 holds: structured output through the OpenAI-compatible adapter is one request with a strict JSON Schema response format, seen by wrapFetch, streamed as text', async () => {
+  const { chunks, bodies } = await structuredChat(() =>
+    completionStream(
+      [
+        completionChunk({ role: 'assistant', content: '{"verdict":"run",' }),
+        completionChunk({ content: '"reason":"ok"}' }),
+        completionChunk({}, 'stop'),
+      ],
+      true,
+    ),
+  );
+
+  expect(bodies).toHaveLength(1);
+  expect(JSON.parse(bodies[0])).toMatchObject({
+    messages: [
+      { role: 'system', content: 'Answer with a verdict.' },
+      { role: 'user', content: 'Judge it.' },
+    ],
+    response_format: {
+      type: 'json_schema',
+      json_schema: {
+        strict: true,
+        schema: {
+          type: 'object',
+          required: ['verdict', 'reason'],
+          additionalProperties: false,
+        },
+      },
+    },
+  });
+  expect(JSON.parse(bodies[0])).not.toHaveProperty('tools');
+  expect(
+    chunks
+      .flatMap((chunk) => (chunk.type === 'TEXT_MESSAGE_CONTENT' ? [chunk.delta] : []))
+      .join(''),
+  ).toBe('{"verdict":"run","reason":"ok"}');
+  expect(chunks.at(-1)).toMatchObject({ type: 'RUN_FINISHED' });
+});
+
+test('check 5 holds: an answer that is not JSON streams its text and then ends in RUN_ERROR, with no RUN_FINISHED', async () => {
+  const { chunks } = await structuredChat(() =>
+    completionStream(
+      [
+        completionChunk({ role: 'assistant', content: 'Sure, run it.' }),
+        completionChunk({}, 'stop'),
+      ],
+      true,
+    ),
+  );
+
+  expect(
+    chunks.flatMap((chunk) => (chunk.type === 'TEXT_MESSAGE_CONTENT' ? [chunk.delta] : [])),
+  ).toEqual(['Sure, run it.']);
+  expect(chunks.at(-1)).toMatchObject({ type: 'RUN_ERROR' });
+  expect(types(chunks)).not.toContain('RUN_FINISHED');
+});

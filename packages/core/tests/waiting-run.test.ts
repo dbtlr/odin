@@ -549,6 +549,50 @@ test('Stop ends a waiting Run and retires its Approval unanswered, and the next 
   });
 });
 
+test('a Run stopped after its answer commits, before its continuation starts, makes no Model call and runs nothing', async () => {
+  const { tools, sent } = noteTool();
+
+  const result = await withStore(
+    Effect.gen(function* () {
+      yield* openTurn;
+      yield* parkOnNote(tools);
+      const store = yield* ThreadStore;
+      const continued = Option.getOrThrow(
+        yield* answerApproval({
+          approvalId: 'approval-1',
+          answer: 'approved',
+          principal: owner,
+          inForce,
+          newLiveOutputId: () => 'o2',
+        }),
+      );
+      // A Stop that finds no live handle yet: the store records it alone.
+      yield* store.execute({ _tag: 'StopRun', runId: 'r1', principal: owner });
+      const before = (yield* store.modelCalls('r1')).length;
+      // The continuation finds the Run ended; however it ends, it records nothing.
+      yield* Effect.exit(
+        runLoop({
+          responses: [{ text: 'Done.' }],
+          tools,
+          policy: asksForNotes,
+          step: continued.step + 1,
+        }),
+      );
+      return {
+        before,
+        after: (yield* store.modelCalls('r1')).length,
+        status: yield* runStatus,
+        tags: (yield* log).map(({ _tag }) => _tag),
+      };
+    }),
+  );
+
+  expect(sent).toEqual([]);
+  expect(result.after).toBe(result.before);
+  expect(result.status).toEqual(Option.some('stopped'));
+  expect(result.tags.at(-1)).toBe('RunStopped');
+});
+
 test('a Thread with a waiting Run takes no new Input and cannot be settled, and says it waits for the owner', async () => {
   const { tools } = noteTool();
 

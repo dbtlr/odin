@@ -27,6 +27,7 @@ import {
   decodeStoredEvent,
   encodeEventPayload,
   InputContent,
+  JudgeVerdict,
   PolicyOutcome,
   PolicyRuleRef,
   PolicyTable,
@@ -62,6 +63,15 @@ export interface ThreadMessage {
   readonly toolCalls: ReadonlyArray<RequestedToolCall>;
   /** For a `tool` message, the tool call it is the result of. */
   readonly toolCallId: string | null;
+}
+
+/**
+ * One chat message of the owner in a Thread: its text and its attachments,
+ * in the order the owner added them.
+ */
+export interface OwnerMessage {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<AttachmentRef>;
 }
 
 /**
@@ -133,6 +143,13 @@ export class ThreadStore extends Context.Service<
     readonly contextMessages: (
       threadId: string,
     ) => Effect.Effect<ReadonlyArray<ThreadMessage>, StoreError>;
+    /**
+     * The owner's chat messages in a Thread, in log order, from the Thread's
+     * start: only Inputs whose Principal is the owner. The Judge reads these.
+     */
+    readonly ownerMessages: (
+      threadId: string,
+    ) => Effect.Effect<ReadonlyArray<OwnerMessage>, StoreError>;
     /** The tool calls of a Run that have no recorded result, in the order its replies made them. */
     readonly openToolCalls: (
       runId: string,
@@ -306,6 +323,7 @@ const ToolCallRow = Schema.Struct({
   replyStep: Schema.Number,
   toolClass: Schema.NullOr(ToolClass),
   decision: Schema.NullOr(PolicyOutcome),
+  verdict: Schema.NullOr(JudgeVerdict),
   started: Schema.Number,
   ended: Schema.Number,
   approvalId: Schema.NullOr(Schema.String),
@@ -534,7 +552,7 @@ export const makeThreadStore = Effect.gen(function* () {
         ToolCallRow,
         sql`
           SELECT c.id, c.run_id AS runId, c.name, c.arguments, c.reply_step AS replyStep,
-            c.tool_class AS toolClass, c.policy_outcome AS decision,
+            c.tool_class AS toolClass, c.policy_outcome AS decision, c.judge_verdict AS verdict,
             c.started_step IS NOT NULL AS started, c.ended_step IS NOT NULL AS ended,
             a.id AS approvalId, a.state AS approvalState, a.requested_at AS requestedAt,
             a.answered_at AS answeredAt, a.waited_ms AS waitedMs
@@ -805,6 +823,12 @@ export const makeThreadStore = Effect.gen(function* () {
             policy_raised = ${Number(event.raisedForUnreadableRule)}
           WHERE run_id = ${event.runId} AND id = ${event.toolCallId}
         `.pipe(Effect.asVoid);
+      case 'JudgeVerdictRecorded':
+        return sql`
+          UPDATE tool_calls SET judge_verdict = ${event.verdict}, judge_reason = ${event.reason},
+            judge_failure = ${event.failure}, judge_model_call = ${event.modelCallId}
+          WHERE run_id = ${event.runId} AND id = ${event.toolCallId}
+        `.pipe(Effect.asVoid);
       case 'ToolCallStarted':
         return Effect.all([
           sql`
@@ -965,6 +989,23 @@ export const makeThreadStore = Effect.gen(function* () {
       Option.map((row) => row.sequence),
     );
 
+  // The inputs projection is filled in log order, live and by a rebuild, so
+  // its rowid orders a Thread's Inputs. Only the owner's chat Inputs are read.
+  const ownerMessages = (threadId: string) =>
+    Effect.map(
+      rows(
+        Schema.Struct({ content: Schema.fromJsonString(InputContent) }),
+        sql`
+          SELECT content FROM inputs
+          WHERE thread_id = ${threadId} AND json_extract(principal, '$.kind') = 'owner'
+            AND json_extract(content, '$.kind') = 'chat'
+          ORDER BY rowid
+        `,
+      ),
+      (found): ReadonlyArray<OwnerMessage> =>
+        found.map(({ content }) => ({ text: content.text, attachments: content.attachments })),
+    );
+
   // A Thread with no pointer has no messages either.
   const contextMessages = (threadId: string) =>
     Effect.flatMap(contextPointer(threadId), (pointer) =>
@@ -1112,6 +1153,7 @@ export const makeThreadStore = Effect.gen(function* () {
       ),
     threadMessages: (threadId) => messagesQuery(threadId, 0),
     contextMessages,
+    ownerMessages,
     openToolCalls: (runId) => toolCallsOf(runId, true),
     threadFiling: ({ agentName, threadId }) =>
       sql
@@ -1155,7 +1197,8 @@ export const makeThreadStore = Effect.gen(function* () {
         modelCallRecords.end(
           call,
           stored.flatMap(({ event, eventId }) =>
-            event._tag === 'AssistantMessageRecorded' && event.modelCallId === call.id
+            (event._tag === 'AssistantMessageRecorded' || event._tag === 'JudgeVerdictRecorded') &&
+            event.modelCallId === call.id
               ? [eventId]
               : [],
           ),

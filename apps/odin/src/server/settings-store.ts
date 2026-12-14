@@ -1,4 +1,4 @@
-import { resolveAgentIdentity, StoreError } from '@odin/core';
+import { configuredProviders, resolveAgentIdentity, StoreError } from '@odin/core';
 import type { AgentSection, OdinConfig, AgentConfig, ThreadStore } from '@odin/core';
 import { Effect, Option } from 'effect';
 import { savedPhrases } from '../status-phrases.ts';
@@ -12,8 +12,7 @@ type Sections = { [K in AgentSection['kind']]?: Value<K> };
 type Store = typeof ThreadStore.Service;
 
 export function providers(config: OdinConfig) {
-  const { baseURL, apiKeyEnv } = config.agent.model;
-  return [{ name: 'Default', baseURL, apiKeyEnv }, ...(config.providers ?? [])];
+  return configuredProviders(config);
 }
 
 export function runtimeAgent(config: OdinConfig, saved: SavedSettings): AgentConfig | undefined {

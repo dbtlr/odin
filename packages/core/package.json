@@ -9,7 +9,8 @@
     "./attachments": "./src/attachments.ts"
   },
   "scripts": {
-    "test": "vp test"
+    "test": "vp test",
+    "eval:judge": "node eval/judge-eval.ts"
   },
   "dependencies": {
     "@effect/sql-sqlite-node": "catalog:",

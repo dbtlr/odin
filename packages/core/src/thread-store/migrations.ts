@@ -276,4 +276,21 @@ export const threadStoreMigrations = Migrator.fromRecord({
     `;
     yield* sql`CREATE INDEX IF NOT EXISTS approvals_by_run ON approvals (run_id, tool_call_id)`;
   }),
+
+  // The Judge reviews a call the Policy decides review (ADR-0003). A tool
+  // call's row holds the Judge's verdict, its reason, why Odin could not read
+  // the answer when it could not, and the Judge's Model call. No earlier event
+  // records a verdict, so the null columns are what a rebuild would give. A
+  // column that is already there is kept, so running the migration again
+  // changes nothing.
+  '0012_judge_verdicts': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const columns = ['judge_verdict', 'judge_reason', 'judge_failure', 'judge_model_call'];
+    const present = yield* sql<{ readonly name: string }>`
+      SELECT name FROM pragma_table_info('tool_calls') WHERE name IN ${sql.in(columns)}
+    `;
+    for (const column of columns.filter((name) => !present.some((row) => row.name === name))) {
+      yield* sql`ALTER TABLE tool_calls ADD COLUMN ${sql(column)} TEXT`;
+    }
+  }),
 });

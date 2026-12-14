@@ -5,6 +5,7 @@ import {
   ThreadStore,
   answerApproval,
   runInProgress,
+  configuredJudge,
   configuredPolicy,
   makeRunStop,
   putPolicyInForce,
@@ -22,6 +23,7 @@ import type {
   Approval,
   ContinuedRun,
   Exchange,
+  Judge,
   OdinConfig,
   PolicyInForce,
   RunInForce,
@@ -88,6 +90,11 @@ const serverToolsOf = (
   run: { readonly threadId: string; readonly runId: string },
 ) => toolRegistry(odinTools({ store, agentName, ...run }));
 
+/** The Judge of a Run of `agent` under `config`, reached through the Agent's provider `provider`. */
+function judgeOf(config: OdinConfig, agent: AgentConfig, provider: string): Judge {
+  return configuredJudge({ config, agent, provider, env: process.env });
+}
+
 /** What is in force for a Run that starts or continues under `saved` (ADR-0007). */
 function inForceOf(saved: SavedSettings): RunInForce {
   return {
@@ -150,6 +157,7 @@ function openAndRecover(config: OdinConfig, file: string) {
           startContinuation({
             agent,
             policy,
+            judge: agent === undefined ? undefined : judgeOf(config, agent, saved.model.provider),
             provider: saved.model.provider,
             continued: run,
             storeContext,
@@ -181,12 +189,15 @@ function missingProvider(name: string) {
 function startContinuation({
   agent,
   policy,
+  judge,
   provider,
   continued,
   storeContext,
 }: {
   readonly agent: AgentConfig | undefined;
   readonly policy: PolicyInForce;
+  /** The Judge of the Run's reviewed calls, when the Agent can run. */
+  readonly judge: Judge | undefined;
   readonly provider: string;
   readonly continued: ContinuedRun;
   readonly storeContext: Context.Context<ThreadStore>;
@@ -194,7 +205,7 @@ function startContinuation({
   const retry = continued.run;
   return Effect.gen(function* () {
     const store = yield* ThreadStore;
-    if (!agent) {
+    if (!agent || !judge) {
       yield* store.execute({ _tag: 'FailRun', runId: retry.id, reason: missingProvider(provider) });
       return;
     }
@@ -224,6 +235,7 @@ function startContinuation({
       agent,
       adapter,
       policy,
+      judge,
       provider,
       threadId: retry.threadId,
       runId: retry.id,
@@ -286,6 +298,7 @@ function streamRun({
   agent,
   adapter,
   policy,
+  judge,
   provider,
   threadId,
   runId,
@@ -298,6 +311,8 @@ function streamRun({
   readonly adapter: AnyTextAdapter;
   /** The Policy table in force, which decides each tool call. */
   readonly policy: PolicyInForce;
+  /** The Judge of the calls the Policy marks review. */
+  readonly judge: Judge;
   /** The configured name of the provider the Agent's model is reached through. */
   readonly provider: string;
   readonly threadId: string;
@@ -319,6 +334,7 @@ function streamRun({
       model: { provider, model: agent.model.model },
       tools: serverTools,
       policy,
+      judge,
       // Each Model call is sent the Thread's stored messages as they are then,
       // with the tool calls and results recorded so far.
       chunks: (wrapFetch) =>
@@ -422,6 +438,7 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
           agent,
           adapter,
           policy: configuredPolicy(config),
+          judge: judgeOf(config, agent, saved.model.provider),
           provider: saved.model.provider,
           threadId,
           runId,
@@ -672,6 +689,7 @@ export function respondToApproval(request: Request): Effect.Effect<Response> {
       yield* startContinuation({
         agent,
         policy: configuredPolicy(config),
+        judge: judgeOf(config, agent, saved.model.provider),
         provider: saved.model.provider,
         continued: continued.value,
         storeContext,

@@ -51,6 +51,12 @@ const storedSamples: ReadonlyArray<{
     payload: '{"_tag":"ThreadReturned","threadId":"t1"}',
   },
   {
+    type: 'ThreadRenamed',
+    version: 1,
+    payload:
+      '{"_tag":"ThreadRenamed","threadId":"t1","principal":{"kind":"owner"},"title":"Ferry plans"}',
+  },
+  {
     type: 'AgentSectionSaved',
     version: 1,
     payload:

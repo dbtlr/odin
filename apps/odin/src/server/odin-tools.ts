@@ -1,16 +1,24 @@
-import { historyTools } from '@odin/core';
-import type { HistoryStore, OdinTool } from '@odin/core';
+import { filingTools, historyTools } from '@odin/core';
+import type { FilingStore, HistoryStore, OdinTool } from '@odin/core';
 
 /**
- * Odin's own tools, the ones the server defines, for the Agent `agentName`:
- * they read that Agent's Threads and nothing else.
+ * Odin's own tools, the ones the server defines, for the Run `runId` in the
+ * Thread `threadId` of the Agent `agentName`: they read and file that Agent's
+ * Threads and nothing else.
  */
 export function odinTools({
   store,
   agentName,
+  threadId,
+  runId,
 }: {
-  readonly store: HistoryStore;
+  readonly store: HistoryStore & FilingStore;
   readonly agentName: string;
+  readonly threadId: string;
+  readonly runId: string;
 }): ReadonlyArray<OdinTool> {
-  return historyTools({ store, agentName });
+  return [
+    ...historyTools({ store, agentName }),
+    ...filingTools({ store, agentName, threadId, runId }),
+  ];
 }

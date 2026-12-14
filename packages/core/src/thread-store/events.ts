@@ -104,6 +104,13 @@ const ThreadPinSet = Schema.TaggedStruct('ThreadPinSet', {
 const ThreadSettled = Schema.TaggedStruct('ThreadSettled', { threadId: Schema.String });
 const ThreadReturned = Schema.TaggedStruct('ThreadReturned', { threadId: Schema.String });
 
+/** A Thread given a title, which shows in place of the one from its first Input. `principal` is the Principal of the Run that made the change. */
+const ThreadRenamed = Schema.TaggedStruct('ThreadRenamed', {
+  threadId: Schema.String,
+  principal: Principal,
+  title: Schema.String,
+});
+
 const TopicRemoved = Schema.TaggedStruct('TopicRemoved', {
   agentId: Schema.String,
   topicId: Schema.String,
@@ -405,6 +412,7 @@ export const OdinEvent = Schema.Union([
   ThreadReturned,
   TopicRemoved,
   TopicRenamed,
+  ThreadRenamed,
   ThreadOpened,
   InputReceived,
   RunStarted,
@@ -432,6 +440,7 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   ThreadReturned: 1,
   TopicRemoved: 1,
   TopicRenamed: 1,
+  ThreadRenamed: 1,
   ThreadOpened: 1,
   InputReceived: 2,
   RunStarted: 2,

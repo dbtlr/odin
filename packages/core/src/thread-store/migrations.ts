@@ -229,4 +229,23 @@ export const threadStoreMigrations = Migrator.fromRecord({
       ORDER BY m.sequence
     `;
   }),
+
+  // A Thread's given title, or NULL for a Thread that shows the title from its
+  // first Input. The column is filled from the log as a rebuild would fill it:
+  // the title of the Thread's last Thread renamed event. A column that is
+  // already there is kept, so running the migration again gives the same rows.
+  '0010_thread_titles': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const columns = yield* sql`SELECT name FROM pragma_table_info('threads') WHERE name = 'title'`;
+    if (columns.length === 0) {
+      yield* sql`ALTER TABLE threads ADD COLUMN title TEXT`;
+    }
+    yield* sql`
+      UPDATE threads SET title = (
+        SELECT json_extract(e.payload, '$.title') FROM events e
+        WHERE e.type = 'ThreadRenamed' AND e.stream_id = 'thread:' || threads.id
+        ORDER BY e.sequence DESC LIMIT 1
+      )
+    `;
+  }),
 });

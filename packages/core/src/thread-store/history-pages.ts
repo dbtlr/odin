@@ -13,19 +13,24 @@ type Failure = SqlError | Schema.SchemaError;
 export const unfiledTopic = 'Unfiled';
 
 /**
- * A Thread's title, as SQL: its first Input's text, or the name of that
- * Input's first attachment when it has no text. `threadId` is a column of the
- * query that uses it.
+ * A Thread's title, as SQL: the title it was given, else its first Input's
+ * text, or the name of that Input's first attachment when it has no text.
+ * `threadId` is a column of the query that uses it.
  */
 export function titleOfThread(sql: SqlClient.SqlClient, threadId: 'h.thread_id' | 't.id') {
   return sql`COALESCE(
+    (SELECT g.title FROM threads g WHERE g.id = ${sql.literal(threadId)}),
     (SELECT CASE WHEN m.text = '' THEN json_extract(m.attachments, '$[0].name') ELSE m.text END
      FROM messages m WHERE m.thread_id = ${sql.literal(threadId)} AND m.role = 'user'
      ORDER BY m.sequence LIMIT 1),
     '')`;
 }
 
-/** Who wrote a Thread's title: the kind of Principal of its first Input. */
+/**
+ * Who wrote a Thread's title: the kind of Principal of its first Input. A
+ * given title keeps this author, so a title the Agent wrote from text that
+ * came from outside Odin is still marked as outside text.
+ */
 export function titleAuthorOfThread(sql: SqlClient.SqlClient, threadId: 'h.thread_id' | 't.id') {
   return sql`COALESCE(
     (SELECT COALESCE(json_extract(e.payload, '$.principal.kind'), 'owner')

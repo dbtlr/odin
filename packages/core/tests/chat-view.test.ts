@@ -62,6 +62,7 @@ test('a Run that continued after a restart is timed from when it continued', () 
     't1',
     [],
     new Map(),
+    new Map(),
   );
 
   // The restart, then the continuation, then the end: never a start that
@@ -132,6 +133,7 @@ test('a call the Policy refused is listed as not run, and its decision is not a 
     ],
     't1',
     [],
+    new Map(),
     new Map(),
   );
 

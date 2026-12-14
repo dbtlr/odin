@@ -108,6 +108,8 @@ export interface ToolCallRecord {
 export interface DecisionState {
   readonly topics: ReadonlyArray<Topic>;
   readonly filing: Filing;
+  /** For Rename Thread, the title the Thread shows now: the given one, or the one from its first Input. */
+  readonly threadTitle: string;
   readonly sections: ReadonlyArray<{
     readonly agentId: string;
     readonly section: string;
@@ -128,6 +130,7 @@ export interface DecisionState {
 export const emptyDecisionState: DecisionState = {
   topics: [],
   filing: { topicId: null, pinned: false, settledAt: null },
+  threadTitle: '',
   sections: [],
   agents: new Map(),
   threads: new Map(),
@@ -170,6 +173,14 @@ export type Command =
       readonly agentId: string;
       readonly threadId: string;
       readonly pinned: boolean;
+    }
+  | {
+      readonly _tag: 'RenameThread';
+      readonly agentId: string;
+      readonly threadId: string;
+      /** The Principal of the Run that renames the Thread. */
+      readonly principal: Principal;
+      readonly title: string;
     }
   | { readonly _tag: 'SettleThread'; readonly agentId: string; readonly threadId: string }
   | { readonly _tag: 'ReturnThread'; readonly agentId: string; readonly threadId: string }
@@ -298,6 +309,7 @@ export type RejectionRule =
   | 'InvalidTopic'
   | 'StaleTopic'
   | 'StaleFiling'
+  | 'InvalidTitle'
   | 'StaleSection'
   | 'AgentNotFound'
   | 'ThreadOpenForAnotherAgent'
@@ -339,6 +351,26 @@ const accept = (...events: ReadonlyArray<OdinEvent>): Decision => Result.succeed
 const reject = (rule: RejectionRule, message: string): Decision =>
   Result.fail(new CommandRejected({ rule, message }));
 
+// Every character that ends a line: the breaks Unicode makes mandatory.
+const lineBreak = /[\r\n\v\f\u0085\p{Zl}\p{Zp}]/u;
+
+// Characters that show nothing by themselves: spaces, format characters such
+// as the zero-width space, and the Hangul fillers.
+const showsNothing = /[\s\p{Zs}\p{Cf}\u115F\u1160\u3164\uFFA0]/gu;
+
+/**
+ * Whether `name`, already trimmed, is one line of 1 to 80 Unicode code points
+ * with something to see in it: the rule for a Topic's name and for a Thread's
+ * given title.
+ */
+function isSingleLineName(name: string): boolean {
+  return (
+    Array.from(name).length <= 80 &&
+    !lineBreak.test(name) &&
+    name.replaceAll(showsNothing, '') !== ''
+  );
+}
+
 /** Decides a command against the records it names. */
 export function decide(state: DecisionState, command: Command): Decision {
   switch (command._tag) {
@@ -361,7 +393,7 @@ export function decide(state: DecisionState, command: Command): Decision {
         return reject('StaleTopic', 'This Topic changed. Reopen it to rename it.');
       }
       const key = name.toLowerCase();
-      if (!topicId || !name || Array.from(name).length > 80 || /[\r\n\p{Zl}\p{Zp}]/u.test(name)) {
+      if (!topicId || !isSingleLineName(name)) {
         return reject('InvalidTopic', 'Choose a single-line name of 1 to 80 characters.');
       }
       if (
@@ -400,6 +432,19 @@ export function decide(state: DecisionState, command: Command): Decision {
       return command.topicId === command.from
         ? accept()
         : accept({ _tag: 'ThreadMoved', threadId, topicId: command.topicId });
+    }
+    case 'RenameThread': {
+      const { threadId, agentId, principal } = command;
+      if (state.threads.get(threadId)?.agentName !== agentId) {
+        return reject('ThreadNotFound', 'This Thread is unavailable.');
+      }
+      const title = command.title.trim();
+      if (!isSingleLineName(title)) {
+        return reject('InvalidTitle', 'Choose a single-line title of 1 to 80 characters.');
+      }
+      return title === state.threadTitle
+        ? accept()
+        : accept({ _tag: 'ThreadRenamed', threadId, principal, title });
     }
     case 'SettleThread':
     case 'ReturnThread': {

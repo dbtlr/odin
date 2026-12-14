@@ -76,11 +76,14 @@ function forgetLiveRun(runId: string, stop: RunStop): Effect.Effect<void> {
 const owner = { kind: 'owner' } as const;
 
 /**
- * The tools the Agent can call: Odin's own, which read the Agent's Threads.
- * The Policy decides each call before it starts (ADR-0003).
+ * The tools the Agent can call in one Run: Odin's own, which read and file the
+ * Agent's Threads. The Policy decides each call before it starts (ADR-0003).
  */
-const serverToolsOf = (store: typeof ThreadStore.Service, agentName: string) =>
-  toolRegistry(odinTools({ store, agentName }));
+const serverToolsOf = (
+  store: typeof ThreadStore.Service,
+  agentName: string,
+  run: { readonly threadId: string; readonly runId: string },
+) => toolRegistry(odinTools({ store, agentName, ...run }));
 
 /** What is in force for a Run that starts or continues under `saved` (ADR-0007). */
 function inForceOf(saved: SavedSettings): RunInForce {
@@ -302,7 +305,10 @@ function streamRun({
   readonly storeContext: Context.Context<ThreadStore>;
 }): Effect.Effect<Response, StoreError> {
   return Effect.sync(() => {
-    const serverTools = serverToolsOf(Context.get(storeContext, ThreadStore), agent.name);
+    const serverTools = serverToolsOf(Context.get(storeContext, ThreadStore), agent.name, {
+      threadId,
+      runId,
+    });
     const run = recordRun({
       runId,
       threadId,

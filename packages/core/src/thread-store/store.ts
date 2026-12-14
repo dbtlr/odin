@@ -19,6 +19,7 @@ import type {
   RunRecord,
   ThreadRecord,
   ToolCallRecord,
+  Topic,
 } from './decider.ts';
 import {
   decodeStoredEvent,
@@ -33,7 +34,7 @@ import {
   ToolClass,
 } from './events.ts';
 import type { OdinEvent, StoredEvent } from './events.ts';
-import { makeHistoryPages } from './history-pages.ts';
+import { makeHistoryPages, titleOfThread } from './history-pages.ts';
 import type { ThreadHistory, ThreadListing } from './history-pages.ts';
 import { makeHistorySearch } from './history-search.ts';
 import type { HistoryPassages } from './history-search.ts';
@@ -59,6 +60,14 @@ export interface ThreadMessage {
   readonly toolCalls: ReadonlyArray<RequestedToolCall>;
   /** For a `tool` message, the tool call it is the result of. */
   readonly toolCallId: string | null;
+}
+
+/** What filing a Thread takes: the title it shows, its Topic, and the Agent's Topics. */
+export interface ThreadFiling {
+  readonly title: string;
+  /** The id of the Thread's Topic, or null for Unfiled. */
+  readonly topicId: string | null;
+  readonly topics: ReadonlyArray<Topic>;
 }
 
 /** An attachment's stored bytes and the content type the server checked. */
@@ -105,6 +114,15 @@ export class ThreadStore extends Context.Service<
     readonly openToolCalls: (
       runId: string,
     ) => Effect.Effect<ReadonlyArray<ToolCallRecord>, StoreError>;
+    /**
+     * What filing a Thread takes: the title it shows, the id of its Topic or
+     * null for Unfiled, and the Agent's Topics. None when the Agent has no
+     * Thread with that id: another Agent's reads as absent.
+     */
+    readonly threadFiling: (read: {
+      readonly agentName: string;
+      readonly threadId: string;
+    }) => Effect.Effect<Option.Option<ThreadFiling>, StoreError>;
     /** The Principal of the Input that started a Run. */
     readonly runPrincipal: (runId: string) => Effect.Effect<Option.Option<Principal>, StoreError>;
     /** The sequence of the event the Thread's context pointer is at. */
@@ -225,6 +243,8 @@ function filingOf(row: typeof FilingRow.Type | undefined) {
     settledAt: row?.settledAt ?? null,
   };
 }
+const TitleRow = Schema.Struct({ title: Schema.String });
+const GivenTitleRow = Schema.Struct({ threadId: Schema.String, title: Schema.String });
 const ThreadRow = Schema.Struct({ id: Schema.String, agent_name: Schema.String });
 const InputRow = Schema.Struct({
   id: Schema.String,
@@ -486,6 +506,13 @@ export const makeThreadStore = Effect.gen(function* () {
               ))[0]
             : undefined,
         ),
+        threadTitle:
+          command._tag === 'RenameThread'
+            ? ((yield* rows(
+                TitleRow,
+                sql`SELECT ${titleOfThread(sql, 't.id')} AS title FROM threads t WHERE t.id=${command.threadId}`,
+              ))[0]?.title ?? '')
+            : '',
         sections:
           command._tag === 'SaveAgentSection'
             ? yield* rows(
@@ -554,6 +581,10 @@ export const makeThreadStore = Effect.gen(function* () {
         );
       case 'ThreadReturned':
         return sql`UPDATE thread_filing SET settled_at=NULL WHERE thread_id=${event.threadId}`.pipe(
+          Effect.asVoid,
+        );
+      case 'ThreadRenamed':
+        return sql`UPDATE threads SET title=${event.title} WHERE id=${event.threadId}`.pipe(
           Effect.asVoid,
         );
       case 'ThreadOpened':
@@ -825,6 +856,10 @@ export const makeThreadStore = Effect.gen(function* () {
             FilingRow,
             sql`SELECT f.thread_id AS threadId,f.topic_id AS topicId,f.pinned,f.settled_at AS settledAt FROM thread_filing f JOIN threads t ON t.id=f.thread_id WHERE t.agent_name=${name}`,
           );
+          const given = yield* rows(
+            GivenTitleRow,
+            sql`SELECT id AS threadId, title FROM threads WHERE agent_name=${name} AND title IS NOT NULL`,
+          );
           const log = yield* readEvents(sql`
     WITH visible AS (
       SELECT id, 'thread:' || id AS stream,
@@ -842,6 +877,7 @@ export const makeThreadStore = Effect.gen(function* () {
             selected,
             directory,
             new Map(filings.map((row) => [row.threadId, filingOf(row)])),
+            new Map(given.map((row) => [row.threadId, row.title])),
           );
         }),
       )
@@ -892,6 +928,29 @@ export const makeThreadStore = Effect.gen(function* () {
     threadMessages: (threadId) => messagesQuery(threadId, 0),
     contextMessages,
     openToolCalls: (runId) => toolCallsOf(runId, true),
+    threadFiling: ({ agentName, threadId }) =>
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const [shown] = yield* rows(
+              TitleRow,
+              sql`SELECT ${titleOfThread(sql, 't.id')} AS title FROM threads t WHERE t.id=${threadId} AND t.agent_name=${agentName}`,
+            );
+            if (shown === undefined) {
+              return Option.none();
+            }
+            const [row] = yield* rows(
+              FilingRow,
+              sql`SELECT thread_id AS threadId, topic_id AS topicId, pinned, settled_at AS settledAt FROM thread_filing WHERE thread_id=${threadId}`,
+            );
+            return Option.some({
+              title: shown.title,
+              topicId: filingOf(row).topicId,
+              topics: yield* topics(agentName),
+            });
+          }),
+        )
+        .pipe(Effect.catchTag('SqlError', (error) => Effect.fail(toStoreError(error)))),
     runPrincipal: (runId) =>
       Effect.map(
         first(

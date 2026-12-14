@@ -65,6 +65,11 @@ function titleOf(input: InputContent): { title: string; titleFromAttachment: boo
     : { title: input.text, titleFromAttachment: false };
 }
 
+/** The title a Thread shows: the one it was given, else the one from its first Input. */
+function shownTitleOf(given: string | undefined, derived: ReturnType<typeof titleOf>) {
+  return given === undefined ? derived : { title: given, titleFromAttachment: false };
+}
+
 // A Run that recovery continues keeps its id and names a new live output. A
 // log from before continuation can hold a retry, another Run for the same
 // Input: replacing the value in insertion order keeps the owner's message in
@@ -74,6 +79,7 @@ export function chatViewOf(
   selected: string | undefined,
   topics: ReadonlyArray<Topic>,
   filings: ReadonlyMap<string, Filing>,
+  givenTitles: ReadonlyMap<string, string>,
 ): ChatView {
   const titles = new Map<string, ReturnType<typeof titleOf>>();
   const inputs = new Map<string, Pick<Exchange, 'text' | 'attachments'>>();
@@ -96,6 +102,7 @@ export function chatViewOf(
       event._tag === 'ThreadOpened' ||
       event._tag === 'ThreadMoved' ||
       event._tag === 'ThreadPinSet' ||
+      event._tag === 'ThreadRenamed' ||
       event._tag === 'ThreadSettled' ||
       event._tag === 'ThreadReturned'
     ) {
@@ -186,7 +193,7 @@ export function chatViewOf(
       pinned: filings.get(threadId)?.pinned ?? false,
       settledAt: filings.get(threadId)?.settledAt ?? null,
       threadId,
-      ...titles.get(threadId)!,
+      ...shownTitleOf(givenTitles.get(threadId), titles.get(threadId)!),
       activityAt: recordedAt,
       latest,
     });

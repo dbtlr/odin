@@ -61,7 +61,7 @@ function Details({
     <ol>
       {entry.restartedAt && <li>Server restarted at {clock(entry.restartedAt)}</li>}
       <li>
-        {entry.restartedAt ? 'Retried' : 'Started'} at {clock(entry.startedAt)}
+        {entry.restartedAt ? 'Continued' : 'Started'} at {clock(entry.startedAt)}
       </li>
       <li>
         {stopped ? 'You stopped the reply' : 'Finished'} at {end}

@@ -7,7 +7,7 @@ import type { StreamChunk } from '@tanstack/ai';
 import { Effect, Stream } from 'effect';
 import { recordRun } from '../../src/thread-store/record-run.ts';
 import { ThreadStore, threadStoreLayer } from '../../src/thread-store/store.ts';
-import { agent, openTurn } from './store-commands.ts';
+import { agent, modelSelection, openTurn } from './store-commands.ts';
 
 const file = process.argv[2];
 if (file === undefined) {
@@ -29,7 +29,9 @@ const program = Effect.gen(function* () {
   yield* store.executeAll(openTurn);
   yield* recordRun({
     runId: 'r1',
-    chunks: Stream.concat(Stream.fromIterable(partialReply), Stream.never),
+    threadId: 't1',
+    model: modelSelection,
+    chunks: () => Stream.concat(Stream.fromIterable(partialReply), Stream.never),
   }).pipe(
     Stream.tap((chunk) =>
       chunk.type === EventType.TEXT_MESSAGE_CONTENT

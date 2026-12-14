@@ -95,4 +95,65 @@ export const threadStoreMigrations = Migrator.fromRecord({
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE thread_filing ADD COLUMN settled_at TEXT`;
   }),
+
+  // A Run is recorded step by step (ADR-0009). The new Run columns and the
+  // context pointers are projections, filled here as a rebuild would fill
+  // them: a Run's live output is its own id until it continues, a Run with a
+  // recorded reply is at step 1 because that reply was its one model call, a
+  // Run with none has no step, and each Thread's pointer is at its first
+  // event, Thread opened. The Model call
+  // and Context tables are not projections: no rebuild clears or reads them.
+  '0006_run_steps': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE runs ADD COLUMN live_output TEXT NOT NULL DEFAULT ''`;
+    yield* sql`UPDATE runs SET live_output = id`;
+    yield* sql`ALTER TABLE runs ADD COLUMN last_step INTEGER NOT NULL DEFAULT 0`;
+    yield* sql`
+      UPDATE runs SET last_step = 1
+      WHERE id IN (
+        SELECT json_extract(payload, '$.runId') FROM events WHERE type = 'AssistantMessageRecorded'
+      )
+    `;
+    yield* sql`ALTER TABLE runs ADD COLUMN continued_at_step INTEGER`;
+    yield* sql`CREATE TABLE context_pointers (thread_id TEXT PRIMARY KEY, sequence INTEGER NOT NULL)`;
+    yield* sql`
+      INSERT INTO context_pointers (thread_id, sequence)
+      SELECT json_extract(payload, '$.threadId'), sequence FROM events WHERE type = 'ThreadOpened'
+    `;
+    yield* sql`
+      CREATE TABLE model_calls (
+        id TEXT PRIMARY KEY,
+        run_id TEXT NOT NULL,
+        thread_id TEXT NOT NULL,
+        step INTEGER NOT NULL,
+        purpose TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        parameters TEXT,
+        started_at TEXT NOT NULL,
+        ended_at TEXT,
+        outcome TEXT,
+        first_chunk_ms INTEGER,
+        usage TEXT,
+        finish_reason TEXT,
+        error TEXT,
+        response TEXT,
+        events TEXT NOT NULL DEFAULT '[]'
+      )
+    `;
+    yield* sql`CREATE INDEX model_calls_by_run ON model_calls (run_id, step)`;
+    // A Context: its envelope, and its parts in order by hash. Each distinct
+    // part is stored once in context_parts.
+    yield* sql`CREATE TABLE contexts (model_call_id TEXT PRIMARY KEY, envelope TEXT)`;
+    yield* sql`
+      CREATE TABLE context_entries (
+        model_call_id TEXT NOT NULL,
+        position INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        part TEXT NOT NULL,
+        PRIMARY KEY (model_call_id, position)
+      )
+    `;
+    yield* sql`CREATE TABLE context_parts (hash TEXT PRIMARY KEY, body TEXT NOT NULL)`;
+  }),
 });

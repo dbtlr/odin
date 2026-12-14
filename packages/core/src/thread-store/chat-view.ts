@@ -1,6 +1,6 @@
 import { attachmentUrl } from '../attachments.ts';
 import type { AttachmentRef } from '../attachments.ts';
-import { retryStoppedReason } from './decider.ts';
+import { cutOffTwiceReason, retryStoppedReason } from './decider.ts';
 import type { Filing, Topic } from './decider.ts';
 import type { InputContent, StoredEvent } from './events.ts';
 
@@ -15,6 +15,8 @@ export interface Exchange {
   readonly text: string;
   readonly attachments: ReadonlyArray<ExchangeAttachment>;
   readonly runId: string;
+  /** The live output a client follows for this Run: its own id until it continues after a restart. */
+  readonly liveOutput: string;
   readonly startedAt: string;
   readonly restartedAt?: string;
   readonly endedAt?: string;
@@ -47,8 +49,10 @@ function titleOf(input: InputContent): { title: string; titleFromAttachment: boo
     : { title: input.text, titleFromAttachment: false };
 }
 
-// Recovery starts another Run for the same Input. Replacing the value in
-// insertion order keeps the owner's message in place, with just one outcome.
+// A Run that recovery continues keeps its id and names a new live output. A
+// log from before continuation can hold a retry, another Run for the same
+// Input: replacing the value in insertion order keeps the owner's message in
+// place, with just one outcome.
 export function chatViewOf(
   events: ReadonlyArray<StoredEvent>,
   selected: string | undefined,
@@ -103,16 +107,28 @@ export function chatViewOf(
         inputId,
         ...inputs.get(inputId)!,
         runId,
+        liveOutput: runId,
         startedAt: recordedAt,
         status: 'thinking',
         restartedAt: first?.endedAt,
+      };
+    } else if (event._tag === 'RunContinued') {
+      const run = exchanges.get(byRun.get(runId)!)!;
+      // The restart lost what the Run had streamed, so its reply is timed
+      // from the continuation, as a retry's was.
+      latest = {
+        ...run,
+        liveOutput: event.liveOutputId,
+        startedAt: recordedAt,
+        restartedAt: recordedAt,
       };
     } else {
       const run = exchanges.get(byRun.get(runId)!)!;
       const ended = { ...run, endedAt: recordedAt };
       if (event._tag === 'RunFailed') {
         latest =
-          run.restartedAt && event.reason === retryStoppedReason
+          event.reason === cutOffTwiceReason ||
+          (run.restartedAt && event.reason === retryStoppedReason)
             ? { ...ended, status: 'cut-off' }
             : { ...ended, status: 'failed', reason: event.reason };
       } else {

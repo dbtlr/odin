@@ -91,7 +91,7 @@ If Odin shows its offline page, reconnect and tap **Retry**. The app never queue
 
 ## How Odin works
 
-Odin runs its own agent loop and keeps a [Thread store](docs/thread-store.md) in SQLite. The server owns each Run, so closing a tab leaves it running. **Stop** keeps the reply so far. If the server itself restarts mid-reply, Odin discards the partial reply and retries the original message once.
+Odin runs its own agent loop and keeps a [Thread store](docs/thread-store.md) in SQLite. The server owns each Run, so closing a tab leaves it running. **Stop** keeps the reply so far. If the server itself restarts mid-reply, Odin discards the partial reply and continues the Run once from its last recorded step.
 
 The [design for working with coding agents](docs/decisions/0001-odin-owns-the-agent-loop.md) goes both ways. A coding session could send Odin a Request, or Odin could delegate a specific coding task to Claude Code or Codex. Either way, Odin would keep the Thread and its history.
 

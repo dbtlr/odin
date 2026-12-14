@@ -16,6 +16,7 @@ const stamp = '2026-12-12T10:30:00Z';
 const latest = {
   status: 'completed',
   runId: 'r1',
+  liveOutput: 'r1',
   text: 'First question',
   attachments: [],
   inputId: 'i1',
@@ -42,7 +43,14 @@ function snapshot(status: string = 'stopped') {
       title: 'Second question',
       titleFromAttachment: false,
       activityAt: stamp,
-      latest: { ...latest, status, runId: 'r2', inputId: 'i2', text: 'Follow-up' },
+      latest: {
+        ...latest,
+        status,
+        runId: 'r2',
+        liveOutput: 'r2',
+        inputId: 'i2',
+        text: 'Follow-up',
+      },
     },
   ];
   return Response.json({

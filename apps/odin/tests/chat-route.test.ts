@@ -1,4 +1,5 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import type { IncomingMessage, Server } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -6,9 +7,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
 import { ThreadStore, threadStoreLayer } from '@odin/core';
-import type { AttachmentInput } from '@odin/core';
-import { Effect, Schema } from 'effect';
+import type { AttachmentInput, Command } from '@odin/core';
+import { Effect, Option, Schema } from 'effect';
 import { createServer } from 'vite-plus';
 import type { ViteDevServer } from 'vite-plus';
 import { afterAll, afterEach, beforeAll, expect, test } from 'vite-plus/test';
@@ -35,6 +37,8 @@ const decodeSseEvent = Schema.decodeUnknownSync(SseEvent);
 
 interface ModelRequest {
   readonly authorization: string | undefined;
+  /** The request body exactly as the stand-in received it. */
+  readonly raw: string;
   readonly body: typeof ModelRequestBody.Type;
   /** Whether Odin closed the request before the model finished its reply. */
   aborted: boolean;
@@ -113,6 +117,7 @@ function startFakeModel(): Promise<{ server: Server; port: number }> {
     void readBody(request).then(async (body) => {
       const received: ModelRequest = {
         authorization: request.headers.authorization,
+        raw: body,
         body: decodeModelRequestBody(body),
         aborted: false,
       };
@@ -133,6 +138,10 @@ function startFakeModel(): Promise<{ server: Server; port: number }> {
         }
       }
       response.write(completionChunk({}, 'stop'));
+      // The usage chunk that `stream_options.include_usage` asks for.
+      response.write(
+        `data: ${JSON.stringify({ id: 'chatcmpl-1', object: 'chat.completion.chunk', created: 0, model: 'test-model', choices: [], usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 } })}\n\n`,
+      );
       response.end('data: [DONE]\n\n');
     });
   });
@@ -440,7 +449,8 @@ const ThreadHydration = Schema.Struct({
       ),
     }),
   ),
-  activeRun: Schema.NullOr(Schema.Struct({ runId: Schema.String })),
+  // `runId` names the live output to follow, and `run` the Run itself.
+  activeRun: Schema.NullOr(Schema.Struct({ runId: Schema.String, run: Schema.String })),
   interrupts: Schema.Null,
 });
 const decodeThreadHydration = Schema.decodeUnknownSync(ThreadHydration);
@@ -589,7 +599,10 @@ test('a message on a Thread with a Run in progress is rejected with 409, calls n
   expect(second.status).toBe(409);
   expect(await second.json()).toMatchObject({ error: expect.stringContaining('run-busy-1') });
   expect(modelRequests).toHaveLength(before);
-  expect((await loadThread('thread-busy')).activeRun).toEqual({ runId: 'run-busy-1' });
+  expect((await loadThread('thread-busy')).activeRun).toEqual({
+    runId: 'run-busy-1',
+    run: 'run-busy-1',
+  });
 
   release();
   await first.rest();
@@ -746,8 +759,14 @@ test('two Threads stream their Runs at the same time, and both replies are recor
   const secondSeen = await second.until('TEXT_MESSAGE_CONTENT');
 
   // Both Runs are part way through their replies before either finishes.
-  expect((await loadThread('thread-together-1')).activeRun).toEqual({ runId: 'run-together-1' });
-  expect((await loadThread('thread-together-2')).activeRun).toEqual({ runId: 'run-together-2' });
+  expect((await loadThread('thread-together-1')).activeRun).toEqual({
+    runId: 'run-together-1',
+    run: 'run-together-1',
+  });
+  expect((await loadThread('thread-together-2')).activeRun).toEqual({
+    runId: 'run-together-2',
+    run: 'run-together-2',
+  });
 
   releaseSecond();
   const secondFrames = [...secondSeen, ...(await second.rest())];
@@ -776,6 +795,7 @@ async function restartWithRunCutOff(turn: {
   readonly runId: string;
   readonly text: string;
   readonly attachments?: ReadonlyArray<AttachmentInput>;
+  readonly reply?: string;
 }): Promise<void> {
   await app.close();
   await recordRunningTurn(turn);
@@ -784,18 +804,22 @@ async function restartWithRunCutOff(turn: {
 
 /**
  * Records a chat turn on `threadId` whose Run `runId` is `running`, straight
- * into the store file, so that no server process is running that Run.
+ * into the store file, so that no server process is running that Run. With
+ * `reply`, the Run's Model call finished and its reply is recorded as its
+ * first step, as a server stopped before Run completed leaves it.
  */
 async function recordRunningTurn({
   threadId,
   runId,
   text,
   attachments,
+  reply,
 }: {
   readonly threadId: string;
   readonly runId: string;
   readonly text: string;
   readonly attachments?: ReadonlyArray<AttachmentInput>;
+  readonly reply?: string;
 }): Promise<void> {
   const agent = {
     name: 'Odin',
@@ -821,15 +845,69 @@ async function recordRunningTurn({
           input: { kind: 'chat', text },
           attachments,
         },
-        { _tag: 'StartRun', threadId, runId, inputId: `${runId}-input` },
+        { _tag: 'StartRun', threadId, runId, inputId: `${runId}-input`, inForce },
       ]);
-    }).pipe(Effect.provide(threadStoreLayer({ file: join(configDirectory, 'odin.db') }))),
+      if (reply === undefined) {
+        return;
+      }
+      const at = new Date().toISOString();
+      const modelCallId = `${runId}-call`;
+      yield* store.startModelCall({
+        id: modelCallId,
+        runId,
+        threadId,
+        step: 1,
+        purpose: 'reply',
+        provider: 'Default',
+        model: 'test-model',
+        startedAt: at,
+      });
+      const recordReply: Command = {
+        _tag: 'RecordAssistantMessage',
+        runId,
+        step: 1,
+        modelCallId,
+        messageId: `${runId}-message`,
+        text: reply,
+      };
+      yield* store.endModelCall(
+        {
+          id: modelCallId,
+          endedAt: at,
+          outcome: 'finished',
+          firstChunkMs: 1,
+          usage: null,
+          finishReason: 'stop',
+          error: null,
+          response: [{ messageId: `${runId}-message`, text: reply }],
+        },
+        [recordReply],
+      );
+    }).pipe(Effect.provide(storeLayer())),
   );
 }
 
-test('a Run cut off by a restart is retried at the next start, and its Thread takes new messages', async () => {
-  // The Thread loads, and the retry can be followed, before its model answers.
+/** What was in force for a Run that a test records straight into the store. */
+const inForce = {
+  sections: { identity: 'e1', instructions: 'e2', model: 'e3', phrases: 'e4' },
+  model: { provider: 'Default', model: 'test-model' },
+  serverVersion: '0.0.0',
+};
+
+/** The Thread store on the app's database file, opened beside the running app. */
+function storeLayer() {
+  return threadStoreLayer({ file: join(configDirectory, 'odin.db') });
+}
+
+/** Reads the store with `program` through a second connection to the app's file. */
+function readStore<A, E>(program: Effect.Effect<A, E, ThreadStore>): Promise<A> {
+  return Effect.runPromise(program.pipe(Effect.provide(storeLayer())));
+}
+
+test('a Run cut off before its reply is recorded calls the model again under the same Run id, and a client that loads the Thread follows its new live output', async () => {
+  // The Thread loads, and the continued Run can be followed, before its model answers.
   const release = holdNextReply('before answering');
+  const before = modelRequests.length;
   await restartWithRunCutOff({
     threadId: 'thread-cut',
     runId: 'run-cut',
@@ -837,13 +915,18 @@ test('a Run cut off by a restart is retried at the next start, and its Thread ta
   });
 
   const thread = await loadThread('thread-cut');
-  const retryId = thread.activeRun?.runId;
-  expect(retryId).toBeDefined();
-  expect(retryId).not.toBe('run-cut');
+  expect(thread.activeRun?.run).toBe('run-cut');
+  const liveOutput = thread.activeRun?.runId ?? '';
+  expect(liveOutput).not.toBe('run-cut');
   expect(textsOf(thread)).toEqual([{ role: 'user', text: 'Were you cut off?' }]);
+  // The chat page's view names the same live output for the Run.
+  const view = await (await fetch(appUrl('/api/threads?threadId=thread-cut'))).json();
+  expect(view).toMatchObject({
+    transcript: [{ runId: 'run-cut', liveOutput, restartedAt: expect.any(String) }],
+  });
 
   const follower = sseReader(
-    await fetch(appUrl(`/api/chat?offset=-1&runId=${encodeURIComponent(retryId ?? '')}`)),
+    await fetch(appUrl(`/api/chat?offset=-1&runId=${encodeURIComponent(liveOutput)}`)),
   );
   // Longer than the live output waits for a first chunk.
   await sleep(300);
@@ -851,6 +934,7 @@ test('a Run cut off by a restart is retried at the next start, and its Thread ta
   const frames = await follower.rest();
   expect(deltasOf(frames)).toEqual(replyParts);
   expect(frames.at(-1)?.event.type).toBe('RUN_FINISHED');
+  expect(modelRequests).toHaveLength(before + 1);
   expect(conversationOf(modelRequests.at(-1))).toEqual([
     { role: 'user', content: 'Were you cut off?' },
   ]);
@@ -860,6 +944,21 @@ test('a Run cut off by a restart is retried at the next start, and its Thread ta
     { role: 'user', text: 'Were you cut off?' },
     { role: 'assistant', text: replyParts.join('') },
   ]);
+  const stored = await readStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      return {
+        run: Option.getOrUndefined(yield* store.run('run-cut')),
+        started: (yield* store.events).filter(
+          ({ event }) => event._tag === 'RunStarted' && event.threadId === 'thread-cut',
+        ).length,
+      };
+    }),
+  );
+  expect(stored).toEqual({
+    run: expect.objectContaining({ status: 'completed', liveOutput, lastStep: 1 }),
+    started: 1,
+  });
   const next = await postChat({
     threadId: 'thread-cut',
     runId: 'run-cut-next',
@@ -867,6 +966,27 @@ test('a Run cut off by a restart is retried at the next start, and its Thread ta
   });
   await next.text();
   expect(next.status).toBe(200);
+});
+
+test('a Run whose reply was recorded before the server stopped completes at the next start without calling the model again', async () => {
+  const before = modelRequests.length;
+  await restartWithRunCutOff({
+    threadId: 'thread-replied',
+    runId: 'run-replied',
+    text: 'Did you answer?',
+    reply: 'I did.',
+  });
+
+  const thread = await loadThread('thread-replied');
+
+  expect(thread.activeRun).toBeNull();
+  expect(textsOf(thread)).toEqual([
+    { role: 'user', text: 'Did you answer?' },
+    { role: 'assistant', text: 'I did.' },
+  ]);
+  expect(modelRequests).toHaveLength(before);
+  const run = await readStore(Effect.flatMap(ThreadStore, (store) => store.run('run-replied')));
+  expect(Option.getOrUndefined(run)?.status).toBe('completed');
 });
 
 test('a Run cut off by a restart is failed when its retry cannot start, and its Thread takes new messages', async () => {
@@ -1018,7 +1138,10 @@ test('stopping a Run that no server process is running frees its Thread', async 
   // this test records as one a stopped process left behind.
   await loadThread('thread-orphan-warm');
   await recordRunningTurn({ threadId: 'thread-orphan', runId: 'run-orphan', text: 'Anyone?' });
-  expect((await loadThread('thread-orphan')).activeRun).toEqual({ runId: 'run-orphan' });
+  expect((await loadThread('thread-orphan')).activeRun).toEqual({
+    runId: 'run-orphan',
+    run: 'run-orphan',
+  });
 
   const stop = await postStop({ runId: 'run-orphan', threadId: 'thread-orphan' });
 
@@ -1585,4 +1708,112 @@ test('an attachment is read by its content id with its stored type, never sniffe
   expect((await fetch(appUrl(`/api/attachments/${'0'.repeat(64)}`))).status).toBe(404);
   expect((await fetch(appUrl('/api/attachments/not-an-id'))).status).toBe(400);
   expect((await fetch(appUrl(`/api/attachments/${'A'.repeat(64)}`))).status).toBe(400);
+});
+
+// Model call and Context records (docs/thread-store.md, "Model calls and Contexts").
+
+test('every model call has a Model call row whose Context reproduces byte for byte the request the model received', async () => {
+  const first = modelRequests.length;
+  const opening = await postChat({
+    threadId: 'thread-context',
+    runId: 'run-context-1',
+    messages: [
+      {
+        role: 'user',
+        content: [
+          { type: 'text', content: 'What failed?' },
+          newPart('image', 'shot.png', pngBytes),
+          newPart('document', 'cliproxy.log', Buffer.from(logText)),
+        ],
+      },
+    ],
+  });
+  await opening.text();
+  const followUp = await postChat({
+    threadId: 'thread-context',
+    runId: 'run-context-2',
+    messages: [{ role: 'user', content: 'And why?' }],
+  });
+  await followUp.text();
+  const received = modelRequests.slice(first).map(({ raw }) => raw);
+
+  const recorded = await readStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const calls = [
+        ...(yield* store.modelCalls('run-context-1')),
+        ...(yield* store.modelCalls('run-context-2')),
+      ];
+      const requests = yield* Effect.forEach(calls, (call) => store.contextRequest(call.id));
+      return { calls, requests: requests.map(Option.getOrUndefined) };
+    }),
+  );
+
+  expect(received).toHaveLength(2);
+  expect(recorded.requests).toEqual(received);
+  expect(recorded.calls).toMatchObject([
+    {
+      runId: 'run-context-1',
+      step: 1,
+      purpose: 'reply',
+      provider: 'Default',
+      model: 'test-model',
+      parameters: expect.objectContaining({ stream: true }),
+      outcome: 'finished',
+      finishReason: 'stop',
+      usage: expect.anything(),
+      response: [{ text: replyParts.join('') }],
+      events: [expect.any(String)],
+    },
+    { runId: 'run-context-2', step: 1, outcome: 'finished' },
+  ]);
+  // Neither the key's value nor the request's headers are recorded anywhere in the store.
+  const files = await Promise.all(
+    ['odin.db', 'odin.db-wal'].map((name) =>
+      readFile(join(configDirectory, name)).catch(() => Buffer.alloc(0)),
+    ),
+  );
+  for (const bytes of files) {
+    expect(bytes.includes('test-key')).toBe(false);
+    expect(bytes.includes('Bearer')).toBe(false);
+  }
+});
+
+const runProcess = promisify(execFile);
+
+test('a second process reads the store file while a Run is streaming', async () => {
+  const release = holdNextReply();
+  const client = sseReader(
+    await postChat({
+      threadId: 'thread-reader',
+      runId: 'run-reader',
+      messages: [{ role: 'user', content: 'Read me while I stream.' }],
+    }),
+  );
+  await client.until('TEXT_MESSAGE_CONTENT');
+
+  // A read-only connection with no busy wait: a lock would fail it at once.
+  const reader = `
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(process.argv[1], { readOnly: true });
+    const read = (query) => db.prepare(query).get('run-reader');
+    process.stdout.write(JSON.stringify({
+      mode: db.prepare('PRAGMA journal_mode').get().journal_mode,
+      run: read('SELECT status FROM runs WHERE id = ?'),
+      call: read('SELECT step, ended_at AS endedAt FROM model_calls WHERE run_id = ?'),
+    }));
+  `;
+  const { stdout } = await runProcess(
+    process.execPath,
+    ['-e', reader, join(configDirectory, 'odin.db')],
+    { timeout: 10_000 },
+  );
+  release();
+  await client.rest();
+
+  expect(JSON.parse(stdout)).toEqual({
+    mode: 'wal',
+    run: { status: 'running' },
+    call: { step: 1, endedAt: null },
+  });
 });

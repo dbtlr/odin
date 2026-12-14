@@ -9,6 +9,7 @@ const entry = {
   inputId: 'i',
   attachments: [],
   runId: 'r',
+  liveOutput: 'r',
   text: 'Follow-up',
   startedAt: '2026-12-12T11:00:00Z',
   endedAt: '2026-12-12T11:00:14Z',
@@ -42,6 +43,27 @@ test('a failed retry opens to its reason, with no stale partial reply', () => {
   expect(screen.getByRole('button', { name: /Reply failed/ }).getAttribute('aria-expanded')).toBe(
     'true',
   );
+});
+
+test('a reply that followed a restart lists the restart, the continuation and the end in order', async () => {
+  render(
+    <Reply
+      identity={identity}
+      entry={{
+        ...entry,
+        status: 'completed',
+        restartedAt: '2026-12-12T11:30:00Z',
+        startedAt: '2026-12-12T11:30:00Z',
+        endedAt: '2026-12-12T11:30:14Z',
+      }}
+    />,
+  );
+  const fold = screen.getByRole('button', { name: /Replied in/ });
+  expect(fold.textContent).toBe('Replied in 14s, after a restart');
+  await userEvent.setup().click(fold);
+  expect(
+    [...document.querySelectorAll('li')].map((line) => line.textContent?.split(' at ')[0]),
+  ).toEqual(['Server restarted', 'Continued', 'Finished']);
 });
 
 test('an open failure folds when a later Input replaces it as latest', () => {

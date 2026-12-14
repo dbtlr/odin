@@ -28,6 +28,8 @@ import {
 } from './events.ts';
 import type { OdinEvent, StoredEvent } from './events.ts';
 import { threadStoreMigrations } from './migrations.ts';
+import { makeModelCallRecords } from './model-calls.ts';
+import type { ModelCallEnd, ModelCallRecord, ModelCallStart } from './model-calls.ts';
 
 /** The Thread store could not read or write its database. */
 export class StoreError extends Data.TaggedError('StoreError')<{ readonly message: string }> {}
@@ -78,6 +80,40 @@ export class ThreadStore extends Context.Service<
     readonly threadMessages: (
       threadId: string,
     ) => Effect.Effect<ReadonlyArray<ThreadMessage>, StoreError>;
+    /** The Thread's messages from its context pointer on: the history the model's context is built from. */
+    readonly contextMessages: (
+      threadId: string,
+    ) => Effect.Effect<ReadonlyArray<ThreadMessage>, StoreError>;
+    /** The sequence of the event the Thread's context pointer is at. */
+    readonly contextPointer: (threadId: string) => Effect.Effect<Option.Option<number>, StoreError>;
+    /** Writes a Model call's record as it begins (ADR-0009). Not an event. */
+    readonly startModelCall: (call: ModelCallStart) => Effect.Effect<void, StoreError>;
+    /**
+     * Keeps `body`, the exact request a Model call sent, as its Context. The
+     * bytes of the Thread's Attachments in it are named by content id.
+     */
+    readonly recordContext: (call: {
+      readonly modelCallId: string;
+      readonly threadId: string;
+      readonly body: string;
+    }) => Effect.Effect<void, StoreError>;
+    /**
+     * Ends a Model call: in one transaction, decides and commits `commands`,
+     * the history events the call produced, and records the call's end with
+     * the ids of the replies it recorded.
+     */
+    readonly endModelCall: (
+      call: ModelCallEnd,
+      commands: ReadonlyArray<Command>,
+    ) => Effect.Effect<ReadonlyArray<StoredEvent>, CommandRejected | StoreError>;
+    /** A Run's Model calls in the order they began. */
+    readonly modelCalls: (
+      runId: string,
+    ) => Effect.Effect<ReadonlyArray<ModelCallRecord>, StoreError>;
+    /** The exact request body a Model call's Context reproduces, when it has a Context. */
+    readonly contextRequest: (
+      modelCallId: string,
+    ) => Effect.Effect<Option.Option<string>, StoreError>;
     readonly chatView: (
       agentName: string,
       selected?: string,
@@ -140,9 +176,20 @@ const RunRow = Schema.Struct({
   thread_id: Schema.String,
   input_id: Schema.String,
   status: Schema.Literals(['running', 'completed', 'stopped', 'failed']),
+  live_output: Schema.String,
+  last_step: Schema.Number,
+  continued_at_step: Schema.NullOr(Schema.Number),
 });
 function toRunRecord(row: typeof RunRow.Type): RunRecord {
-  return { id: row.id, threadId: row.thread_id, inputId: row.input_id, status: row.status };
+  return {
+    id: row.id,
+    threadId: row.thread_id,
+    inputId: row.input_id,
+    status: row.status,
+    liveOutput: row.live_output,
+    lastStep: row.last_step,
+    continuedAtStep: row.continued_at_step,
+  };
 }
 const AttachmentRefs = Schema.Array(
   Schema.Struct({
@@ -206,6 +253,7 @@ const first = <S extends Schema.Constraint>(
 export const makeThreadStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const committed = yield* PubSub.unbounded<StoredEvent>();
+  const modelCallRecords = makeModelCallRecords(sql);
 
   const agent = (name: string) =>
     first(AgentRow, sql`SELECT name, instructions, model FROM agents WHERE name = ${name}`);
@@ -230,27 +278,33 @@ export const makeThreadStore = Effect.gen(function* () {
     );
   const run = (id: string) =>
     Effect.map(
-      first(RunRow, sql`SELECT id, thread_id, input_id, status FROM runs WHERE id = ${id}`),
+      first(
+        RunRow,
+        sql`SELECT id, thread_id, input_id, status, live_output, last_step, continued_at_step FROM runs WHERE id = ${id}`,
+      ),
       Option.map(toRunRecord),
     );
   const runningRun = (threadId: string) =>
     Effect.map(
       first(
         RunRow,
-        sql`SELECT id, thread_id, input_id, status FROM runs WHERE thread_id = ${threadId} AND status = 'running'`,
+        sql`SELECT id, thread_id, input_id, status, live_output, last_step, continued_at_step FROM runs WHERE thread_id = ${threadId} AND status = 'running'`,
       ),
       Option.map(toRunRecord),
     );
 
   const runningRuns = Effect.map(
-    rows(RunRow, sql`SELECT id, thread_id, input_id, status FROM runs WHERE status = 'running'`),
+    rows(
+      RunRow,
+      sql`SELECT id, thread_id, input_id, status, live_output, last_step, continued_at_step FROM runs WHERE status = 'running'`,
+    ),
     (found) => found.map(toRunRecord),
   );
   const runsOfInput = (inputId: string) =>
     Effect.map(
       rows(
         RunRow,
-        sql`SELECT id, thread_id, input_id, status FROM runs WHERE input_id = ${inputId}`,
+        sql`SELECT id, thread_id, input_id, status, live_output, last_step, continued_at_step FROM runs WHERE input_id = ${inputId}`,
       ),
       (found) => found.map(toRunRecord),
     );
@@ -284,14 +338,13 @@ export const makeThreadStore = Effect.gen(function* () {
         runs.set(record.id, record);
       }
       if (command._tag === 'RecoverRun') {
-        // Recover Run retries a Run only when its Input has no other Run, and
-        // the retry's id must be new.
+        // A Run whose Input has another Run is a retry left by a server
+        // before Runs continued under their own id.
         const inputRuns = yield* Option.match(runRecord, {
           onNone: () => Effect.succeed([]),
           onSome: (record) => runsOfInput(record.inputId),
         });
-        const retry = yield* run(command.retryRunId);
-        for (const record of [...inputRuns, ...Option.toArray(retry)]) {
+        for (const record of inputRuns) {
           runs.set(record.id, record);
         }
       }
@@ -396,9 +449,11 @@ export const makeThreadStore = Effect.gen(function* () {
           Effect.asVoid,
         );
       case 'ThreadOpened':
-        return sql`INSERT INTO threads (id, agent_name) VALUES (${event.threadId}, ${event.agentName})`.pipe(
-          Effect.asVoid,
-        );
+        // A Thread's context pointer starts at its first event.
+        return Effect.all([
+          sql`INSERT INTO threads (id, agent_name) VALUES (${event.threadId}, ${event.agentName})`,
+          sql`INSERT INTO context_pointers (thread_id, sequence) VALUES (${event.threadId}, ${sequence})`,
+        ]).pipe(Effect.asVoid);
       case 'InputReceived':
         return Effect.all([
           sql`
@@ -413,16 +468,24 @@ export const makeThreadStore = Effect.gen(function* () {
       case 'RunStarted':
         return Effect.all([
           sql`
-            INSERT INTO runs (id, thread_id, input_id, status)
-            VALUES (${event.runId}, ${event.threadId}, ${event.inputId}, 'running')
+            INSERT INTO runs (id, thread_id, input_id, status, live_output)
+            VALUES (${event.runId}, ${event.threadId}, ${event.inputId}, 'running', ${event.runId})
           `,
           sql`UPDATE inputs SET run_id = ${event.runId} WHERE id = ${event.inputId}`,
         ]).pipe(Effect.asVoid);
-      case 'AssistantMessageRecorded':
+      case 'RunContinued':
         return sql`
-          INSERT INTO messages (sequence, thread_id, role, text)
-          VALUES (${sequence}, ${event.threadId}, 'assistant', ${event.text})
+          UPDATE runs SET live_output = ${event.liveOutputId}, continued_at_step = ${event.step}
+          WHERE id = ${event.runId}
         `.pipe(Effect.asVoid);
+      case 'AssistantMessageRecorded':
+        return Effect.all([
+          sql`
+            INSERT INTO messages (sequence, thread_id, role, text)
+            VALUES (${sequence}, ${event.threadId}, 'assistant', ${event.text})
+          `,
+          sql`UPDATE runs SET last_step = MAX(last_step, ${event.step}) WHERE id = ${event.runId}`,
+        ]).pipe(Effect.asVoid);
       case 'RunCompleted':
         return sql`UPDATE runs SET status = 'completed' WHERE id = ${event.runId}`.pipe(
           Effect.asVoid,
@@ -511,18 +574,70 @@ export const makeThreadStore = Effect.gen(function* () {
       return yield* Effect.forEach(decision.success, append);
     });
 
-  const executeAll = (
+  /**
+   * Decides and records `commands` in one transaction, runs `alongside` with
+   * the events they recorded in the same transaction, and publishes the events
+   * once it commits.
+   */
+  const recordInTransaction = (
     commands: ReadonlyArray<Command>,
+    alongside: (
+      stored: ReadonlyArray<StoredEvent>,
+    ) => Effect.Effect<void, SqlError | Schema.SchemaError> = () => Effect.void,
   ): Effect.Effect<ReadonlyArray<StoredEvent>, CommandRejected | StoreError> =>
     sql
       .withTransaction(
         Effect.gen(function* () {
           const stored = (yield* Effect.forEach(commands, decideAndRecord)).flat();
+          yield* alongside(stored).pipe(Effect.mapError(toStoreError));
           yield* sql.afterCommit(PubSub.publishAll(committed, stored).pipe(Effect.asVoid));
           return stored;
         }),
       )
       .pipe(Effect.catchTag('SqlError', (error) => Effect.fail(toStoreError(error))));
+
+  const executeAll = (commands: ReadonlyArray<Command>) => recordInTransaction(commands);
+
+  const messagesQuery = (threadId: string, from: number) =>
+    rows(
+      MessageRow,
+      sql`SELECT sequence, role, text, attachments FROM messages WHERE thread_id = ${threadId} AND sequence >= ${from} ORDER BY sequence`,
+    );
+
+  const contextPointer = (threadId: string) =>
+    Effect.map(
+      first(
+        Schema.Struct({ sequence: Schema.Number }),
+        sql`SELECT sequence FROM context_pointers WHERE thread_id = ${threadId}`,
+      ),
+      Option.map((row) => row.sequence),
+    );
+
+  // A Thread with no pointer has no messages either.
+  const contextMessages = (threadId: string) =>
+    Effect.flatMap(contextPointer(threadId), (pointer) =>
+      Option.match(pointer, {
+        onNone: () => Effect.succeed([]),
+        onSome: (from) => messagesQuery(threadId, from),
+      }),
+    );
+
+  /** The Attachment content of the Thread's messages in view, which a request may carry. */
+  const heldInContext = (threadId: string) =>
+    Effect.gen(function* () {
+      const ids = new Set(
+        (yield* contextMessages(threadId)).flatMap(({ attachments }) =>
+          attachments.map(({ id }) => id),
+        ),
+      );
+      const held = yield* Effect.forEach([...ids], (id) =>
+        rows(
+          Schema.Struct({ id: Schema.String, ...ContentRow.fields }),
+          sql`SELECT id, content_type AS contentType, bytes FROM attachment_content WHERE id = ${id}`,
+        ),
+      );
+      return held.flat();
+    });
 
   const readEvents = (query: Effect.Effect<ReadonlyArray<unknown>, SqlError>) =>
     Effect.gen(function* () {
@@ -590,6 +705,7 @@ export const makeThreadStore = Effect.gen(function* () {
         yield* sql`DELETE FROM inputs`;
         yield* sql`DELETE FROM runs`;
         yield* sql`DELETE FROM messages`;
+        yield* sql`DELETE FROM context_pointers`;
         const log = yield* events;
         yield* Effect.forEach(log, project, { discard: true });
       }),
@@ -617,11 +733,28 @@ export const makeThreadStore = Effect.gen(function* () {
         ContentRow,
         sql`SELECT content_type AS contentType, bytes FROM attachment_content WHERE id = ${id}`,
       ),
-    threadMessages: (threadId) =>
-      rows(
-        MessageRow,
-        sql`SELECT sequence, role, text, attachments FROM messages WHERE thread_id = ${threadId} ORDER BY sequence`,
+    threadMessages: (threadId) => messagesQuery(threadId, 0),
+    contextMessages,
+    contextPointer,
+    startModelCall: (call) => modelCallRecords.start(call).pipe(Effect.mapError(toStoreError)),
+    recordContext: ({ modelCallId, threadId, body }) =>
+      Effect.flatMap(heldInContext(threadId), (held) =>
+        modelCallRecords.recordContext(modelCallId, body, held).pipe(Effect.mapError(toStoreError)),
       ),
+    endModelCall: (call, commands) =>
+      recordInTransaction(commands, (stored) =>
+        modelCallRecords.end(
+          call,
+          stored.flatMap(({ event, eventId }) =>
+            event._tag === 'AssistantMessageRecorded' && event.modelCallId === call.id
+              ? [eventId]
+              : [],
+          ),
+        ),
+      ),
+    modelCalls: (runId) => modelCallRecords.ofRun(runId).pipe(Effect.mapError(toStoreError)),
+    contextRequest: (modelCallId) =>
+      modelCallRecords.request(modelCallId).pipe(Effect.mapError(toStoreError)),
     chatView,
     revision: Effect.map(
       first(

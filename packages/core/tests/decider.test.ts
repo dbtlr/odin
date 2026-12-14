@@ -1,11 +1,6 @@
 import { Result } from 'effect';
 import { describe, expect, test } from 'vite-plus/test';
-import {
-  decide,
-  emptyDecisionState,
-  retryStoppedReason,
-  serverStoppedReason,
-} from '../src/thread-store/decider.ts';
+import { cutOffTwiceReason, decide, emptyDecisionState } from '../src/thread-store/decider.ts';
 import type {
   AgentRecord,
   Command,
@@ -13,6 +8,7 @@ import type {
   RunRecord,
 } from '../src/thread-store/decider.ts';
 import type { OdinEvent } from '../src/thread-store/events.ts';
+import { inForce } from './fixtures/store-commands.ts';
 
 const agent: AgentRecord = {
   name: 'Odin',
@@ -38,7 +34,15 @@ function stateWith({ run }: { readonly run?: RunRecord } = {}): DecisionState {
   };
 }
 
-const running: RunRecord = { id: 'r1', threadId: 't1', inputId: 'i1', status: 'running' };
+const running: RunRecord = {
+  id: 'r1',
+  threadId: 't1',
+  inputId: 'i1',
+  status: 'running',
+  liveOutput: 'r1',
+  lastStep: 0,
+  continuedAtStep: null,
+};
 
 function events(state: DecisionState, command: Command): ReadonlyArray<OdinEvent> {
   return Result.getOrThrow(decide(state, command));
@@ -69,7 +73,7 @@ function start({
   runId = 'r1',
   inputId = 'i1',
 }: { threadId?: string; runId?: string; inputId?: string } = {}): Command {
-  return { _tag: 'StartRun', threadId, runId, inputId };
+  return { _tag: 'StartRun', threadId, runId, inputId, inForce };
 }
 
 describe('Configure Agent', () => {
@@ -178,9 +182,9 @@ describe('Receive Input', () => {
 });
 
 describe('Start Run', () => {
-  test('starts a Run for an Input', () => {
+  test('starts a Run for an Input and records what was in force', () => {
     expect(events(stateWith(), start())).toEqual([
-      { _tag: 'RunStarted', threadId: 't1', runId: 'r1', inputId: 'i1' },
+      { _tag: 'RunStarted', threadId: 't1', runId: 'r1', inputId: 'i1', inForce },
     ]);
   });
 
@@ -234,7 +238,7 @@ describe('Start Run', () => {
       inputs: new Map([...state.inputs, ['i2', { id: 'i2', threadId: 't1', runId: undefined }]]),
     };
     expect(events(withNewInput, start({ runId: 'r2', inputId: 'i2' }))).toEqual([
-      { _tag: 'RunStarted', threadId: 't1', runId: 'r2', inputId: 'i2' },
+      { _tag: 'RunStarted', threadId: 't1', runId: 'r2', inputId: 'i2', inForce },
     ]);
   });
 });
@@ -315,16 +319,20 @@ describe('a running Run', () => {
   const record: Command = {
     _tag: 'RecordAssistantMessage',
     runId: 'r1',
+    step: 1,
+    modelCallId: 'c1',
     messageId: 'm1',
     text: 'Hello from Odin.',
   };
 
-  test("records an assistant message on the Run's own Thread", () => {
+  test("records an assistant message as a step on the Run's own Thread", () => {
     expect(events(stateWith({ run: running }), record)).toEqual([
       {
         _tag: 'AssistantMessageRecorded',
         threadId: 't1',
         runId: 'r1',
+        step: 1,
+        modelCallId: 'c1',
         messageId: 'm1',
         text: 'Hello from Odin.',
       },
@@ -371,17 +379,30 @@ describe('a running Run', () => {
 });
 
 describe('Recover Run', () => {
-  const recover: Command = { _tag: 'RecoverRun', runId: 'r1', retryRunId: 'r2' };
+  const recover: Command = { _tag: 'RecoverRun', runId: 'r1', liveOutputId: 'o2', inForce };
 
-  test('fails the Run because the server stopped, then starts a retry for the same Input', () => {
+  test('continues a Run with no recorded step under its own id, with a new live output', () => {
     expect(events(stateWith({ run: running }), recover)).toEqual([
-      { _tag: 'RunFailed', threadId: 't1', runId: 'r1', reason: serverStoppedReason },
-      { _tag: 'RunStarted', threadId: 't1', runId: 'r2', inputId: 'i1' },
+      { _tag: 'RunContinued', threadId: 't1', runId: 'r1', step: 0, liveOutputId: 'o2', inForce },
     ]);
   });
 
-  test('only fails a Run that was itself a retry', () => {
-    const retry: RunRecord = { ...running, id: 'r2' };
+  test('completes a Run whose reply was recorded, without another model call', () => {
+    expect(events(stateWith({ run: { ...running, lastStep: 1 } }), recover)).toEqual([
+      { _tag: 'RunCompleted', threadId: 't1', runId: 'r1' },
+    ]);
+  });
+
+  test('fails a Run cut off twice at the same step', () => {
+    const twice: RunRecord = { ...running, liveOutput: 'o2', continuedAtStep: 0 };
+
+    expect(events(stateWith({ run: twice }), recover)).toEqual([
+      { _tag: 'RunFailed', threadId: 't1', runId: 'r1', reason: cutOffTwiceReason },
+    ]);
+  });
+
+  test('fails a retry that an earlier server left running, which counts as continued once', () => {
+    const retry: RunRecord = { ...running, id: 'r2', liveOutput: 'r2' };
     const state: DecisionState = {
       ...stateWith({ run: retry }),
       runs: new Map([
@@ -390,8 +411,8 @@ describe('Recover Run', () => {
       ]),
     };
 
-    expect(events(state, { _tag: 'RecoverRun', runId: 'r2', retryRunId: 'r3' })).toEqual([
-      { _tag: 'RunFailed', threadId: 't1', runId: 'r2', reason: retryStoppedReason },
+    expect(events(state, { ...recover, runId: 'r2' })).toEqual([
+      { _tag: 'RunFailed', threadId: 't1', runId: 'r2', reason: cutOffTwiceReason },
     ]);
   });
 
@@ -403,17 +424,5 @@ describe('Recover Run', () => {
     for (const status of ['completed', 'failed'] as const) {
       expect(rejection(stateWith({ run: { ...running, status } }), recover)).toBe('RunEnded');
     }
-  });
-
-  test('rejects a retry id that another Run has', () => {
-    const state: DecisionState = {
-      ...stateWith({ run: running }),
-      runs: new Map([
-        ['r1', running],
-        ['r2', { ...running, id: 'r2', inputId: 'i9', status: 'completed' }],
-      ]),
-    };
-
-    expect(rejection(state, recover)).toBe('RunExists');
   });
 });

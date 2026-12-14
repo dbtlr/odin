@@ -254,7 +254,17 @@ async function leaveInterrupted(runId: string) {
           principal: { kind: 'owner' },
           input: { kind: 'chat', text: 'Continue' },
         },
-        { _tag: 'StartRun', threadId: 'original', runId, inputId: runId + '-input' },
+        {
+          _tag: 'StartRun',
+          threadId: 'original',
+          runId,
+          inputId: runId + '-input',
+          inForce: {
+            sections: { identity: 'e1', instructions: 'e2', model: 'e3', phrases: 'e4' },
+            model: { provider: 'Default', model: 'test-model' },
+            serverVersion: '0.0.0',
+          },
+        },
       ]);
       yield* store.rebuildProjections;
     }).pipe(Effect.provide(threadStoreLayer({ file: join(directory, 'odin.db') }))),

@@ -12,7 +12,14 @@ import {
   threadModelMessages,
   threadStoreLayer,
 } from '@odin/core';
-import type { AgentConfig, Exchange, OdinConfig, RunRecord, RunStop } from '@odin/core';
+import type {
+  AgentConfig,
+  ContinuedRun,
+  Exchange,
+  OdinConfig,
+  RunInForce,
+  RunStop,
+} from '@odin/core';
 import type { AnyTextAdapter } from '@tanstack/ai';
 import {
   chatParamsFromRequestBody,
@@ -24,7 +31,9 @@ import { Context, Data, Effect, Exit, Layer, Option, Schema, Scope, Stream } fro
 import { attachmentInputs, snapshotParts, userContent } from './chat-attachments.ts';
 import type { Checked } from './chat-attachments.ts';
 import { initializeSettings, readSettings, runtimeAgent } from './settings-store.ts';
+import type { SavedSettings } from './settings-store.ts';
 import { loadConfig } from './config.ts';
+import { serverVersion } from './server-version.ts';
 
 // The Thread store stays open for the life of the server process.
 const serverScope = Scope.makeUnsafe();
@@ -61,6 +70,15 @@ function forgetLiveRun(runId: string, stop: RunStop): Effect.Effect<void> {
 /** The owner, who is behind every chat Input and every stop so far. */
 const owner = { kind: 'owner' } as const;
 
+/** What is in force for a Run that starts or continues under `saved` (ADR-0007). */
+function inForceOf(saved: SavedSettings): RunInForce {
+  return {
+    sections: saved.revisions,
+    model: { provider: saved.model.provider, model: saved.model.model },
+    serverVersion,
+  };
+}
+
 /**
  * Opens the Thread store named by the configuration once, recovers the Runs a
  * stopped server process left `running`, and keeps the store open
@@ -95,18 +113,25 @@ function openAndRecover(config: OdinConfig, file: string) {
       yield* initializeSettings(store, config);
       const saved = yield* readSettings(store);
       const agent = runtimeAgent(config, saved);
-      const retries = yield* recoverRuns({
+      const continued = yield* recoverRuns({
         agent,
-        newRunId: () => {
-          const runId = randomUUID();
-          ownRuns.add(runId);
-          return runId;
-        },
+        inForce: inForceOf(saved),
+        newLiveOutputId: () => randomUUID(),
         ownRuns,
       }).pipe(Effect.provideContext(storeContext));
+      // This process runs them now, so a second opening of the store leaves them alone.
+      for (const { run } of continued) {
+        ownRuns.add(run.id);
+      }
       yield* Effect.forEach(
-        retries,
-        (retry) => startRetry({ agent, provider: saved.model.provider, retry, storeContext }),
+        continued,
+        (run) =>
+          startContinuation({
+            agent,
+            provider: saved.model.provider,
+            continued: run,
+            storeContext,
+          }),
         {
           concurrency: 'unbounded',
           discard: true,
@@ -126,21 +151,23 @@ function missingProvider(name: string) {
 }
 
 /**
- * Starts a retry that recovery recorded, with no client attached, and waits
- * until its first chunk is in its live output. A retry that cannot start is
+ * Starts a Run that recovery continued, under its own id and with no client
+ * attached, from the step after its last recorded one, and waits until its
+ * first chunk is in its new live output. A Run that cannot continue is
  * recorded as failed with what to fix.
  */
-function startRetry({
+function startContinuation({
   agent,
   provider,
-  retry,
+  continued,
   storeContext,
 }: {
   readonly agent: AgentConfig | undefined;
   readonly provider: string;
-  readonly retry: RunRecord;
+  readonly continued: ContinuedRun;
   readonly storeContext: Context.Context<ThreadStore>;
 }): Effect.Effect<void> {
+  const retry = continued.run;
   return Effect.gen(function* () {
     const store = yield* ThreadStore;
     if (!agent) {
@@ -172,8 +199,11 @@ function startRetry({
     const response = yield* streamRun({
       agent,
       adapter,
+      provider,
       threadId: retry.threadId,
       runId: retry.id,
+      liveOutputId: retry.liveOutput,
+      step: continued.step + 1,
       stop,
       storeContext,
     }).pipe(Effect.onError(() => forgetLiveRun(retry.id, stop)));
@@ -187,7 +217,7 @@ function startRetry({
   }).pipe(
     Effect.provideContext(storeContext),
     Effect.catch((error) =>
-      Effect.sync(() => console.error(`Could not start the retry ${retry.id}:`, error)),
+      Effect.sync(() => console.error(`Could not continue the Run ${retry.id}:`, error)),
     ),
   );
 }
@@ -198,7 +228,7 @@ async function drain(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<v
       // The chunks go to the Run's live output; nobody reads them here.
     }
   } catch (error) {
-    console.error('A retry stopped streaming:', error);
+    console.error('A continued Run stopped streaming:', error);
   }
 }
 
@@ -222,22 +252,30 @@ export function openThreadStoreAtBoot(): Promise<void> {
 
 /**
  * Starts the model on a Thread's stored messages for a recorded Run, records
- * the Run as it streams, and answers with its live output (ADR-0006): a client
- * that disconnects detaches, and the Run keeps going until the model finishes
- * or `stop` stops it. The Run's stop handle is dropped when its stream ends.
+ * the Run as it streams, as step `step` (ADR-0009), and answers with its live
+ * output `liveOutputId` (ADR-0006): a client that disconnects detaches, and
+ * the Run keeps going until the model finishes or `stop` stops it. The Run's
+ * stop handle is dropped when its stream ends.
  */
 function streamRun({
   agent,
   adapter,
+  provider,
   threadId,
   runId,
+  liveOutputId = runId,
+  step = 1,
   stop,
   storeContext,
 }: {
   readonly agent: AgentConfig;
   readonly adapter: AnyTextAdapter;
+  /** The configured name of the provider the Agent's model is reached through. */
+  readonly provider: string;
   readonly threadId: string;
   readonly runId: string;
+  readonly liveOutputId?: string;
+  readonly step?: number;
   readonly stop: RunStop;
   readonly storeContext: Context.Context<ThreadStore>;
 }): Effect.Effect<Response, StoreError> {
@@ -245,7 +283,10 @@ function streamRun({
     const messages = yield* threadModelMessages(threadId);
     const run = recordRun({
       runId,
-      chunks: startRun({ agent, adapter, messages, threadId, runId }),
+      threadId,
+      step,
+      model: { provider, model: agent.model.model },
+      chunks: (wrapFetch) => startRun({ agent, adapter, messages, threadId, runId, wrapFetch }),
       stop,
     }).pipe(
       Stream.map((chunk) => {
@@ -258,7 +299,7 @@ function streamRun({
       Stream.ensuring(forgetLiveRun(runId, stop)),
     );
     return toServerSentEventsResponse(Stream.toAsyncIterable(run), {
-      durability: { adapter: memoryStream({ runId }) },
+      durability: { adapter: memoryStream({ runId: liveOutputId }) },
     });
   }).pipe(Effect.provideContext(storeContext));
 }
@@ -335,9 +376,17 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
             input: { kind: 'chat', text: content.text },
             attachments,
           },
-          { _tag: 'StartRun', threadId, runId, inputId },
+          { _tag: 'StartRun', threadId, runId, inputId, inForce: inForceOf(saved) },
         ]);
-        return yield* streamRun({ agent, adapter, threadId, runId, stop, storeContext });
+        return yield* streamRun({
+          agent,
+          adapter,
+          provider: saved.model.provider,
+          threadId,
+          runId,
+          stop,
+          storeContext,
+        });
       }).pipe(Effect.onError(() => forgetLiveRun(runId, stop)));
     }).pipe(Effect.provideContext(storeContext));
   }).pipe(
@@ -460,9 +509,10 @@ export function respondToChatQuery(request: Request): Effect.Effect<Response> {
           role: message.role,
           parts: snapshotParts(message),
         })),
+        // The chat client joins `runId`, so it names the live output to follow.
         activeRun: Option.match(running, {
           onNone: () => null,
-          onSome: (run) => ({ runId: run.id }),
+          onSome: (run) => ({ runId: run.liveOutput, run: run.id }),
         }),
         interrupts: null,
       });

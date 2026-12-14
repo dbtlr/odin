@@ -24,6 +24,7 @@ export { startRun, type RunMessages } from './run.ts';
 export { serverStatus, type ServerStatus } from './server-status.ts';
 export {
   CommandRejected,
+  cutOffTwiceReason,
   staleSection,
   decide,
   type AgentRecord,
@@ -34,15 +35,22 @@ export {
   type ThreadRecord,
   type Topic,
 } from './thread-store/decider.ts';
-export { type OdinEvent, type StoredEvent } from './thread-store/events.ts';
+export { type OdinEvent, type RunInForce, type StoredEvent } from './thread-store/events.ts';
+export type {
+  ModelCallOutcome,
+  ModelCallPurpose,
+  ModelCallRecord,
+  ResponseMessage,
+} from './thread-store/model-calls.ts';
 export {
   makeRunStop,
   recordRun,
+  type ModelCallTarget,
   type RunStop,
   type RunStopResult,
 } from './thread-store/record-run.ts';
 export { threadModelMessages } from './thread-store/model-messages.ts';
-export { recoverRuns } from './thread-store/recovery.ts';
+export { recoverRuns, type ContinuedRun } from './thread-store/recovery.ts';
 export {
   StoreError,
   ThreadStore,

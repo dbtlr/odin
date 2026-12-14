@@ -37,6 +37,7 @@ const latest = {
   status: 'failed',
   reason: 'The model was unavailable.',
   runId: 'r1',
+  liveOutput: 'r1',
   text: '',
   attachments: stored,
   inputId: 'i1',

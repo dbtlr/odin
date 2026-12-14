@@ -7,7 +7,7 @@ import { afterEach, beforeEach } from 'vite-plus/test';
 import { threadStoreLayer } from '../src/thread-store/store.ts';
 import type { ThreadStore } from '../src/thread-store/store.ts';
 
-export { agent, openTurn, owner } from './fixtures/store-commands.ts';
+export { agent, inForce, modelSelection, openTurn, owner } from './fixtures/store-commands.ts';
 
 /**
  * Gives each test of the calling file its own Thread store file, and returns a

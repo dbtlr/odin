@@ -116,7 +116,7 @@ function Chat() {
   const { view, rows, topics, error, refresh } = useThreads(selected);
   const latest = view?.transcript.at(-1);
   const active = activeState(latest);
-  const live = useLiveReply(active ? latest?.runId : undefined, refresh);
+  const live = useLiveReply(active ? latest?.liveOutput : undefined, refresh);
   const open = rows?.find((row) => row.threadId === selected);
   const listed = rows?.filter((row) => !row.settledAt);
   const settledRows = rows?.filter((row) => row.settledAt) ?? [];

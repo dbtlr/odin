@@ -8,9 +8,32 @@ import { makeRunStop, recordRun } from '../src/thread-store/record-run.ts';
 import type { Command } from '../src/thread-store/decider.ts';
 import { StoreError, ThreadStore } from '../src/thread-store/store.ts';
 import type { ThreadMessage } from '../src/thread-store/store.ts';
-import { agent, openTurn, owner, tempStoreRunner } from './fixtures.ts';
+import { agent, modelSelection, openTurn, owner, tempStoreRunner } from './fixtures.ts';
 
 const withStore = tempStoreRunner();
+
+/** The store methods a stand-in store does not use. */
+const unusedStore = {
+  agent: () => Effect.die('unused'),
+  chatView: () => Effect.die('unused'),
+  thread: () => Effect.die('unused'),
+  run: () => Effect.die('unused'),
+  runningRun: () => Effect.die('unused'),
+  runningRuns: Effect.die('unused'),
+  threadMessages: () => Effect.die('unused'),
+  contextMessages: () => Effect.die('unused'),
+  contextPointer: () => Effect.die('unused'),
+  recordContext: () => Effect.die('unused'),
+  modelCalls: () => Effect.die('unused'),
+  contextRequest: () => Effect.die('unused'),
+  attachmentContent: () => Effect.die('unused'),
+  revision: Effect.die('unused'),
+  sections: Effect.die('unused'),
+  hostedId: Effect.die('unused'),
+  events: Effect.die('unused'),
+  rebuildProjections: Effect.die('unused'),
+  subscribe: Effect.die('unused'),
+} as const;
 
 /** Starts Run r1 on Thread t1, then streams a reply from the fake model through `recordRun`. */
 function recordReply({
@@ -29,13 +52,17 @@ function recordReply({
     yield* consume(
       recordRun({
         runId: 'r1',
-        chunks: startRun({
-          agent,
-          adapter: model,
-          messages: [{ role: 'user', content: 'Hello?' }],
-          threadId: 't1',
-          runId: 'r1',
-        }),
+        threadId: 't1',
+        model: modelSelection,
+        chunks: (wrapFetch) =>
+          startRun({
+            agent,
+            adapter: model,
+            messages: [{ role: 'user', content: 'Hello?' }],
+            threadId: 't1',
+            runId: 'r1',
+            wrapFetch,
+          }),
       }),
     );
     return {
@@ -110,7 +137,12 @@ test('a message that ends just before a Run error is not stored', async () => {
       yield* store.execute({ _tag: 'ConfigureAgent', agent });
       yield* store.executeAll(openTurn);
       yield* Stream.runDrain(
-        recordRun({ runId: 'r1', chunks: Stream.fromIterable(truncatedReply) }),
+        recordRun({
+          runId: 'r1',
+          threadId: 't1',
+          model: modelSelection,
+          chunks: () => Stream.fromIterable(truncatedReply),
+        }),
       );
       return {
         messages: conversation(yield* store.threadMessages('t1')),
@@ -129,6 +161,8 @@ test('a Run whose outcome cannot be recorded is recorded as failed', async () =>
   // another process holds the write lock past its busy timeout.
   const store = ThreadStore.of({
     execute: (command) => store.executeAll([command]),
+    startModelCall: () => Effect.void,
+    endModelCall: (_call, commands) => store.executeAll(commands),
     executeAll: (commands) =>
       Effect.suspend(() => {
         const completes = commands.some(({ _tag }) => _tag === 'CompleteRun');
@@ -142,20 +176,7 @@ test('a Run whose outcome cannot be recorded is recorded as failed', async () =>
         executed.push(commands);
         return Effect.succeed([]);
       }),
-    agent: () => Effect.die('unused'),
-    chatView: () => Effect.die('unused'),
-    thread: () => Effect.die('unused'),
-    run: () => Effect.die('unused'),
-    runningRun: () => Effect.die('unused'),
-    runningRuns: Effect.die('unused'),
-    threadMessages: () => Effect.die('unused'),
-    attachmentContent: () => Effect.die('unused'),
-    revision: Effect.die('unused'),
-    sections: Effect.die('unused'),
-    hostedId: Effect.die('unused'),
-    events: Effect.die('unused'),
-    rebuildProjections: Effect.die('unused'),
-    subscribe: Effect.die('unused'),
+    ...unusedStore,
   });
   const model = fakeText();
   model.setResponses([{ text: 'Hello from Odin.' }]);
@@ -164,13 +185,16 @@ test('a Run whose outcome cannot be recorded is recorded as failed', async () =>
     Stream.runDrain(
       recordRun({
         runId: 'r1',
-        chunks: startRun({
-          agent,
-          adapter: model,
-          messages: [{ role: 'user', content: 'Hello?' }],
-          threadId: 't1',
-          runId: 'r1',
-        }),
+        threadId: 't1',
+        model: modelSelection,
+        chunks: () =>
+          startRun({
+            agent,
+            adapter: model,
+            messages: [{ role: 'user', content: 'Hello?' }],
+            threadId: 't1',
+            runId: 'r1',
+          }),
       }),
     ).pipe(Effect.ignore, Effect.provideService(ThreadStore, store)),
   );
@@ -186,7 +210,14 @@ test('a stream that ends before the model finishes fails the Run with that reaso
       const store = yield* ThreadStore;
       yield* store.execute({ _tag: 'ConfigureAgent', agent });
       yield* store.executeAll(openTurn);
-      yield* Stream.runDrain(recordRun({ runId: 'r1', chunks: Stream.fromIterable(unfinished) }));
+      yield* Stream.runDrain(
+        recordRun({
+          runId: 'r1',
+          threadId: 't1',
+          model: modelSelection,
+          chunks: () => Stream.fromIterable(unfinished),
+        }),
+      );
       return (yield* store.events).map(({ event }) => event).at(-1);
     }),
   );
@@ -228,7 +259,13 @@ function stopReply({
     const stop = yield* makeRunStop;
     const seen = yield* Deferred.make<void>();
     let count = 0;
-    const reader = yield* recordRun({ runId: 'r1', chunks: model, stop }).pipe(
+    const reader = yield* recordRun({
+      runId: 'r1',
+      threadId: 't1',
+      model: modelSelection,
+      chunks: () => model,
+      stop,
+    }).pipe(
       Stream.tap(() => {
         count += 1;
         return count >= stopAfter ? Deferred.succeed(seen, undefined) : Effect.void;
@@ -318,6 +355,8 @@ test('a stop that cannot be recorded fails the Run, and the stop reports why', a
   // A store that cannot write Run stopped, as when the database is locked.
   const store = ThreadStore.of({
     execute: (command) => store.executeAll([command]),
+    startModelCall: () => Effect.void,
+    endModelCall: (_call, commands) => store.executeAll(commands),
     executeAll: (commands) =>
       Effect.suspend(() => {
         executed.push(commands);
@@ -325,20 +364,7 @@ test('a stop that cannot be recorded fails the Run, and the stop reports why', a
           ? Effect.fail(new StoreError({ message: 'database is locked' }))
           : Effect.succeed([]);
       }),
-    agent: () => Effect.die('unused'),
-    chatView: () => Effect.die('unused'),
-    thread: () => Effect.die('unused'),
-    run: () => Effect.die('unused'),
-    runningRun: () => Effect.die('unused'),
-    runningRuns: Effect.die('unused'),
-    threadMessages: () => Effect.die('unused'),
-    attachmentContent: () => Effect.die('unused'),
-    revision: Effect.die('unused'),
-    sections: Effect.die('unused'),
-    hostedId: Effect.die('unused'),
-    events: Effect.die('unused'),
-    rebuildProjections: Effect.die('unused'),
-    subscribe: Effect.die('unused'),
+    ...unusedStore,
   });
 
   const result = await Effect.runPromise(
@@ -346,7 +372,9 @@ test('a stop that cannot be recorded fails the Run, and the stop reports why', a
       const stop = yield* makeRunStop;
       const reader = yield* recordRun({
         runId: 'r1',
-        chunks: Stream.concat(Stream.fromIterable(partialReply), Stream.never),
+        threadId: 't1',
+        model: modelSelection,
+        chunks: () => Stream.concat(Stream.fromIterable(partialReply), Stream.never),
         stop,
       }).pipe(Stream.runDrain, Effect.forkChild);
       const stopped = yield* Effect.flip(stop.stop(owner));
@@ -363,3 +391,131 @@ test('a stop that cannot be recorded fails the Run, and the stop reports why', a
 function conversation(messages: ReadonlyArray<ThreadMessage>) {
   return messages.map(({ role, text }) => ({ role, text }));
 }
+
+/** A finished reply with the usage and finish reason the model reported. */
+const finishedReply: ReadonlyArray<StreamChunk> = [
+  ...truncatedReply.slice(0, 4),
+  {
+    type: EventType.RUN_FINISHED,
+    threadId: 't1',
+    runId: 'r1',
+    finishReason: 'stop',
+    usage: { promptTokens: 12, completionTokens: 3, totalTokens: 15 },
+    timestamp: 0,
+  },
+];
+
+test('the reply commits with its Model call end in its own transaction, ahead of Run completed', async () => {
+  const writes: Array<string> = [];
+  const store = ThreadStore.of({
+    execute: (command) => store.executeAll([command]),
+    executeAll: (commands) =>
+      Effect.sync(() => {
+        writes.push(`executeAll ${commands.map(({ _tag }) => _tag).join(',')}`);
+        return [];
+      }),
+    startModelCall: (call) => Effect.sync(() => void writes.push(`start step ${call.step}`)),
+    endModelCall: (call, commands) =>
+      Effect.sync(() => {
+        writes.push(`end ${call.outcome} ${commands.map(({ _tag }) => _tag).join(',')}`);
+        return [];
+      }),
+    ...unusedStore,
+  });
+
+  await Effect.runPromise(
+    Stream.runDrain(
+      recordRun({
+        runId: 'r1',
+        threadId: 't1',
+        model: modelSelection,
+        chunks: () => Stream.fromIterable(finishedReply),
+      }),
+    ).pipe(Effect.provideService(ThreadStore, store)),
+  );
+
+  expect(writes).toEqual([
+    'start step 1',
+    'end finished RecordAssistantMessage',
+    'executeAll CompleteRun',
+  ]);
+});
+
+/** Records Run r1 from literal chunks as step `step`, and reads back its Model calls and log. */
+function recordChunks(chunks: ReadonlyArray<StreamChunk>, step = 1) {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    yield* store.execute({ _tag: 'ConfigureAgent', agent });
+    yield* store.executeAll(openTurn);
+    yield* Stream.runDrain(
+      recordRun({
+        runId: 'r1',
+        threadId: 't1',
+        step,
+        model: modelSelection,
+        chunks: () => Stream.fromIterable(chunks),
+      }),
+    );
+    return { calls: yield* store.modelCalls('r1'), log: yield* store.events };
+  });
+}
+
+test('a finished Model call records its step, model, timing, usage, finish reason, response and the reply it produced', async () => {
+  const { calls, log } = await withStore(recordChunks(finishedReply));
+  const reply = log.find(({ event }) => event._tag === 'AssistantMessageRecorded');
+
+  expect(calls).toEqual([
+    {
+      id: expect.any(String),
+      runId: 'r1',
+      threadId: 't1',
+      step: 1,
+      purpose: 'reply',
+      provider: 'Default',
+      model: 'test-model',
+      parameters: null,
+      startedAt: expect.any(String),
+      endedAt: expect.any(String),
+      outcome: 'finished',
+      firstChunkMs: expect.any(Number),
+      usage: { promptTokens: 12, completionTokens: 3, totalTokens: 15 },
+      finishReason: 'stop',
+      error: null,
+      response: [{ messageId: 'm1', text: 'An unfinished' }],
+      events: [reply?.eventId],
+    },
+  ]);
+  expect(reply?.event).toMatchObject({ step: 1, modelCallId: calls[0]?.id });
+});
+
+test('a Model call that errors records its error and produces no history event', async () => {
+  const { calls } = await withStore(recordChunks(truncatedReply));
+
+  expect(calls).toMatchObject([
+    {
+      outcome: 'failed',
+      error: 'The stream ended without a finish reason.',
+      finishReason: null,
+      events: [],
+    },
+  ]);
+});
+
+test('a stopped Model call records the text so far as its response and the reply it produced', async () => {
+  const result = await withStore(
+    Effect.gen(function* () {
+      yield* stopReply({ chunks: partialReply, stopAfter: 3 });
+      const store = yield* ThreadStore;
+      return { calls: yield* store.modelCalls('r1'), log: yield* store.events };
+    }),
+  );
+  const reply = result.log.find(({ event }) => event._tag === 'AssistantMessageRecorded');
+
+  expect(result.calls).toMatchObject([
+    {
+      outcome: 'stopped',
+      response: [{ messageId: 'm1', text: 'An unfinished' }],
+      events: [reply?.eventId],
+    },
+  ]);
+});

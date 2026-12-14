@@ -33,6 +33,7 @@ export {
   type ToolClass,
   type ToolRegistry,
 } from './tools.ts';
+export { historyTools, type HistoryStore } from './history-tools/index.ts';
 export { serverStatus, type ServerStatus } from './server-status.ts';
 export {
   CommandRejected,

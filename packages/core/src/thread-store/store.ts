@@ -30,6 +30,10 @@ import {
   ToolClass,
 } from './events.ts';
 import type { OdinEvent, StoredEvent } from './events.ts';
+import { makeHistoryPages } from './history-pages.ts';
+import type { ThreadHistory, ThreadListing } from './history-pages.ts';
+import { makeHistorySearch } from './history-search.ts';
+import type { HistoryPassages } from './history-search.ts';
 import { threadStoreMigrations } from './migrations.ts';
 import { makeModelCallRecords } from './model-calls.ts';
 import type { ModelCallEnd, ModelCallRecord, ModelCallStart } from './model-calls.ts';
@@ -130,6 +134,43 @@ export class ThreadStore extends Context.Service<
     readonly contextRequest: (
       modelCallId: string,
     ) => Effect.Effect<Option.Option<string>, StoreError>;
+    /**
+     * The messages of the Agent's Threads that match `query`'s words, best
+     * first, `limit` of them after `skip` (docs/thread-store.md, "History
+     * search"). A message of another Agent's Thread is never found.
+     */
+    readonly searchHistory: (search: {
+      readonly agentName: string;
+      readonly query: string;
+      readonly limit?: number;
+      readonly skip?: number;
+    }) => Effect.Effect<HistoryPassages, StoreError>;
+    /**
+     * `limit` entries of the Agent's Thread after `skip`, in log order from
+     * the Thread's start, whatever its context pointer is. None when the Agent
+     * has no Thread with that id: another Agent's reads as absent.
+     */
+    readonly readThreadHistory: (read: {
+      readonly agentName: string;
+      readonly threadId: string;
+      readonly limit?: number;
+      readonly skip?: number;
+    }) => Effect.Effect<Option.Option<ThreadHistory>, StoreError>;
+    /**
+     * The Agent's Threads, the latest activity first, with the Topic named
+     * `topic` (or `Unfiled`) and settled or not as asked. None when `topic`
+     * names no Topic.
+     */
+    readonly listThreads: (list: {
+      readonly agentName: string;
+      readonly topic?: string;
+      readonly settled?: boolean;
+      readonly limit?: number;
+      readonly skip?: number;
+    }) => Effect.Effect<
+      Option.Option<{ readonly rows: ReadonlyArray<ThreadListing>; readonly more: boolean }>,
+      StoreError
+    >;
     readonly chatView: (
       agentName: string,
       selected?: string,
@@ -291,6 +332,8 @@ export const makeThreadStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const committed = yield* PubSub.unbounded<StoredEvent>();
   const modelCallRecords = makeModelCallRecords(sql);
+  const historySearch = makeHistorySearch(sql);
+  const historyPages = makeHistoryPages(sql);
 
   const agent = (name: string) =>
     first(AgentRow, sql`SELECT name, instructions, model FROM agents WHERE name = ${name}`);
@@ -441,7 +484,11 @@ export const makeThreadStore = Effect.gen(function* () {
     });
 
   /** Applies one stored event to the projections. */
-  const project = ({
+  const project = (stored: StoredEvent): Effect.Effect<void, SqlError> =>
+    Effect.andThen(projectState(stored), historySearch.project(stored));
+
+  /** Applies one stored event to the projections other than history search. */
+  const projectState = ({
     sequence,
     event,
     eventId,
@@ -783,6 +830,7 @@ export const makeThreadStore = Effect.gen(function* () {
         yield* sql`DELETE FROM messages`;
         yield* sql`DELETE FROM context_pointers`;
         yield* sql`DELETE FROM tool_calls`;
+        yield* historySearch.clear;
         const log = yield* events;
         yield* Effect.forEach(log, project, { discard: true });
       }),
@@ -841,6 +889,12 @@ export const makeThreadStore = Effect.gen(function* () {
     modelCalls: (runId) => modelCallRecords.ofRun(runId).pipe(Effect.mapError(toStoreError)),
     contextRequest: (modelCallId) =>
       modelCallRecords.request(modelCallId).pipe(Effect.mapError(toStoreError)),
+    searchHistory: ({ agentName, query, limit = 10, skip = 0 }) =>
+      historySearch.search({ agentName, query, limit, skip }).pipe(Effect.mapError(toStoreError)),
+    readThreadHistory: ({ limit = 20, skip = 0, ...read }) =>
+      historyPages.readThread({ ...read, limit, skip }).pipe(Effect.mapError(toStoreError)),
+    listThreads: ({ limit = 20, skip = 0, ...list }) =>
+      historyPages.listThreads({ ...list, limit, skip }).pipe(Effect.mapError(toStoreError)),
     chatView,
     revision: Effect.map(
       first(

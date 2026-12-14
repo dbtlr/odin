@@ -47,7 +47,23 @@ interface ModelRequest {
 interface ChunkDelta {
   readonly role?: 'assistant';
   readonly content?: string;
+  readonly tool_calls?: ReadonlyArray<{
+    readonly index: number;
+    readonly id: string;
+    readonly type: 'function';
+    readonly function: { readonly name: string; readonly arguments: string };
+  }>;
 }
+
+/** A tool call the next model reply makes instead of answering. */
+interface ScriptedToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly arguments: string;
+}
+
+/** The tool calls of the next model replies, in arrival order; a reply with none answers in text. */
+const scriptedToolCalls: Array<ScriptedToolCall | undefined> = [];
 
 const modelRequests: Array<ModelRequest> = [];
 let model: Server;
@@ -56,7 +72,7 @@ let configDirectory: string;
 let modelPort: number;
 
 /** One Chat Completions stream chunk, framed as a Server-Sent Event. */
-function completionChunk(delta: ChunkDelta, finishReason: 'stop' | null): string {
+function completionChunk(delta: ChunkDelta, finishReason: 'stop' | 'tool_calls' | null): string {
   const chunk = {
     id: 'chatcmpl-1',
     object: 'chat.completion.chunk',
@@ -106,6 +122,7 @@ afterEach(() => {
     release();
   }
   replyGates.length = 0;
+  scriptedToolCalls.length = 0;
 });
 
 /**
@@ -129,8 +146,29 @@ function startFakeModel(): Promise<{ server: Server; port: number }> {
       if (held?.at === 'before answering') {
         await held.gate;
       }
+      const toolCall = scriptedToolCalls.shift();
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.write(completionChunk({ role: 'assistant', content: '' }, null));
+      if (toolCall !== undefined) {
+        response.write(
+          completionChunk(
+            {
+              tool_calls: [
+                {
+                  index: 0,
+                  id: toolCall.id,
+                  type: 'function',
+                  function: { name: toolCall.name, arguments: toolCall.arguments },
+                },
+              ],
+            },
+            null,
+          ),
+        );
+        response.write(completionChunk({}, 'tool_calls'));
+        response.end('data: [DONE]\n\n');
+        return;
+      }
       for (const [index, part] of replyParts.entries()) {
         response.write(completionChunk({ content: part }, null));
         if (index === 0 && held?.at === 'after first part') {
@@ -1816,4 +1854,41 @@ test('a second process reads the store file while a Run is streaming', async () 
     run: { status: 'running' },
     call: { step: 1, endedAt: null },
   });
+});
+
+test('a Run in one Thread finds what was said in another with the search tool, and the call is among the exchange’s tool calls', async () => {
+  const earlier = await postChat({
+    threadId: 'thread-ferry-a',
+    runId: 'run-ferry-a',
+    messages: [{ role: 'user', content: 'The ferry to Vashon leaves from pier four.' }],
+  });
+  await earlier.text();
+  scriptedToolCalls.push(
+    { id: 'call-ferry', name: 'search_history', arguments: '{"query":"ferry pier"}' },
+    undefined,
+  );
+  const before = modelRequests.length;
+
+  const later = await postChat({
+    threadId: 'thread-ferry-b',
+    runId: 'run-ferry-b',
+    messages: [{ role: 'user', content: 'Where did I say the ferry leaves from?' }],
+  });
+  const events = sseEvents(await later.text());
+
+  // The model was offered the tool, ran it, and answered with its result in hand.
+  expect(modelRequests).toHaveLength(before + 2);
+  expect(modelRequests[before]?.raw).toContain('"search_history"');
+  const result = conversationOf(modelRequests.at(-1)).find(({ role }) => role === 'tool');
+  expect(result?.content).toContain('thread-ferry-a');
+  expect(result?.content).toContain('The ferry to Vashon leaves from pier four.');
+  expect(
+    events.flatMap((event) => (event.type === 'TEXT_MESSAGE_CONTENT' ? [event.delta] : [])),
+  ).toEqual(replyParts);
+  const view = await readStore(
+    Effect.flatMap(ThreadStore, (store) => store.chatView('Odin', 'thread-ferry-b')),
+  );
+  expect(view.transcript.at(-1)?.toolCalls).toMatchObject([
+    { id: 'call-ferry', name: 'search_history', outcome: 'returned' },
+  ]);
 });

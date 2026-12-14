@@ -148,6 +148,23 @@ const storedSamples: ReadonlyArray<{
     payload: String.raw`{"_tag":"ToolCallEnded","threadId":"t1","runId":"r1","step":3,"toolCallId":"call-1","outcome":"returned","content":"{\"found\":true}","durationMs":12}`,
   },
   {
+    type: 'ToolCallEnded',
+    version: 2,
+    payload:
+      '{"_tag":"ToolCallEnded","threadId":"t1","runId":"r1","step":2,"toolCallId":"call-1","outcome":"refused","content":"The Policy denies this tool call, so Odin did not run it.","durationMs":null}',
+  },
+  {
+    type: 'ToolCallDecided',
+    version: 1,
+    payload:
+      '{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-1","toolClass":"consequential","principal":{"kind":"owner"},"outcome":"ask","rule":{"source":"default","row":"owner-consequential"},"tableId":"p1","raisedForUnreadableRule":true}',
+  },
+  {
+    type: 'PolicyTableRecorded',
+    version: 1,
+    payload: String.raw`{"_tag":"PolicyTableRecorded","tableId":"p1","table":{"rules":[{"rule":1,"principal":{"match":"named","kind":"caller","name":"ci"},"tool":{"match":"named","name":"delete_prod"},"workspace":"home","outcome":"deny"},{"rule":3,"principal":{"match":"any"},"tool":{"match":"class","toolClass":"consequential"},"workspace":null,"outcome":"review"}],"unreadable":[{"rule":2,"problem":"has no outcome: write allow, review, ask or deny","written":"{\"toolClass\":\"read\"}"},{"rule":null,"problem":"has the field \"rule\", which the policy section does not take","written":"{}"}],"defaults":[{"row":"owner-read","principal":{"match":"kind","kind":"owner"},"tool":{"match":"class","toolClass":"read"},"outcome":"allow"},{"row":"any-other","principal":{"match":"any"},"tool":{"match":"any"},"outcome":"ask"}]}}`,
+  },
+  {
     type: 'RunContinued',
     version: 1,
     payload: `{"_tag":"RunContinued","threadId":"t1","runId":"r1","step":0,"liveOutputId":"o2","inForce":${inForceJson}}`,
@@ -192,6 +209,20 @@ test('a new Input is written at version 2 with its attachments', () => {
 
   expect(stored.version).toBe(2);
   expect(Effect.runSync(decodeStoredEvent({ sequence: 1, ...stored }))).toEqual(event);
+});
+
+test('a tool call ended at version 1 cannot have been refused', () => {
+  const exit = Effect.runSyncExit(
+    decodeStoredEvent({
+      sequence: 4,
+      type: 'ToolCallEnded',
+      version: 1,
+      payload:
+        '{"_tag":"ToolCallEnded","threadId":"t1","runId":"r1","step":2,"toolCallId":"call-1","outcome":"refused","content":"","durationMs":null}',
+    }),
+  );
+
+  expect(Exit.isFailure(exit)).toBe(true);
 });
 
 test('refuses a version it has no decoder for', () => {

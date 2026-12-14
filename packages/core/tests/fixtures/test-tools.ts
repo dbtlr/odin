@@ -3,7 +3,13 @@
 // here, so a child process can load this file too.
 import type { Effect } from 'effect';
 import { Schema } from 'effect';
+import { policyInForce, readPolicy } from '../../src/policy.ts';
 import { defineTool } from '../../src/tools.ts';
+
+/** A Policy that lets the owner's consequential calls run without review, so a test can run one. */
+export const allowConsequential = policyInForce(
+  readPolicy({ rules: [{ principal: 'owner', toolClass: 'consequential', outcome: 'allow' }] }),
+);
 
 /** A read tool: looks a word up in the glossary. */
 export function lookupWord(run: (word: string) => Effect.Effect<unknown>) {

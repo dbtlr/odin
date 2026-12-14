@@ -24,7 +24,6 @@ export { startRun, type RunMessages } from './run.ts';
 export {
   defineTool,
   offeredTools,
-  readToolsOnly,
   toolRegistry,
   ToolError,
   type ApprovalText,
@@ -34,6 +33,20 @@ export {
   type ToolRegistry,
 } from './tools.ts';
 export { historyTools, type HistoryStore } from './history-tools/index.ts';
+export {
+  configuredPolicy,
+  decidePolicy,
+  defaultPolicy,
+  policyInForce,
+  policyWarnings,
+  readPolicy,
+  type PolicyDecision,
+  type PolicyInForce,
+  type PolicyOutcome,
+  type PolicyPrincipal,
+  type PolicyTable,
+} from './policy.ts';
+export { putPolicyInForce } from './thread-store/policy-in-force.ts';
 export { serverStatus, type ServerStatus } from './server-status.ts';
 export {
   CommandRejected,
@@ -63,6 +76,7 @@ export type {
 export {
   makeRunStop,
   recordRun,
+  toolCallRefused,
   type ModelCallTarget,
   type RunStop,
   type RunStopResult,

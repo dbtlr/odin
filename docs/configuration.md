@@ -66,6 +66,7 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 | `providers`          | array           | Optional extra [model providers](#provider-menu).                                                              |
 | `store`              | object          | Optional. Where the Thread store keeps its data.                                                               |
 | `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                |
+| `policy`             | object          | Optional. The [Policy](#the-policy)'s table: what each Principal may do with each tool.                        |
 
 A relative `store.file` resolves against the server's working directory, like `ODIN_CONFIG`. The server creates the file when it does not exist. SQLite also keeps `-wal` and `-shm` files beside it. Git ignores `odin.db` and those files. See [thread-store.md](thread-store.md) for what the store holds.
 
@@ -77,7 +78,77 @@ From then on, use the gear in the Thread list. Each section saves independently.
 
 Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup. See [ADR-0007](decisions/0007-agent-settings.md).
 
-The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored.
+The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `policy` section is the exception: a rule in it that the server cannot read warns and never fails the file (see [The Policy](#the-policy)).
+
+## The Policy
+
+The Policy decides every tool call before it starts ([ADR-0003](decisions/0003-policy-decides-permissions.md)). It gives each call one of four outcomes:
+
+| Outcome  | What happens                                                                                                                                      |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allow`  | The call runs.                                                                                                                                    |
+| `review` | A Judge reads the call, and lets it run or raises it to an ask. Until the Judge exists, the call does not run and the model is told why.          |
+| `ask`    | The Run waits for the owner's Approval. Until Approvals exist, the call does not run, and the model is told that Approvals are not available yet. |
+| `deny`   | The call does not run, and the model is told that the Policy denies it.                                                                           |
+
+The Policy reads only who is behind the Run (its Principal), the tool and its Tool class, and the Workspace. It never reads a request, a tool call's arguments or a reply, so nothing the model writes can change an outcome.
+
+### The table
+
+The optional top-level `policy` object holds a `rules` list. Each rule matches calls on three columns and gives an outcome. A column the rule leaves out matches anything.
+
+```json
+{
+  "policy": {
+    "rules": [
+      { "tool": "delete_thread", "outcome": "ask" },
+      { "principal": "caller", "toolClass": "reversible-scoped", "outcome": "deny" },
+      { "principal": { "caller": "ci" }, "toolClass": "reversible-scoped", "outcome": "allow" }
+    ]
+  }
+}
+```
+
+| Field       | Value                                                                                                                                                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `principal` | Optional. A kind: `owner`, `caller`, `schedule` or `trigger`. Or one named Principal, as an object with one key: `{ "caller": "ci" }`, `{ "schedule": "nightly" }` or `{ "trigger": "deploys" }`. The owner has no name. |
+| `tool`      | Optional. The name of one tool.                                                                                                                                                                                          |
+| `toolClass` | Optional. A Tool class: `read`, `reversible-scoped` or `consequential`. A rule names a tool or a Tool class, not both.                                                                                                   |
+| `workspace` | Optional. The name of a Workspace. Until Workspaces exist, a rule matches every Workspace, whatever it names here.                                                                                                       |
+| `outcome`   | Required. `allow`, `review`, `ask` or `deny`.                                                                                                                                                                            |
+
+The owner in chat is the Principal `owner`. Callers, Schedules and Triggers do not start Runs yet; rules can name them ahead of time.
+
+### Which rule decides
+
+Among the rules that match a call:
+
+1. On each column, a name is more specific than a kind or a Tool class, and a kind or a Tool class is more specific than leaving the column out. Until Workspaces exist, the `workspace` column counts the same for every rule.
+2. A rule outranks another only when it is at least as specific on every column and more specific on at least one. For example, `{ "principal": { "caller": "ci" }, "tool": "delete_prod" }` outranks both `{ "principal": "caller", "tool": "delete_prod" }` and `{ "principal": { "caller": "ci" }, "toolClass": "consequential" }`.
+3. The rules that no other matching rule outranks tie, and a tie takes the strictest outcome, in the order `deny`, `ask`, `review`, `allow`. So `{ "principal": "caller", "tool": "delete_prod", "outcome": "deny" }` and `{ "principal": { "caller": "ci" }, "toolClass": "consequential", "outcome": "allow" }` tie for the Caller `ci` calling `delete_prod`, and the call is denied.
+
+Any rule in the file that matches a call outranks every default row. The default rows decide only when no rule in the file matches:
+
+| Principal           | `read` | `reversible-scoped` | `consequential` |
+| ------------------- | ------ | ------------------- | --------------- |
+| `owner`             | allow  | allow               | review          |
+| Any other Principal | allow  | ask                 | ask             |
+
+A file with no `policy` section uses the default rows alone.
+
+### A rule the server cannot read
+
+A rule is unreadable when it is not an object, has a field the table above does not list, names a Principal, a Tool class or an outcome the server does not know, names a tool or a Workspace with something other than non-empty text, names both a tool and a Tool class, or has no outcome. A `policy` value that is not an object, whose `rules` is anything but a list, or that has a field other than `rules`, makes the whole section unreadable. `rules` is optional: a `policy` object without it has no rules, and the default rows decide every call.
+
+An unreadable rule never fails the file. The server logs a warning at start that names the rule by its place in the list, counted from 1, and says what is wrong with it, for example:
+
+```text
+The policy’s rule 2 cannot be read: it names the Tool class "destructive", which is not read, reversible-scoped or consequential. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.
+```
+
+While any rule is unreadable, the readable rules and the default rows still decide each call, with one change: when the outcome for a call whose tool is not a `read` is `allow` or `review`, it becomes `ask`. A `deny` stays `deny`, and a read keeps its outcome. The unreadable rule might have denied or asked about anything, so no call other than a read that it could have covered runs unasked. A read keeps its outcome, so a rule that was meant to deny a read and cannot be read leaves that read allowed until it is fixed. Fix the rule and restart the server to lift this.
+
+The server reads the table when it starts and keeps it until it restarts. It records the table in the Thread store whenever the table differs from the last one recorded, and each tool call's record names the table, the rule and the outcome that decided it. See [The Policy's records](thread-store.md#the-policys-records).
 
 ## Chat themes
 
@@ -172,6 +243,6 @@ A request that cannot read the configuration fails, and its error says what to f
 - **No file at the path.** The error names the path, `ODIN_CONFIG`, and the example file.
 - **The file is not valid JSON, or a field is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
 
-An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes.
+An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes.
 
 A Run also does not start when the key variable is not set or is empty, and the error names the variable. The file has already been read successfully by then, so fixing this one takes a restart: set the variable in the server's environment, or change `apiKeyEnv` in the file, then restart the server.

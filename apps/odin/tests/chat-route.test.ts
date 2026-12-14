@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { ThreadStore, threadStoreLayer } from '@odin/core';
+import { ThreadStore, defaultPolicy, threadStoreLayer } from '@odin/core';
 import type { AttachmentInput, Command } from '@odin/core';
 import { Effect, Option, Schema } from 'effect';
 import { createServer } from 'vite-plus';
@@ -1890,5 +1890,19 @@ test('a Run in one Thread finds what was said in another with the search tool, a
   );
   expect(view.transcript.at(-1)?.toolCalls).toMatchObject([
     { id: 'call-ferry', name: 'search_history', outcome: 'returned' },
+  ]);
+  // The Policy decided the call before it started, under the default rows: a read runs.
+  const log = await readStore(Effect.flatMap(ThreadStore, (store) => store.events));
+  const decisions = log.flatMap(({ event }) =>
+    event._tag === 'ToolCallDecided' && event.runId === 'run-ferry-b' ? [event] : [],
+  );
+  expect(decisions).toMatchObject([
+    {
+      toolCallId: 'call-ferry',
+      toolClass: 'read',
+      outcome: 'allow',
+      rule: { source: 'default', row: 'owner-read' },
+      tableId: defaultPolicy.id,
+    },
   ]);
 });

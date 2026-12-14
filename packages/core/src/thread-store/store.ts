@@ -24,6 +24,9 @@ import {
   decodeStoredEvent,
   encodeEventPayload,
   InputContent,
+  PolicyOutcome,
+  PolicyRuleRef,
+  PolicyTable,
   Principal,
   RequestedToolCall,
   streamIdOf,
@@ -259,6 +262,7 @@ const ToolCallRow = Schema.Struct({
   arguments: Schema.String,
   replyStep: Schema.Number,
   toolClass: Schema.NullOr(ToolClass),
+  decision: Schema.NullOr(PolicyOutcome),
   started: Schema.Number,
   ended: Schema.Number,
 });
@@ -303,6 +307,9 @@ const EventRow = Schema.Struct({
 const StreamVersionRow = Schema.Struct({ version: Schema.Number });
 
 const encodePrincipal = Schema.encodeSync(Schema.fromJsonString(Principal));
+const encodePolicyRule = Schema.encodeSync(Schema.fromJsonString(PolicyRuleRef));
+const encodePolicyTable = Schema.encodeSync(Schema.fromJsonString(PolicyTable));
+const PolicyTableIdRow = Schema.Struct({ id: Schema.String });
 const encodeInputContent = Schema.encodeSync(Schema.fromJsonString(InputContent));
 const encodeModel = Schema.encodeSync(AgentRow.fields.model);
 
@@ -387,13 +394,19 @@ export const makeThreadStore = Effect.gen(function* () {
         ToolCallRow,
         sql`
           SELECT id, run_id AS runId, name, arguments, reply_step AS replyStep, tool_class AS toolClass,
-            started_step IS NOT NULL AS started, ended_step IS NOT NULL AS ended
+            policy_outcome AS decision, started_step IS NOT NULL AS started, ended_step IS NOT NULL AS ended
           FROM tool_calls WHERE run_id = ${runId} ${open ? sql`AND ended_step IS NULL` : sql``}
           ORDER BY reply_step, position
         `,
       ),
       (found) => found.map(toToolCallRecord),
     );
+
+  /** The id of the Policy table recorded last, if any. */
+  const lastPolicyTable = Effect.map(
+    first(PolicyTableIdRow, sql`SELECT id FROM policy_tables ORDER BY sequence DESC LIMIT 1`),
+    Option.getOrNull,
+  );
 
   /** Loads the records a command names into a decision state. */
   const loadState = (command: Command): Effect.Effect<DecisionState, StoreError> =>
@@ -447,6 +460,10 @@ export const makeThreadStore = Effect.gen(function* () {
       );
       return {
         toolCalls: runId === undefined ? [] : yield* toolCallsOf(runId),
+        policyTable:
+          command._tag === 'RecordPolicyTable' || command._tag === 'DecideToolCall'
+            ? ((yield* lastPolicyTable)?.id ?? null)
+            : null,
         heldContent: new Map(
           held
             .flat()
@@ -587,6 +604,19 @@ export const makeThreadStore = Effect.gen(function* () {
             `,
           ),
         ]).pipe(Effect.asVoid);
+      case 'PolicyTableRecorded':
+        return sql`
+          INSERT INTO policy_tables (sequence, id, policy_table)
+          VALUES (${sequence}, ${event.tableId}, ${encodePolicyTable(event.table)})
+        `.pipe(Effect.asVoid);
+      case 'ToolCallDecided':
+        return sql`
+          UPDATE tool_calls SET tool_class = ${event.toolClass},
+            principal = ${encodePrincipal(event.principal)}, policy_outcome = ${event.outcome},
+            policy_rule = ${encodePolicyRule(event.rule)}, policy_table = ${event.tableId},
+            policy_raised = ${Number(event.raisedForUnreadableRule)}
+          WHERE run_id = ${event.runId} AND id = ${event.toolCallId}
+        `.pipe(Effect.asVoid);
       case 'ToolCallStarted':
         return Effect.all([
           sql`
@@ -830,6 +860,7 @@ export const makeThreadStore = Effect.gen(function* () {
         yield* sql`DELETE FROM messages`;
         yield* sql`DELETE FROM context_pointers`;
         yield* sql`DELETE FROM tool_calls`;
+        yield* sql`DELETE FROM policy_tables`;
         yield* historySearch.clear;
         const log = yield* events;
         yield* Effect.forEach(log, project, { discard: true });

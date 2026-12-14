@@ -74,3 +74,69 @@ test('a Run that continued after a restart is timed from when it continued', () 
     status: 'completed',
   });
 });
+
+test('a call the Policy refused is listed as not run, and its decision is not a reply or an end', () => {
+  const view = chatViewOf(
+    [
+      at(1, '2026-12-12T11:00:00.000Z', {
+        _tag: 'ThreadOpened',
+        threadId: 't1',
+        agentName: 'Odin',
+      }),
+      at(2, '2026-12-12T11:00:00.000Z', {
+        _tag: 'InputReceived',
+        threadId: 't1',
+        inputId: 'i1',
+        principal: { kind: 'owner' },
+        input: { kind: 'chat', text: 'Send it', attachments: [] },
+      }),
+      at(3, '2026-12-12T11:00:00.000Z', {
+        _tag: 'RunStarted',
+        threadId: 't1',
+        runId: 'r1',
+        inputId: 'i1',
+        inForce,
+      }),
+      at(4, '2026-12-12T11:00:01.000Z', {
+        _tag: 'AssistantMessageRecorded',
+        threadId: 't1',
+        runId: 'r1',
+        step: 1,
+        modelCallId: 'c1',
+        messageId: 'm1',
+        text: '',
+        toolCalls: [{ id: 'call-1', name: 'send_note', arguments: '{}' }],
+      }),
+      at(5, '2026-12-12T11:00:01.000Z', {
+        _tag: 'ToolCallDecided',
+        threadId: 't1',
+        runId: 'r1',
+        toolCallId: 'call-1',
+        toolClass: 'consequential',
+        principal: { kind: 'owner' },
+        outcome: 'deny',
+        rule: { source: 'file', rule: 1 },
+        tableId: 'p1',
+        raisedForUnreadableRule: false,
+      }),
+      at(6, '2026-12-12T11:00:01.000Z', {
+        _tag: 'ToolCallEnded',
+        threadId: 't1',
+        runId: 'r1',
+        step: 2,
+        toolCallId: 'call-1',
+        outcome: 'refused',
+        content: 'The Policy denies this tool call.',
+        durationMs: null,
+      }),
+    ],
+    't1',
+    [],
+    new Map(),
+  );
+
+  expect(view.transcript[0]).toMatchObject({
+    status: 'thinking',
+    toolCalls: [{ id: 'call-1', name: 'send_note', outcome: 'not-run', durationMs: null }],
+  });
+});

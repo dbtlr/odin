@@ -1,6 +1,7 @@
 // Threads with a history, and a way to call a tool as the model does, for the
 // tests of the history tools. No test runner imports here.
 import { Effect, Schema } from 'effect';
+import { defaultPolicy } from '../../src/policy.ts';
 import type { OdinTool } from '../../src/tools.ts';
 import type { Command } from '../../src/thread-store/decider.ts';
 import { ThreadStore } from '../../src/thread-store/store.ts';
@@ -45,7 +46,28 @@ export function turn({
       text: replied,
       toolCalls,
     },
+    // Only a call the Policy allowed starts (ADR-0003).
+    ...(toolCalls.length > 0
+      ? [
+          {
+            _tag: 'RecordPolicyTable',
+            tableId: defaultPolicy.id,
+            table: defaultPolicy.table,
+          } as const,
+        ]
+      : []),
     ...toolCalls.flatMap(({ id }, index) => [
+      {
+        _tag: 'DecideToolCall',
+        runId: run,
+        toolCallId: id,
+        toolClass: 'read',
+        principal: owner,
+        outcome: 'allow',
+        rule: { source: 'default', row: 'owner-read' },
+        tableId: defaultPolicy.id,
+        raisedForUnreadableRule: false,
+      } as const,
       {
         _tag: 'StartToolCall',
         runId: run,

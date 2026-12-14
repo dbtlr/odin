@@ -187,6 +187,25 @@ export const threadStoreMigrations = Migrator.fromRecord({
     `;
   }),
 
+  // The Policy decides each tool call (ADR-0003). Each table recorded is a
+  // projection row, and a tool call's row holds its decision. No earlier
+  // event records either, so the empty table and the null columns are what a
+  // rebuild would give.
+  '0008_policy': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE policy_tables (
+        sequence INTEGER PRIMARY KEY,
+        id TEXT NOT NULL,
+        policy_table TEXT NOT NULL
+      )
+    `;
+    yield* sql`ALTER TABLE tool_calls ADD COLUMN policy_outcome TEXT`;
+    yield* sql`ALTER TABLE tool_calls ADD COLUMN policy_rule TEXT`;
+    yield* sql`ALTER TABLE tool_calls ADD COLUMN policy_table TEXT`;
+    yield* sql`ALTER TABLE tool_calls ADD COLUMN policy_raised INTEGER`;
+  }),
+
   // History search: a full-text table of what the owner and the Agent said,
   // one row per message with text, its rowid the sequence of the event that
   // recorded it. It is a projection, filled here from the messages as a

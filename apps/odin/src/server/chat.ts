@@ -3,8 +3,9 @@ import {
   ConfigError,
   StoreError,
   ThreadStore,
+  configuredPolicy,
   makeRunStop,
-  readToolsOnly,
+  putPolicyInForce,
   recordRun,
   recoverRuns,
   startRun,
@@ -19,6 +20,7 @@ import type {
   ContinuedRun,
   Exchange,
   OdinConfig,
+  PolicyInForce,
   RunInForce,
   RunStop,
 } from '@odin/core';
@@ -74,11 +76,11 @@ function forgetLiveRun(runId: string, stop: RunStop): Effect.Effect<void> {
 const owner = { kind: 'owner' } as const;
 
 /**
- * The tools the Agent can call. Until the Policy decides each call, the
- * server registers read tools only: Odin's own, which read the Agent's Threads.
+ * The tools the Agent can call: Odin's own, which read the Agent's Threads.
+ * The Policy decides each call before it starts (ADR-0003).
  */
 const serverToolsOf = (store: typeof ThreadStore.Service, agentName: string) =>
-  readToolsOnly(toolRegistry(odinTools({ store, agentName })));
+  toolRegistry(odinTools({ store, agentName }));
 
 /** What is in force for a Run that starts or continues under `saved` (ADR-0007). */
 function inForceOf(saved: SavedSettings): RunInForce {
@@ -121,6 +123,9 @@ function openAndRecover(config: OdinConfig, file: string) {
       const storeContext = yield* Layer.buildWithScope(threadStoreLayer({ file }), scope);
       const store = Context.get(storeContext, ThreadStore);
       yield* initializeSettings(store, config);
+      // Before recovery, so a continued Run's tool calls name a recorded table.
+      const policy = configuredPolicy(config);
+      yield* putPolicyInForce(policy).pipe(Effect.provideContext(storeContext));
       const saved = yield* readSettings(store);
       const agent = runtimeAgent(config, saved);
       const continued = yield* recoverRuns({
@@ -138,6 +143,7 @@ function openAndRecover(config: OdinConfig, file: string) {
         (run) =>
           startContinuation({
             agent,
+            policy,
             provider: saved.model.provider,
             continued: run,
             storeContext,
@@ -168,11 +174,13 @@ function missingProvider(name: string) {
  */
 function startContinuation({
   agent,
+  policy,
   provider,
   continued,
   storeContext,
 }: {
   readonly agent: AgentConfig | undefined;
+  readonly policy: PolicyInForce;
   readonly provider: string;
   readonly continued: ContinuedRun;
   readonly storeContext: Context.Context<ThreadStore>;
@@ -209,6 +217,7 @@ function startContinuation({
     const response = yield* streamRun({
       agent,
       adapter,
+      policy,
       provider,
       threadId: retry.threadId,
       runId: retry.id,
@@ -270,6 +279,7 @@ export function openThreadStoreAtBoot(): Promise<void> {
 function streamRun({
   agent,
   adapter,
+  policy,
   provider,
   threadId,
   runId,
@@ -280,6 +290,8 @@ function streamRun({
 }: {
   readonly agent: AgentConfig;
   readonly adapter: AnyTextAdapter;
+  /** The Policy table in force, which decides each tool call. */
+  readonly policy: PolicyInForce;
   /** The configured name of the provider the Agent's model is reached through. */
   readonly provider: string;
   readonly threadId: string;
@@ -297,6 +309,7 @@ function streamRun({
       step,
       model: { provider, model: agent.model.model },
       tools: serverTools,
+      policy,
       // Each Model call is sent the Thread's stored messages as they are then,
       // with the tool calls and results recorded so far.
       chunks: (wrapFetch) =>
@@ -399,6 +412,7 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
         return yield* streamRun({
           agent,
           adapter,
+          policy: configuredPolicy(config),
           provider: saved.model.provider,
           threadId,
           runId,

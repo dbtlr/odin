@@ -1,0 +1,407 @@
+import { Effect, Option, Schema, Stream } from 'effect';
+import { SqlClient } from 'effect/sql';
+import { expect, test, vi } from 'vite-plus/test';
+import { defaultPolicy, policyInForce, readPolicy } from '../src/policy.ts';
+import type { PolicyInForce } from '../src/policy.ts';
+import { startRun } from '../src/run.ts';
+import { threadModelMessages } from '../src/thread-store/model-messages.ts';
+import { putPolicyInForce } from '../src/thread-store/policy-in-force.ts';
+import { recordRun, toolCallRefused } from '../src/thread-store/record-run.ts';
+import { ThreadStore } from '../src/thread-store/store.ts';
+import { defineTool, toolRegistry } from '../src/tools.ts';
+import type { ToolClass } from '../src/tools.ts';
+import { agent, inForce, modelSelection, owner, tempStoreRunner } from './fixtures.ts';
+import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
+import type { ScriptedReply } from './fixtures/chat-completions.ts';
+
+// The tool loop asks the Policy before every tool call starts (ADR-0003), and
+// records the outcome, the rule that gave it, and the table it came from.
+
+const withStore = tempStoreRunner();
+
+/** A tool of `toolClass` that records each call it runs. */
+function countedTool(name: string, toolClass: ToolClass) {
+  const ran: Array<string> = [];
+  const tool = defineTool({
+    name,
+    description: `A ${toolClass} tool.`,
+    toolClass,
+    input: Schema.Struct({ note: Schema.String }),
+    run: ({ note }) =>
+      Effect.sync(() => {
+        ran.push(note);
+        return { done: note };
+      }),
+    approval: ({ note }) => ({ request: `Do “${note}”?`, approve: 'Do it', deny: 'Don’t' }),
+  });
+  return { tool, ran };
+}
+
+const call = (id: string, name: string) => ({ id, name, arguments: '{"note":"hi"}' });
+
+/**
+ * Receives Input `inputId` on Thread t1 and records Run `runId` through the
+ * tool loop under `policy`, the model answering `responses` in turn.
+ */
+function turn({
+  runId,
+  inputId,
+  responses,
+  tools,
+  policy,
+}: {
+  readonly runId: string;
+  readonly inputId: string;
+  readonly responses: ReadonlyArray<ScriptedReply>;
+  readonly tools: ReturnType<typeof toolRegistry>;
+  readonly policy: PolicyInForce;
+}) {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    yield* store.execute({ _tag: 'ConfigureAgent', agent });
+    yield* store.executeAll([
+      { _tag: 'OpenThread', threadId: 't1', agentName: 'Odin' },
+      {
+        _tag: 'ReceiveInput',
+        threadId: 't1',
+        inputId,
+        principal: owner,
+        input: { kind: 'chat', text: 'Go.' },
+      },
+      { _tag: 'StartRun', threadId: 't1', runId, inputId, inForce },
+    ]);
+    const model = scriptedCompletions(responses);
+    yield* Stream.runDrain(
+      recordRun({
+        runId,
+        threadId: 't1',
+        model: modelSelection,
+        tools,
+        policy,
+        chunks: (wrapFetch) =>
+          Stream.unwrap(
+            Effect.map(threadModelMessages('t1'), (messages) =>
+              startRun({
+                agent,
+                adapter: model.adapter,
+                messages,
+                threadId: 't1',
+                runId,
+                tools,
+                wrapFetch: model.wrapFetch(wrapFetch),
+              }),
+            ),
+          ),
+      }),
+    );
+  });
+}
+
+const log = Effect.flatMap(ThreadStore, (store) =>
+  Effect.map(store.events, (events) => events.map(({ event }) => event)),
+);
+
+test('a call the Policy denies never reaches its implementation, and the model is told why', async () => {
+  const { tool, ran } = countedTool('delete_note', 'reversible-scoped');
+  const policy = configuredPolicyOf({ rules: [{ tool: 'delete_note', outcome: 'deny' }] });
+
+  const { events, secondRequest } = await withStore(
+    Effect.gen(function* () {
+      yield* turn({
+        runId: 'r1',
+        inputId: 'i1',
+        responses: [{ toolCalls: [call('call-1', 'delete_note')] }, { text: 'I could not.' }],
+        tools: toolRegistry([tool]),
+        policy,
+      });
+      const store = yield* ThreadStore;
+      const second = (yield* store.modelCalls('r1'))[1];
+      return {
+        events: yield* log,
+        secondRequest: second === undefined ? undefined : yield* store.contextRequest(second.id),
+      };
+    }),
+  );
+
+  expect(ran).toEqual([]);
+  expect(events.filter(({ _tag }) => _tag === 'ToolCallStarted')).toEqual([]);
+  expect(events.filter(({ _tag }) => _tag.startsWith('ToolCall'))).toEqual([
+    {
+      _tag: 'ToolCallDecided',
+      threadId: 't1',
+      runId: 'r1',
+      toolCallId: 'call-1',
+      toolClass: 'reversible-scoped',
+      principal: owner,
+      outcome: 'deny',
+      rule: { source: 'file', rule: 1 },
+      tableId: policy.id,
+      raisedForUnreadableRule: false,
+    },
+    {
+      _tag: 'ToolCallEnded',
+      threadId: 't1',
+      runId: 'r1',
+      step: 2,
+      toolCallId: 'call-1',
+      outcome: 'refused',
+      content: toolCallRefused.deny,
+      durationMs: null,
+    },
+  ]);
+  expect(
+    requestOf(Option.getOrThrow(secondRequest ?? Option.none())).messages.at(-1),
+  ).toMatchObject({
+    role: 'tool',
+    tool_call_id: 'call-1',
+    content: toolCallRefused.deny,
+  });
+  expect(events.at(-1)).toMatchObject({ _tag: 'RunCompleted' });
+});
+
+test.each([
+  {
+    outcome: 'ask',
+    policy: () => configuredPolicyOf({ rules: [{ toolClass: 'consequential', outcome: 'ask' }] }),
+  },
+  // The owner's consequential calls are reviewed by the default rows.
+  { outcome: 'review', policy: () => defaultPolicy },
+])(
+  'a call whose outcome is $outcome never reaches its implementation, and is refused because Approvals are not available yet',
+  async ({ outcome, policy }) => {
+    const { tool, ran } = countedTool('send_note', 'consequential');
+
+    const events = await withStore(
+      Effect.gen(function* () {
+        yield* turn({
+          runId: 'r1',
+          inputId: 'i1',
+          responses: [{ toolCalls: [call('call-1', 'send_note')] }, { text: 'Not yet.' }],
+          tools: toolRegistry([tool]),
+          policy: policy(),
+        });
+        return yield* log;
+      }),
+    );
+
+    expect(ran).toEqual([]);
+    expect(events.find(({ _tag }) => _tag === 'ToolCallDecided')).toMatchObject({ outcome });
+    expect(events.find(({ _tag }) => _tag === 'ToolCallEnded')).toMatchObject({
+      outcome: 'refused',
+      content: toolCallRefused[outcome === 'ask' ? 'ask' : 'review'],
+    });
+    expect(toolCallRefused.ask).toContain('Approvals are not available yet');
+    expect(toolCallRefused.review).toContain('Approvals are not available yet');
+  },
+);
+
+test('a call the Policy allows runs, and its record names its outcome, its rule and its table', async () => {
+  const { tool, ran } = countedTool('send_note', 'consequential');
+  const policy = configuredPolicyOf({
+    rules: [{ principal: 'owner', toolClass: 'consequential', outcome: 'allow' }],
+  });
+
+  const events = await withStore(
+    Effect.gen(function* () {
+      yield* turn({
+        runId: 'r1',
+        inputId: 'i1',
+        responses: [{ toolCalls: [call('call-1', 'send_note')] }, { text: 'Sent.' }],
+        tools: toolRegistry([tool]),
+        policy,
+      });
+      return yield* log;
+    }),
+  );
+
+  expect(ran).toEqual(['hi']);
+  expect(events.filter(({ _tag }) => _tag.startsWith('ToolCall')).map(({ _tag }) => _tag)).toEqual([
+    'ToolCallDecided',
+    'ToolCallStarted',
+    'ToolCallEnded',
+  ]);
+  expect(events.find(({ _tag }) => _tag === 'ToolCallDecided')).toMatchObject({
+    outcome: 'allow',
+    rule: { source: 'file', rule: 1 },
+    tableId: policy.id,
+  });
+  expect(events.find(({ _tag }) => _tag === 'PolicyTableRecorded')).toEqual({
+    _tag: 'PolicyTableRecorded',
+    tableId: policy.id,
+    table: policy.table,
+  });
+});
+
+/** Two reads in one reply, with call ids of the Run's own. */
+function twoCalls(runId: string): ReadonlyArray<ScriptedReply> {
+  return [
+    { toolCalls: [call(`${runId}-1`, 'lookup_note'), call(`${runId}-2`, 'lookup_note')] },
+    { text: 'Read.' },
+  ];
+}
+
+test('the table in force is recorded once, and again only when it changes', async () => {
+  const { tool } = countedTool('lookup_note', 'read');
+  const tools = toolRegistry([tool]);
+  const first = configuredPolicyOf({ rules: [{ toolClass: 'consequential', outcome: 'ask' }] });
+  const changed = configuredPolicyOf({ rules: [{ toolClass: 'consequential', outcome: 'deny' }] });
+
+  const events = await withStore(
+    Effect.gen(function* () {
+      yield* turn({ runId: 'r1', inputId: 'i1', responses: twoCalls('r1'), tools, policy: first });
+      yield* turn({ runId: 'r2', inputId: 'i2', responses: twoCalls('r2'), tools, policy: first });
+      yield* turn({
+        runId: 'r3',
+        inputId: 'i3',
+        responses: twoCalls('r3'),
+        tools,
+        policy: changed,
+      });
+      return yield* log;
+    }),
+  );
+
+  expect(
+    events.flatMap((event) => (event._tag === 'PolicyTableRecorded' ? [event.tableId] : [])),
+  ).toEqual([first.id, changed.id]);
+  expect(
+    events.flatMap((event) =>
+      event._tag === 'ToolCallDecided' ? [[event.runId, event.tableId]] : [],
+    ),
+  ).toEqual([
+    ['r1', first.id],
+    ['r1', first.id],
+    ['r2', first.id],
+    ['r2', first.id],
+    ['r3', changed.id],
+    ['r3', changed.id],
+  ]);
+});
+
+test('putting a table in force warns of each unreadable rule and records the table', async () => {
+  const warn = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const policy = configuredPolicyOf({ rules: [{ tool: 'delete_note', outcome: 'block' }] });
+
+  const { events, warnings } = await withStore(
+    Effect.gen(function* () {
+      yield* putPolicyInForce(policy);
+      yield* putPolicyInForce(policy);
+      return { events: yield* log, warnings: [...warn.mock.calls] };
+    }),
+  ).finally(() => warn.mockRestore());
+
+  expect(warnings).toEqual([
+    [
+      'The policy’s rule 1 cannot be read: it has the outcome "block", which is not allow, review, ask or deny. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.',
+    ],
+    [
+      'The policy’s rule 1 cannot be read: it has the outcome "block", which is not allow, review, ask or deny. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.',
+    ],
+  ]);
+  expect(events).toEqual([
+    { _tag: 'PolicyTableRecorded', tableId: policy.id, table: policy.table },
+  ]);
+});
+
+test('while a rule cannot be read, a call the rules allow is refused as an ask', async () => {
+  const { tool, ran } = countedTool('rename_note', 'reversible-scoped');
+  const policy = configuredPolicyOf({ rules: [{ toolClass: 'destructive', outcome: 'deny' }] });
+
+  const events = await withStore(
+    Effect.gen(function* () {
+      yield* turn({
+        runId: 'r1',
+        inputId: 'i1',
+        responses: [{ toolCalls: [call('call-1', 'rename_note')] }, { text: 'Held.' }],
+        tools: toolRegistry([tool]),
+        policy,
+      });
+      return yield* log;
+    }),
+  );
+
+  expect(ran).toEqual([]);
+  expect(events.find(({ _tag }) => _tag === 'ToolCallDecided')).toMatchObject({
+    outcome: 'ask',
+    rule: { source: 'default', row: 'owner-reversible-scoped' },
+    raisedForUnreadableRule: true,
+  });
+});
+
+/** Every row of the Policy's projections. */
+const policyRows = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return {
+    tables: yield* sql`SELECT * FROM policy_tables ORDER BY sequence`,
+    toolCalls: yield* sql`SELECT * FROM tool_calls ORDER BY run_id, reply_step, position`,
+  };
+});
+
+test('rebuilding the projections reproduces the recorded tables and each decision', async () => {
+  const { tool: lookup } = countedTool('lookup_note', 'read');
+  const { tool: send } = countedTool('send_note', 'consequential');
+  const [live, rebuilt] = await withStore(
+    Effect.gen(function* () {
+      yield* turn({
+        runId: 'r1',
+        inputId: 'i1',
+        responses: [
+          { toolCalls: [call('call-1', 'lookup_note'), call('call-2', 'send_note')] },
+          { text: 'Done.' },
+        ],
+        tools: toolRegistry([lookup, send]),
+        policy: defaultPolicy,
+      });
+      const before = yield* policyRows;
+      yield* (yield* ThreadStore).rebuildProjections;
+      return [before, yield* policyRows] as const;
+    }),
+  );
+
+  expect(rebuilt).toEqual(live);
+  expect(live.tables).toHaveLength(1);
+  expect(live.toolCalls).toMatchObject([
+    { id: 'call-1', policy_outcome: 'allow', policy_table: defaultPolicy.id, outcome: 'returned' },
+    { id: 'call-2', policy_outcome: 'review', policy_table: defaultPolicy.id, outcome: 'refused' },
+  ]);
+});
+
+test('upgrading a store from before the Policy gives what a rebuild gives', async () => {
+  // A Run whose read ran before the Policy existed, in a store taken back to
+  // before migration 0008: the next open runs the migration again on it.
+  const { tool } = countedTool('lookup_note', 'read');
+  await withStore(
+    Effect.gen(function* () {
+      yield* turn({
+        runId: 'r1',
+        inputId: 'i1',
+        responses: [{ toolCalls: [call('call-1', 'lookup_note')] }, { text: 'Read.' }],
+        tools: toolRegistry([tool]),
+        policy: defaultPolicy,
+      });
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DELETE FROM events WHERE type IN ('ToolCallDecided', 'PolicyTableRecorded')`;
+      yield* sql`DROP TABLE policy_tables`;
+      for (const column of ['policy_outcome', 'policy_rule', 'policy_table', 'policy_raised']) {
+        yield* sql`ALTER TABLE tool_calls DROP COLUMN ${sql(column)}`;
+      }
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 8`;
+    }),
+  );
+
+  const [upgraded, rebuilt] = await withStore(
+    Effect.gen(function* () {
+      const before = yield* policyRows;
+      yield* (yield* ThreadStore).rebuildProjections;
+      return [before, yield* policyRows] as const;
+    }),
+  );
+
+  expect(upgraded).toEqual(rebuilt);
+  expect(upgraded.toolCalls).toMatchObject([{ id: 'call-1', policy_outcome: null }]);
+});
+
+/** The table in force for a configuration whose policy section is `section`. */
+function configuredPolicyOf(section: Schema.Json): PolicyInForce {
+  return policyInForce(readPolicy(section));
+}

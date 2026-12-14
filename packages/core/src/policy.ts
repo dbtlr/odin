@@ -1,0 +1,369 @@
+import { createHash } from 'node:crypto';
+import type { OdinConfig } from './agent-config.ts';
+import { Schema } from 'effect';
+import {
+  PolicyOutcome as PolicyOutcomeSchema,
+  ToolClass as ToolClassSchema,
+} from './thread-store/events.ts';
+import type {
+  PolicyOutcome,
+  PolicyRuleRef,
+  PolicyTable,
+  PrincipalSelector,
+  ToolClass,
+  ToolSelector,
+} from './thread-store/events.ts';
+
+// The Policy (ADR-0003, docs/glossary.md): a deterministic function of the
+// Principal, the tool and its Tool class, and the Workspace. It never reads a
+// request, a tool call's arguments, or a reply, so nothing the model that runs
+// the Thread writes can change an outcome. Its table is read from the policy
+// section of the configuration file (docs/configuration.md, "The Policy").
+
+export type { PolicyOutcome, PolicyRuleRef, PolicyTable } from './thread-store/events.ts';
+
+/**
+ * Who is behind a call, as the Policy matches it. Only the owner reaches a Run
+ * so far; the file can already name the other kinds, so the Policy decides for
+ * them too.
+ */
+export type PolicyPrincipal =
+  | { readonly kind: 'owner' }
+  | { readonly kind: 'caller' | 'schedule' | 'trigger'; readonly name: string };
+
+/** What the Policy decided for one call, before the loop acts on it. */
+export interface PolicyDecision {
+  readonly outcome: PolicyOutcome;
+  readonly rule: PolicyRuleRef;
+  /** True when an unreadable rule raised the rule's allow or review to ask. */
+  readonly raisedForUnreadableRule: boolean;
+}
+
+/** The table in force, with the id that every decision from it names: the SHA-256 of its stored form. */
+export interface PolicyInForce {
+  readonly id: string;
+  readonly table: PolicyTable;
+}
+
+const any = { match: 'any' } as const;
+const ofClass = (toolClass: ToolClass) => ({ match: 'class', toolClass }) as const;
+const owner = { match: 'kind', kind: 'owner' } as const;
+
+/**
+ * The rows that decide when no rule in the file matches. The owner in chat may
+ * read and make reversible and scoped calls, and a Judge reviews its
+ * consequential ones; every other Principal may read and asks for the rest.
+ */
+export const defaultRows: PolicyTable['defaults'] = [
+  { row: 'owner-read', principal: owner, tool: ofClass('read'), outcome: 'allow' },
+  {
+    row: 'owner-reversible-scoped',
+    principal: owner,
+    tool: ofClass('reversible-scoped'),
+    outcome: 'allow',
+  },
+  {
+    row: 'owner-consequential',
+    principal: owner,
+    tool: ofClass('consequential'),
+    outcome: 'review',
+  },
+  { row: 'any-read', principal: any, tool: ofClass('read'), outcome: 'allow' },
+  { row: 'any-other', principal: any, tool: any, outcome: 'ask' },
+];
+
+const ruleFields = new Set(['principal', 'tool', 'toolClass', 'workspace', 'outcome']);
+
+/** How strict an outcome is: a tie between rules takes the strictest. */
+const strictness: Readonly<Record<PolicyOutcome, number>> = {
+  allow: 0,
+  review: 1,
+  ask: 2,
+  deny: 3,
+};
+
+type Rule = PolicyTable['rules'][number];
+type Unreadable = PolicyTable['unreadable'][number];
+type Json = Schema.Json;
+
+const isJsonObject = Schema.is(Schema.JsonObject);
+const isJsonArray = Schema.is(Schema.Array(Schema.Json));
+const isName = Schema.is(
+  Schema.String.check(Schema.makeFilter((value) => value.trim() !== '' || 'Expected a name')),
+);
+const isOutcome = Schema.is(PolicyOutcomeSchema);
+const isToolClass = Schema.is(ToolClassSchema);
+const isPrincipalKind = Schema.is(Schema.Literals(['owner', 'caller', 'schedule', 'trigger']));
+const isNamedKind = Schema.is(Schema.Literals(['caller', 'schedule', 'trigger']));
+
+/** Reads a rule's `principal`, or says what is wrong with it. Absent matches any Principal. */
+function readPrincipal(value: Json | undefined): PrincipalSelector | string {
+  if (value === undefined) {
+    return any;
+  }
+  if (isPrincipalKind(value)) {
+    return { match: 'kind', kind: value };
+  }
+  if (isJsonObject(value)) {
+    const entries = Object.entries(value);
+    const [entry] = entries;
+    if (entries.length === 1 && entry !== undefined) {
+      const [kind, name] = entry;
+      if (isNamedKind(kind) && isName(name)) {
+        return { match: 'named', kind, name };
+      }
+    }
+  }
+  return `names the Principal ${JSON.stringify(value)}: write owner, caller, schedule or trigger, or name one, as in {"caller": "ci"}`;
+}
+
+/** Reads a rule's `tool` and `toolClass`, or says what is wrong. Neither matches any tool. */
+function readTool(rule: Schema.JsonObject): ToolSelector | string {
+  const { tool, toolClass } = rule;
+  if (tool !== undefined && toolClass !== undefined) {
+    return 'names both a tool and a Tool class: a rule names one of them, or neither for any tool';
+  }
+  if (tool !== undefined) {
+    return isName(tool) ? { match: 'named', name: tool } : 'names a tool that is not a name';
+  }
+  if (toolClass !== undefined) {
+    return isToolClass(toolClass)
+      ? ofClass(toolClass)
+      : `names the Tool class ${JSON.stringify(toolClass)}, which is not read, reversible-scoped or consequential`;
+  }
+  return any;
+}
+
+function readOutcome(value: Json | undefined): PolicyOutcome | { readonly problem: string } {
+  if (value === undefined) {
+    return { problem: 'has no outcome: write allow, review, ask or deny' };
+  }
+  return isOutcome(value)
+    ? value
+    : {
+        problem: `has the outcome ${JSON.stringify(value)}, which is not allow, review, ask or deny`,
+      };
+}
+
+/** Reads one rule of the file, at place `place`, into the table's shape, or says what is wrong with it. */
+function readRule(written: Json, place: number): Rule | Unreadable {
+  const unreadable = (problems: ReadonlyArray<string>): Unreadable => ({
+    rule: place,
+    problem: problems.join('; '),
+    written: JSON.stringify(written),
+  });
+  if (!isJsonObject(written)) {
+    return unreadable(['is not an object']);
+  }
+  const problems = Object.keys(written)
+    .filter((field) => !ruleFields.has(field))
+    .map((field) => `has the field ${JSON.stringify(field)}, which a rule does not take`);
+  const principal = readPrincipal(written['principal']);
+  const tool = readTool(written);
+  const outcome = readOutcome(written['outcome']);
+  const workspace = written['workspace'];
+  if (typeof principal === 'string') {
+    problems.push(principal);
+  }
+  if (typeof tool === 'string') {
+    problems.push(tool);
+  }
+  if (workspace !== undefined && !isName(workspace)) {
+    problems.push('names a Workspace that is not a name');
+  }
+  if (typeof outcome !== 'string') {
+    problems.push(outcome.problem);
+  }
+  if (
+    problems.length > 0 ||
+    typeof principal === 'string' ||
+    typeof tool === 'string' ||
+    typeof outcome !== 'string'
+  ) {
+    return unreadable(problems);
+  }
+  return {
+    rule: place,
+    principal,
+    tool,
+    workspace: isName(workspace) ? workspace : null,
+    outcome,
+  };
+}
+
+function tableOf(rules: ReadonlyArray<Rule>, unreadable: ReadonlyArray<Unreadable>): PolicyTable {
+  return { rules, unreadable, defaults: defaultRows };
+}
+
+/**
+ * Reads the policy section of the configuration file into a table. It never
+ * fails: a rule it cannot read is kept, with what is wrong, as an unreadable
+ * rule, and the rules it can read still apply. A section that is absent gives
+ * the default rows alone.
+ */
+export function readPolicy(section: Json | undefined): PolicyTable {
+  if (section === undefined) {
+    return tableOf([], []);
+  }
+  const sectionProblem = (problem: string): Unreadable => ({
+    rule: null,
+    problem,
+    written: JSON.stringify(section),
+  });
+  // A section with no rules field has no rules. One whose rules field is
+  // anything but a list, null included, is a mistake to report.
+  const rules = !isJsonObject(section) ? undefined : 'rules' in section ? section['rules'] : [];
+  if (!isJsonObject(section) || !isJsonArray(rules)) {
+    return tableOf([], [sectionProblem('is not an object with a rules list')]);
+  }
+  const sectionProblems = Object.keys(section)
+    .filter((field) => field !== 'rules')
+    .map((field) =>
+      sectionProblem(
+        `has the field ${JSON.stringify(field)}, which the policy section does not take`,
+      ),
+    );
+  const read = rules.map((rule, index) => readRule(rule, index + 1));
+  return tableOf(
+    read.filter((rule): rule is Rule => 'outcome' in rule),
+    [...sectionProblems, ...read.filter((rule): rule is Unreadable => 'problem' in rule)],
+  );
+}
+
+/** One warning per unreadable rule: which rule, what is wrong, and what Odin does until it is fixed. */
+export function policyWarnings(table: PolicyTable): ReadonlyArray<string> {
+  return table.unreadable.map(({ rule, problem }) =>
+    rule === null
+      ? `The policy section cannot be read: it ${problem}. Until it is fixed every tool call other than a read asks the owner first.`
+      : `The policy’s rule ${rule} cannot be read: it ${problem}. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.`,
+  );
+}
+
+/** Names `table` by the SHA-256 of its stored form, so the same table always has the same id. */
+export function policyInForce(table: PolicyTable): PolicyInForce {
+  return { id: createHash('sha256').update(JSON.stringify(table)).digest('hex'), table };
+}
+
+/** The table in force under `config`: its policy section, read. */
+export function configuredPolicy(config: OdinConfig): PolicyInForce {
+  return policyInForce(readPolicy(config.policy));
+}
+
+/** The Policy with no policy section: the default rows alone. */
+export const defaultPolicy: PolicyInForce = policyInForce(readPolicy(undefined));
+
+/** A rule or a default row, as the ranking sees it. */
+interface Candidate {
+  readonly ref: PolicyRuleRef;
+  readonly principal: PrincipalSelector;
+  readonly tool: ToolSelector;
+  readonly outcome: PolicyOutcome;
+}
+
+function matchesPrincipal(selector: PrincipalSelector, principal: PolicyPrincipal): boolean {
+  switch (selector.match) {
+    case 'any':
+      return true;
+    case 'kind':
+      return selector.kind === principal.kind;
+    case 'named':
+      return (
+        'name' in principal && selector.kind === principal.kind && selector.name === principal.name
+      );
+    default: {
+      const _exhaustive: never = selector;
+      return _exhaustive;
+    }
+  }
+}
+
+function matchesTool(
+  selector: ToolSelector,
+  tool: { readonly name: string; readonly toolClass: ToolClass },
+): boolean {
+  switch (selector.match) {
+    case 'any':
+      return true;
+    case 'class':
+      return selector.toolClass === tool.toolClass;
+    case 'named':
+      return selector.name === tool.name;
+    default: {
+      const _exhaustive: never = selector;
+      return _exhaustive;
+    }
+  }
+}
+
+/** How specific a column is: a name over a kind or a Tool class, over any. */
+const specificity = (selector: PrincipalSelector | ToolSelector): number =>
+  selector.match === 'named' ? 2 : selector.match === 'any' ? 0 : 1;
+
+/**
+ * Whether `a` ranks above `b`: at least as specific on every column and more
+ * specific on one. The Workspace column ranks every rule alike until
+ * Workspaces exist, as it matches every rule alike.
+ */
+function outranks(a: Candidate, b: Candidate): boolean {
+  const principal = specificity(a.principal) - specificity(b.principal);
+  const tool = specificity(a.tool) - specificity(b.tool);
+  return principal >= 0 && tool >= 0 && principal + tool > 0;
+}
+
+/**
+ * The rule that decides among `matching`: of the rules that no other matching
+ * rule outranks, the strictest, and the first in order among equals.
+ */
+function winner(matching: ReadonlyArray<Candidate>): Candidate | undefined {
+  const top = matching.filter((candidate) => !matching.some((other) => outranks(other, candidate)));
+  return top.reduce<Candidate | undefined>(
+    (best, candidate) =>
+      best === undefined || strictness[candidate.outcome] > strictness[best.outcome]
+        ? candidate
+        : best,
+    undefined,
+  );
+}
+
+/**
+ * Decides a tool call (ADR-0003). The rules of the file that match it rank
+ * first; the default rows decide only when none does. While the table holds
+ * an unreadable rule, an allow or a review for a call other than a read
+ * becomes ask. The Workspace column matches any Workspace until Workspaces
+ * exist, so a call names none.
+ */
+export function decidePolicy({
+  table,
+  principal,
+  tool,
+}: {
+  readonly table: PolicyTable;
+  readonly principal: PolicyPrincipal;
+  readonly tool: { readonly name: string; readonly toolClass: ToolClass };
+}): PolicyDecision {
+  const matches = (candidate: Candidate) =>
+    matchesPrincipal(candidate.principal, principal) && matchesTool(candidate.tool, tool);
+  const fromFile = table.rules
+    .map((rule): Candidate => ({ ...rule, ref: { source: 'file', rule: rule.rule } }))
+    .filter(matches);
+  const fromDefaults = table.defaults
+    .map((row): Candidate => ({ ...row, ref: { source: 'default', row: row.row } }))
+    .filter(matches);
+  // The last default row matches every call, so a winner always exists.
+  const decided: Candidate = winner(fromFile) ??
+    winner(fromDefaults) ?? {
+      ref: { source: 'default', row: 'any-other' },
+      principal: any,
+      tool: any,
+      outcome: 'ask',
+    };
+  const raise =
+    table.unreadable.length > 0 &&
+    tool.toolClass !== 'read' &&
+    (decided.outcome === 'allow' || decided.outcome === 'review');
+  return {
+    outcome: raise ? 'ask' : decided.outcome,
+    rule: decided.ref,
+    raisedForUnreadableRule: raise,
+  };
+}

@@ -122,6 +122,16 @@ test('search returns ranked passages with the Thread id and title, the time and 
   ]);
 });
 
+test('a search’s Approval shows every visible word of its query, so invisible characters cannot hide one', async () => {
+  const query = `picnic${'\u200b'.repeat(54)} salary`;
+  const tools = await withHistory([], (found) => Effect.succeed(found));
+  const { approval } = await Effect.runPromise(
+    tools.find((tool) => tool.name === 'search_history')!.prepare(JSON.stringify({ query })),
+  );
+
+  expect(approval.request).toBe('Search your Threads for “\u2068picnic salary\u2069”?');
+});
+
 test('search takes plain words: a query made of syntax characters searches for its words and never fails', async () => {
   const queries = [
     '"ferry',

@@ -292,3 +292,54 @@ test('a waiting Run that the owner stops retires its Approval unanswered', () =>
     approvals: [{ ...askedApproval, state: 'retired' }],
   });
 });
+
+test('an Approval knows how many of its Run’s replies came before it was asked, so the page shows it where the Run waited', () => {
+  const [opened, received, started, , asked, waiting] = askedRun;
+  const view = chatViewOf(
+    [
+      opened,
+      received,
+      started,
+      at(4, '2026-12-12T11:00:02.000Z', {
+        _tag: 'AssistantMessageRecorded',
+        threadId: 't1',
+        runId: 'r1',
+        step: 1,
+        modelCallId: 'c1',
+        messageId: 'm1',
+        text: 'I’ll send it once you say so.',
+        toolCalls: [{ id: 'call-1', name: 'send_note', arguments: '{"note":"hi"}' }],
+      }),
+      asked,
+      waiting,
+      at(7, '2026-12-12T11:05:03.000Z', {
+        _tag: 'ApprovalAnswered',
+        threadId: 't1',
+        runId: 'r1',
+        step: 2,
+        approvalId: 'a1',
+        toolCallId: 'call-1',
+        answer: 'approved',
+        principal: { kind: 'owner' },
+        waitedMs: 300_000,
+      }),
+      at(8, '2026-12-12T11:05:04.000Z', {
+        _tag: 'AssistantMessageRecorded',
+        threadId: 't1',
+        runId: 'r1',
+        step: 4,
+        modelCallId: 'c2',
+        messageId: 'm2',
+        text: 'Sent.',
+        toolCalls: [],
+      }),
+    ],
+    't1',
+    [],
+    new Map(),
+    new Map(),
+  );
+
+  expect(view.transcript[0]?.replies).toEqual(['I’ll send it once you say so.', 'Sent.']);
+  expect(view.transcript[0]?.approvals).toMatchObject([{ id: 'a1', afterReplies: 1 }]);
+});

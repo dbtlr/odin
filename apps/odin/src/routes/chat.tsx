@@ -8,7 +8,7 @@ import {
 
 import { ThemeChooser } from '../theme/chooser.tsx';
 import { useTheme } from '../theme/use-theme.ts';
-import type { ThreadSummary } from '@odin/core';
+import type { ApprovalAnswer, ThreadSummary } from '@odin/core';
 import { OwnerMessage } from '../components/chat/attachments.tsx';
 import { draftContent, storedContent } from '../components/chat/draft-attachments.ts';
 import type { DraftAttachment } from '../components/chat/draft-attachments.ts';
@@ -19,6 +19,7 @@ import { activeState, needsOwner, Status } from '../components/chat/status.tsx';
 import { TopicIcon } from '../components/chat/topic-icon.tsx';
 import { Reply } from '../components/chat/transcript.tsx';
 import {
+  answerApproval,
   chatId,
   startMessage,
   stopReply,
@@ -116,7 +117,20 @@ function Chat() {
   const { view, rows, topics, error, refresh } = useThreads(selected);
   const latest = view?.transcript.at(-1);
   const active = activeState(latest);
-  const live = useLiveReply(active ? latest?.liveOutput : undefined, refresh);
+  // The live output an answer named, followed until the view shows the Run
+  // going again or the output ends with the waiting notice. A Run that waits
+  // again shows its text from the stored replies, where it waited.
+  const [following, setFollowing] = useState<{ run: string; liveOutput: string }>();
+  const followAnswer =
+    following && latest?.status === 'waiting' && latest.runId === following.run
+      ? following.liveOutput
+      : undefined;
+  const live = useLiveReply(active ? latest?.liveOutput : followAnswer, refresh);
+  useEffect(() => {
+    if (live.waiting) {
+      setFollowing(undefined);
+    }
+  }, [live.waiting]);
   const open = rows?.find((row) => row.threadId === selected);
   const listed = rows?.filter((row) => !row.settledAt);
   const settledRows = rows?.filter((row) => row.settledAt) ?? [];
@@ -276,7 +290,7 @@ function Chat() {
     if (el && !home && keepBottom.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [live, latest?.runId, latest?.status, ready, home, inSettings, appearance.saved]);
+  }, [live.text, latest?.runId, latest?.status, ready, home, inSettings, appearance.saved]);
 
   function updateDraft(value: string) {
     if (home && choice === undefined && value) {
@@ -366,17 +380,68 @@ function Chat() {
       });
     }
   }
+  async function answer(threadId: string, approvalId: string, given: ApprovalAnswer) {
+    try {
+      const continued = await answerApproval(threadId, approvalId, given);
+      if (continued && threadId === current.current) {
+        setFollowing({ run: continued.run, liveOutput: continued.runId });
+      }
+    } finally {
+      refresh();
+    }
+  }
+  // After answering from a row, focus goes to the nearest survivor once the
+  // list shows the answer (DESIGN.md, "Accessibility").
+  const answeredFromRow = useRef<{ threadId: string; approvalId: string; next?: string }>(
+    undefined,
+  );
+  async function answerFromRow(row: ThreadSummary, approvalId: string, given: ApprovalAnswer) {
+    const shown = [...(list.current?.querySelectorAll<HTMLElement>('.thread-row') ?? [])];
+    const at = shown.findIndex((el) => el.dataset.thread === row.threadId);
+    const neighbour = shown[at + 1] ?? shown[at - 1];
+    await answer(row.threadId, approvalId, given);
+    answeredFromRow.current = {
+      threadId: row.threadId,
+      approvalId,
+      next: neighbour?.dataset.thread,
+    };
+  }
+  useEffect(() => {
+    const answered = answeredFromRow.current;
+    const row = answered && rows?.find((r) => r.threadId === answered.threadId);
+    if (
+      !answered ||
+      row?.latest.approvals?.some(
+        ({ id, state }) => id === answered.approvalId && state === 'waiting',
+      )
+    ) {
+      return;
+    }
+    answeredFromRow.current = undefined;
+    const rowsShown = [...(list.current?.querySelectorAll<HTMLElement>('.thread-row') ?? [])];
+    const rowOf = (id?: string) => rowsShown.find((el) => el.dataset.thread === id);
+    const survivor =
+      rowOf(answered.threadId)?.querySelector<HTMLElement>('.row-action') ??
+      rowOf(answered.threadId)?.querySelector('a') ??
+      rowOf(answered.next)?.querySelector('a') ??
+      list.current?.querySelector<HTMLElement>('.topbar :is(a, button)');
+    survivor?.focus();
+  }, [rows]);
   const count =
     listed?.filter((row) => row.threadId !== selected && needsOwner(row.latest)).length ?? 0;
   const first = home && rows?.length === 0;
   const title = open?.title ?? (home || ready ? 'New Thread' : 'Loading Thread…');
-  const state = live && active === 'thinking' ? 'replying' : active;
+  const state = live.waiting ? undefined : live.text && active === 'thinking' ? 'replying' : active;
+  const waiting = !state && (live.waiting || latest?.status === 'waiting');
   // A Run can stay active while the owner reads another Thread.
   const [picks, setPicks] = useState(
-    new Map<string, { state: 'thinking' | 'replying'; phrase: string }>(),
+    new Map<string, { state: 'thinking' | 'replying' | 'waiting.approval'; phrase: string }>(),
   );
   const visible = latest ?? open?.latest;
-  const visibleState = state ?? activeState(visible);
+  const visibleState =
+    state ??
+    activeState(visible) ??
+    (waiting || visible?.status === 'waiting' ? 'waiting.approval' : undefined);
   const picked = visible && picks.get(visible.runId);
   if (visible && visibleState && picked?.state !== visibleState) {
     setPicks(
@@ -391,7 +456,9 @@ function Chat() {
       return;
     }
     const activeIds = new Set(
-      rows.filter((row) => activeState(row.latest)).map((row) => row.latest.runId),
+      rows
+        .filter((row) => activeState(row.latest) || row.latest.status === 'waiting')
+        .map((row) => row.latest.runId),
     );
     setPicks((previous) => {
       const remaining = new Map(previous);
@@ -434,7 +501,11 @@ function Chat() {
     </Button>
   );
   const status =
-    state === 'replying' && latest ? { ...latest, status: 'replying' as const } : latest;
+    state === 'replying' && latest
+      ? { ...latest, status: 'replying' as const }
+      : waiting && latest
+        ? { ...latest, status: 'waiting' as const }
+        : latest;
   const header = identity && (
     <>
       <AgentAvatar identity={identity} size={22} />
@@ -557,6 +628,8 @@ function Chat() {
                 busy={busy}
                 errors={rowErrors}
                 retry={(row) => void act('again', row)}
+                answer={answerFromRow}
+                phone={phone}
               />
             ) : (
               !error && <p className="loading">Loading Threads…</p>
@@ -623,10 +696,15 @@ function Chat() {
                         <Reply
                           identity={identity}
                           entry={entry}
-                          liveText={entry === latest ? live : undefined}
+                          liveText={entry === latest ? live.text : undefined}
                           pending={busy.has(key)}
                           again={
                             entry === latest && open ? () => void act('again', open) : undefined
+                          }
+                          answer={
+                            selected
+                              ? (approvalId, given) => answer(selected, approvalId, given)
+                              : undefined
                           }
                         />
                       </div>
@@ -685,7 +763,7 @@ function Chat() {
               onSend={() => void act('send')}
               onStop={() => void act('stop')}
               pending={!ready || busy.has(key)}
-              active={state}
+              active={state ?? (waiting ? 'waiting' : undefined)}
               error={
                 home && unavailable
                   ? 'This Topic is unavailable. Choose a destination before sending.'

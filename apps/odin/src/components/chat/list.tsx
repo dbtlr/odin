@@ -5,6 +5,8 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@ui-sdk/react/button';
+import { AnswerAction } from './approval.tsx';
+import type { ApprovalAnswer } from '@odin/core';
 import {
   activity,
   activeState,
@@ -21,6 +23,14 @@ interface ListProps {
   readonly rows: ReadonlyArray<ThreadSummary>;
   readonly selected?: string;
   readonly retry: (row: ThreadSummary) => void;
+  /** Answers an Approval from a row's Answer action. */
+  readonly answer?: (
+    row: ThreadSummary,
+    approvalId: string,
+    answer: ApprovalAnswer,
+  ) => Promise<void>;
+  /** The phone layout, where Answer opens a bottom sheet instead of a popover. */
+  readonly phone?: boolean;
   readonly busy: ReadonlySet<string>;
   readonly errors: ReadonlyMap<string, string>;
   /** Lists settled Threads by when they settled, as the Settled view does. */
@@ -61,6 +71,8 @@ export function ThreadList({
   topics,
   selected,
   retry,
+  answer,
+  phone = false,
   busy,
   errors,
   settled = false,
@@ -137,7 +149,10 @@ export function ThreadList({
                         </span>
                       )}
                     </Link>
-                    {action && (
+                    {action && latest.status === 'waiting' && answer && (
+                      <AnswerAction row={row} phone={phone} answer={answer} />
+                    )}
+                    {action && latest.status !== 'waiting' && (
                       <Button
                         className="row-action"
                         aria-label={'Send again in ' + row.title}

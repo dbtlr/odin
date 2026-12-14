@@ -2,11 +2,14 @@ export {
   AgentConfig,
   ConfigError,
   ModelSelection,
+  NotificationConfig,
+  NtfyChannel,
   OdinConfig,
   PhraseLists,
   OpenAICompatibleModel,
   configLoader,
   configPath,
+  configuredNotification,
   defaultConfigFile,
   defaultStoreFile,
   loadOdinConfig,
@@ -22,7 +25,9 @@ export {
 export { textAdapterFor } from './model-adapter.ts';
 export { startRun, type RunMessages } from './run.ts';
 export {
+  approvalArgument,
   defineTool,
+  maxApprovalArgumentCharacters,
   offeredTools,
   toolRegistry,
   ToolError,

@@ -84,7 +84,7 @@ export const Back = () => (
 );
 
 const kinds = {
-  'waiting.approval': <path d="m3.5 6.2 1.8 1.8 3.2-3.6" />,
+  'waiting.approval': <path d="M6 1.7 10.3 6 6 10.3 1.7 6Z" />,
   'waiting.question': <path d="M4.3 4.6a1.8 1.8 0 1 1 2.3 1.7c-.4.2-.6.5-.6.9v.4M6 9.3v.1" />,
   'waiting.secret': (
     <>

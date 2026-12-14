@@ -1,6 +1,7 @@
 import { toolDefinition } from '@tanstack/ai';
 import { toolSchema } from '@tanstack/ai-effect';
 import { Data, Effect, Schema } from 'effect';
+import { invisible } from './invisible.ts';
 import type { ApprovalText, ToolClass } from './thread-store/events.ts';
 
 // The tools an Agent can call (docs/glossary.md, Tool class). A tool is
@@ -22,6 +23,46 @@ export class ToolError extends Data.TaggedError('ToolError')<{ readonly message:
  * owner").
  */
 export type { ApprovalText } from './thread-store/events.ts';
+
+/** The most characters of one argument an Approval sentence shows. */
+export const maxApprovalArgumentCharacters = 60;
+
+// Characters that end a line or control the terminal: each shows as a space,
+// so an argument stays one run of text inside its sentence.
+const controls = /[\p{Cc}\p{Zl}\p{Zp}]/gu;
+// Double quotation marks of every kind. Inside an argument each becomes the
+// single mark ’, so an argument cannot close the quotes of the sentence it
+// sits in, which quote with “ and ”.
+const doubleQuotes = /["“”„‟«»\uff02〝〞〟⹂❝❞❠\u{1f676}\u{1f677}\u{1f678}]/gu;
+/** What an Approval sentence shows for an argument with nothing visible in it. */
+const nothingVisible = '(nothing visible)';
+
+/**
+ * An argument the model chose, such as a title or a name, prepared for an
+ * Approval sentence, so that it cannot reorder or disguise
+ * the words around it. Each line break and other control character becomes a
+ * space; every character that shows nothing, the direction controls included,
+ * is removed; runs of white space become one space, trimmed at both ends; each
+ * double quotation mark becomes ’. What is left is cut to `max` code points
+ * with an ellipsis, shows as `(nothing visible)` when it is empty, and is
+ * wrapped in a first-strong isolate. The call's own arguments are untouched.
+ */
+export function approvalArgument(text: string, max = maxApprovalArgumentCharacters): string {
+  const cleaned = text
+    .replaceAll(controls, ' ')
+    .replaceAll(invisible, '')
+    .replaceAll(/\s+/gu, ' ')
+    .trim()
+    .replaceAll(doubleQuotes, '’');
+  const characters = Array.from(cleaned);
+  const shown =
+    characters.length === 0
+      ? nothingVisible
+      : characters.length <= max
+        ? cleaned
+        : `${characters.slice(0, max).join('')}…`;
+  return `\u2068${shown}\u2069`;
+}
 
 /** A tool call whose arguments the tool accepted: ready to run, and to ask about. */
 export interface PreparedCall {

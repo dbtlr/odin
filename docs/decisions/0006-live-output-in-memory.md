@@ -4,7 +4,7 @@ title: ADR-0006 - A Run's live output is kept in memory
 description: The stream chunks a client follows while a Run is in progress are kept in the Odin server's memory, not in the Thread store. A Run continues with no client attached, and a client reattaches by offset to the live output.
 status: proposed
 created: 2026-12-10
-modified: 2026-12-10
+modified: 2026-12-14
 ---
 
 # ADR-0006 - A Run's live output is kept in memory

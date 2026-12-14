@@ -67,6 +67,7 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 | `store`              | object          | Optional. Where the Thread store keeps its data.                                                               |
 | `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                |
 | `policy`             | object          | Optional. The [Policy](#the-policy)'s table: what each Principal may do with each tool.                        |
+| `notification`       | object          | Optional. Where Odin sends a [notification](#notifications) when an Approval waits for the owner.              |
 | `judge`              | object          | Optional. The [Judge](#the-judge)'s model and timeout.                                                         |
 
 A relative `store.file` resolves against the server's working directory, like `ODIN_CONFIG`. The server creates the file when it does not exist. SQLite also keeps `-wal` and `-shm` files beside it. Git ignores `odin.db` and those files. See [thread-store.md](thread-store.md) for what the store holds.
@@ -79,7 +80,7 @@ From then on, use the gear in the Thread list. Each section saves independently.
 
 Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup. See [ADR-0007](decisions/0007-agent-settings.md).
 
-The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `policy` section is the exception: a rule in it that the server cannot read warns and never fails the file (see [The Policy](#the-policy)).
+The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `policy` and `notification` sections are the exceptions: a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), and a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)).
 
 ## The Policy
 
@@ -257,6 +258,38 @@ The Model section offers Provider and Model menus. For each provider Odin reads 
 
 If a provider cannot list models, check the server's provider configuration and key or select another provider. An unavailable list, invalid choice or missing key leaves the saved choice and draft intact. The initial model can run without a list check. If a saved provider disappears, restore the same provider name on the server and restart, or use Settings to select an available one. Odin never silently switches providers.
 
+## Notifications
+
+When a Run waits for the owner's Approval, Odin can tell the owner on their phone. The optional top-level `notification` object names the channel. Its first and only channel is [ntfy](https://ntfy.sh), on its public server or a self-hosted one.
+
+```json
+{
+  "notification": {
+    "ntfy": {
+      "url": "https://ntfy.example.com",
+      "topic": "odin-approvals",
+      "tokenEnv": "ODIN_NTFY_TOKEN"
+    }
+  }
+}
+```
+
+| Field                        | Type | Meaning                                                                                                                                                                                                       |
+| ---------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notification.ntfy.url`      | text | The ntfy server's http or https URL, with no user name, password, query or fragment. Odin publishes to it with ntfy's JSON form. Put an access token in the variable that `tokenEnv` names, never in the URL. |
+| `notification.ntfy.topic`    | text | The topic to publish to: 1 to 64 letters, digits, hyphens and underscores. Subscribe to it in the ntfy app.                                                                                                   |
+| `notification.ntfy.tokenEnv` | text | Optional. The name of the environment variable that holds an ntfy access token, for a server or topic that needs one. Never the token itself.                                                                 |
+
+Odin sends one notification for each Approval, from the server, when the Approval is recorded. Odin writes every word of it:
+
+- **The title** says the Agent needs your approval, by the Agent's name: "Odin needs your approval".
+- **The body** is the Thread's title, then on the next line the Approval's request sentence, such as "Move this Thread to Fleet?". The title is set apart as isolated text as a whole. In the request sentence, each argument the model chose is set apart as isolated text, and the words Odin wrote around them are not, so text the model chose cannot disguise the sentence (see [the Thread store](thread-store.md#waiting-for-the-owner)).
+- **The link** opens the Thread in the chat page, where the slip waits. Odin builds it from the public address in `ODIN_ORIGIN` (see [Phone access](#phone-access)). With no `ODIN_ORIGIN`, the notification has no link.
+
+Sending never holds up a Run. A send that fails, that ntfy refuses or that takes longer than 10 seconds logs a warning that names the Approval, the ntfy server by its origin alone, and the reason, and changes nothing else: the Run still waits for the owner, who can answer in the chat page. A `tokenEnv` whose variable is not set logs the same warning and sends nothing. With no `notification` section, Odin sends nothing and logs nothing.
+
+A `notification` section the server cannot read does not fail the file, because notifications are not core. When the server opens its Thread store, it logs one warning that names each field at fault and what to fix, and it sends no notifications until the section is fixed and the server restarts. The rest of the file loads and Runs work. A URL with a user name, a password, a query or a fragment is such a field: ntfy's `?auth=` query and a password in the URL would otherwise reach the log with each failed send.
+
 ## Errors
 
 The server reads the file when it opens the Thread store for [recovery at boot](thread-store.md#recovery-at-boot), as its server entry loads, or else the first time a request needs it. Under the development server and under `vp preview`, the entry loads at the first request of any kind. The server keeps that configuration until it restarts. A file that cannot be read when the entry loads is logged, and the server keeps running. When the first requests overlap, the first successful read is the one kept. Server configuration changes take effect at the next restart. The stored Agent settings remain in effect. The server reads the key variable when each Run starts.
@@ -267,6 +300,6 @@ A request that cannot read the configuration fails, and its error says what to f
 - **The file is not valid JSON, or a field is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
 - **The Judge's selection names a provider that is not configured.** The error names the path, the provider and the configured providers.
 
-An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes.
+An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes.
 
 A Run also does not start when the key variable is not set or is empty, and the error names the variable. The file has already been read successfully by then, so fixing this one takes a restart: set the variable in the server's environment, or change `apiKeyEnv` in the file, then restart the server.

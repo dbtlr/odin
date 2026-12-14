@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from 'effect';
-import { defineTool, ToolError } from '../tools.ts';
+import { approvalArgument, defineTool, ToolError } from '../tools.ts';
 import type { ThreadStore } from '../thread-store/store.ts';
 import {
   limitOf,
@@ -80,7 +80,7 @@ function searchHistory(store: HistoryStore, agentName: string) {
       );
     },
     approval: ({ query }) => ({
-      request: `Search your Threads for “${query}”?`,
+      request: `Search your Threads for “${approvalArgument(query)}”?`,
       approve: 'Search',
       deny: 'Don’t search',
     }),
@@ -124,7 +124,7 @@ function readThread(store: HistoryStore, agentName: string) {
       );
     },
     approval: ({ threadId }) => ({
-      request: `Read the Thread “${threadId}”?`,
+      request: `Read the Thread “${approvalArgument(threadId)}”?`,
       approve: 'Read it',
       deny: 'Don’t read it',
     }),

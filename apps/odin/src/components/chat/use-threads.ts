@@ -11,6 +11,30 @@ const attachment = Schema.Struct({
   size: Schema.Number,
   url: Schema.String,
 });
+const approval = Schema.Struct({
+  id: Schema.String,
+  toolCallId: Schema.String,
+  toolName: Schema.String,
+  request: Schema.String,
+  approve: Schema.String,
+  deny: Schema.String,
+  why: Schema.Union([
+    Schema.Struct({
+      source: Schema.Literal('policy'),
+      rule: Schema.Union([
+        Schema.Struct({ source: Schema.Literal('file'), rule: Schema.Number }),
+        Schema.Struct({ source: Schema.Literal('default'), row: Schema.String }),
+      ]),
+      raisedForUnreadableRule: Schema.Boolean,
+    }),
+    Schema.Struct({ source: Schema.Literal('judge'), reason: Schema.String }),
+  ]),
+  requestedAt: Schema.String,
+  afterReplies: Schema.Number,
+  state: Schema.Literals(['waiting', 'approved', 'declined', 'retired']),
+  answeredAt: Schema.optional(Schema.String),
+  waitedMs: Schema.optional(Schema.Number),
+});
 const exchange = {
   inputId: Schema.String,
   text: Schema.String,
@@ -30,6 +54,7 @@ const exchange = {
     'failed',
     'cut-off',
   ]),
+  approvals: Schema.optional(Schema.Array(approval)),
 };
 const decodeView = Schema.decodeUnknownSync(
   Schema.Struct({
@@ -140,6 +165,30 @@ export async function stopReply(threadId: string, runId: string) {
     }),
   );
 }
+const decodeAnswered = Schema.decodeUnknownSync(
+  Schema.Struct({
+    activeRun: Schema.NullOr(Schema.Struct({ runId: Schema.String, run: Schema.String })),
+  }),
+);
+/**
+ * Sends the owner's answer to an Approval (docs/thread-store.md, "Waiting for
+ * the owner"). Answers the live output to follow when the answer continues
+ * the Run, or null while the Run still waits on another Approval.
+ */
+export async function answerApproval(
+  threadId: string,
+  approvalId: string,
+  answer: 'approved' | 'declined',
+) {
+  const response = await checked(
+    await fetch('/api/chat/approval', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId, approvalId, answer }),
+    }),
+  );
+  return decodeAnswered(await response.json()).activeRun;
+}
 export function explanation(error: unknown) {
   return error instanceof Error ? error.message : 'Could not reach the server. Try again.';
 }
@@ -205,12 +254,17 @@ export function useThreads(selected?: string) {
 
 const connection = fetchServerSentEvents('/api/chat');
 
+/** The name of the chunk that ends the live output of a Run that waits for the owner. */
+const runWaitingNotice = 'odin.run-waiting';
+
 // Joining by live output isolates late chunks from a Thread the owner just
-// left. A Run that continued after a restart names a new live output, so the
-// view's `liveOutput`, never the Run id, is what to follow. Abort detaches
-// this reader, never the model request.
+// left. A Run that continued after a restart or an answer names a new live
+// output, so the view's `liveOutput`, never the Run id, is what to follow.
+// A live output that ends with the waiting notice is a Run that waits, not
+// one that failed: the page reads the view again and stops following.
+// Abort detaches this reader, never the model request.
 export function useLiveReply(liveOutput: string | undefined, refresh: () => void) {
-  const [live, setLive] = useState<{ id: string; text: string }>();
+  const [live, setLive] = useState<{ id: string; text: string; waiting?: boolean }>();
   useEffect(() => {
     if (!liveOutput) {
       return;
@@ -234,6 +288,11 @@ export function useLiveReply(liveOutput: string | undefined, refresh: () => void
             text += chunk.delta;
             setLive({ id, text });
           }
+          if (chunk.type === 'CUSTOM' && chunk.name === runWaitingNotice) {
+            setLive({ id, text, waiting: true });
+            refresh();
+            return;
+          }
         }
       } catch {
         // Re-read the durable outcome. A restart can have moved this Run to a new live output.
@@ -249,5 +308,6 @@ export function useLiveReply(liveOutput: string | undefined, refresh: () => void
       window.clearTimeout(timer);
     };
   }, [liveOutput, refresh]);
-  return live?.id === liveOutput ? live?.text : undefined;
+  const current = live?.id === liveOutput ? live : undefined;
+  return { text: current?.text, waiting: current?.waiting === true };
 }

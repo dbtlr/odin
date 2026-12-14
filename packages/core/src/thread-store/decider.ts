@@ -1,5 +1,6 @@
 import { Data, Result } from 'effect';
 import type { AttachmentRef } from '../attachments.ts';
+import { invisible } from '../invisible.ts';
 import type {
   AgentSection,
   ApprovalAnswer,
@@ -446,10 +447,6 @@ const reject = (rule: RejectionRule, message: string): Decision =>
 // Every character that ends a line: the breaks Unicode makes mandatory.
 const lineBreak = /[\r\n\v\f\u0085\p{Zl}\p{Zp}]/u;
 
-// Characters that show nothing by themselves: spaces, format characters such
-// as the zero-width space, and the Hangul fillers.
-const showsNothing = /[\s\p{Zs}\p{Cf}\u115F\u1160\u3164\uFFA0]/gu;
-
 /**
  * Whether `name`, already trimmed, is one line of 1 to 80 Unicode code points
  * with something to see in it: the rule for a Topic's name and for a Thread's
@@ -459,7 +456,7 @@ function isSingleLineName(name: string): boolean {
   return (
     Array.from(name).length <= 80 &&
     !lineBreak.test(name) &&
-    name.replaceAll(showsNothing, '') !== ''
+    name.replaceAll(invisible, '').trim() !== ''
   );
 }
 

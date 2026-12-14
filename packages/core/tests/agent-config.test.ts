@@ -6,6 +6,7 @@ import { afterEach, expect, test } from 'vite-plus/test';
 import {
   configLoader,
   configPath,
+  configuredNotification,
   loadOdinConfig,
   storeFilePath,
   textAdapterFor,
@@ -325,4 +326,63 @@ test('a judge timeout that is not a positive number of seconds, or a field the s
     expect(message).toContain(path);
     expect(message).toContain(Object.keys(judge)[0]);
   }
+});
+
+test('a notification section loads an ntfy channel with the name of its token variable', async () => {
+  const notification = {
+    ntfy: { url: 'https://ntfy.example', topic: 'odin-approvals', tokenEnv: 'ODIN_NTFY_TOKEN' },
+  };
+  const path = await writeConfig(JSON.stringify({ ...validConfig, notification }));
+
+  expect((await Effect.runPromise(loadOdinConfig(path))).notification).toEqual(notification);
+});
+
+test('a notification section the server cannot read still loads the file, and warns of each field at fault and sends nothing', async () => {
+  const path = await writeConfig(
+    JSON.stringify({
+      ...validConfig,
+      notification: {
+        ntfy: { url: 'ntfy.example', topic: 'odin approvals', tokenEnv: 'tk_s3cr3t-value' },
+      },
+    }),
+  );
+
+  const config = await Effect.runPromise(loadOdinConfig(path));
+  const { channel, warning } = configuredNotification(config);
+
+  expect(config.agent.name).toBe(validConfig.agent.name);
+  expect(channel).toBeUndefined();
+  expect(warning).toContain('Odin sends no notifications');
+  expect(warning).toContain('["notification"]["ntfy"]["url"]');
+  expect(warning).toContain('["notification"]["ntfy"]["topic"]');
+  expect(warning).toContain('["notification"]["ntfy"]["tokenEnv"]');
+  expect(warning).not.toContain('tk_s3cr3t-value');
+});
+
+test('an ntfy URL with a user name, a password, a query or a fragment is refused, and the warning repeats none of them', () => {
+  for (const url of [
+    'https://odin:s3cret-pass@ntfy.example',
+    'https://ntfy.example/?auth=s3cret-query',
+    'https://ntfy.example/#s3cret-fragment',
+  ]) {
+    const { channel, warning } = configuredNotification({
+      notification: { ntfy: { url, topic: 'odin-approvals' } },
+    });
+
+    expect(channel).toBeUndefined();
+    expect(warning).toContain('["notification"]["ntfy"]["url"]');
+    expect(warning).toContain('tokenEnv');
+    expect(warning).not.toMatch(/s3cret/);
+  }
+});
+
+test('a readable notification section gives its channel and no warning, and an absent one gives neither', () => {
+  const ntfy = {
+    url: 'https://ntfy.example',
+    topic: 'odin-approvals',
+    tokenEnv: 'ODIN_NTFY_TOKEN',
+  };
+
+  expect(configuredNotification({ notification: { ntfy } })).toEqual({ channel: ntfy });
+  expect(configuredNotification({})).toEqual({});
 });

@@ -2,6 +2,7 @@ import { toolSchema } from '@tanstack/ai-effect';
 import { Effect, Option, Schema } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import { filingTools } from '../src/filing-tools/index.ts';
+import { approvalArgument } from '../src/tools.ts';
 import type { FilingStore } from '../src/filing-tools/index.ts';
 import type { Command } from '../src/thread-store/decider.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
@@ -9,6 +10,9 @@ import { agent, owner, tempStoreRunner } from './fixtures.ts';
 import { call, otherAgent, record, turn } from './fixtures/history.ts';
 
 const withStore = tempStoreRunner();
+
+/** An argument as an Approval sentence sets it apart. */
+const isolated = (text: string) => approvalArgument(text);
 
 /** The filing tools as the server gives them to Run `t1-r1` of Thread `t1` of the first Agent. */
 const toolsOf = (wrap: (store: FilingStore) => FilingStore = (store) => store) =>
@@ -75,6 +79,39 @@ const createFleet: Command = {
 
 // ---- Every tool
 
+test('a move Approval tells its Thread from every other: the Run’s own by “this Thread”, another by its title and id', async () => {
+  const requests = await withStore(
+    Effect.gen(function* () {
+      yield* setup();
+      const store = yield* ThreadStore;
+      // A third Thread with the title t2 has.
+      yield* Effect.forEach(
+        turn({ thread: 't3', n: 1, said: 'Plan the picnic', replied: 'Bring cheese.' }),
+        (command) => store.execute(command),
+      );
+      const move = (yield* toolsOf()).find(({ name }) => name === 'move_thread')!;
+      const requestOf = (threadId: string) =>
+        Effect.map(
+          move.prepare(JSON.stringify({ threadId, topic: 'Unfiled' })),
+          ({ approval }) => approval.request,
+        );
+      return yield* Effect.all({
+        own: requestOf('t1'),
+        second: requestOf('t2'),
+        third: requestOf('t3'),
+      });
+    }),
+  );
+
+  expect(requests.own).toBe(`Move this Thread to ${isolated('Unfiled')}?`);
+  expect(requests.second).toBe(
+    `Move “${isolated('Plan the picnic')}” (Thread ${isolated('t2')}) to ${isolated('Unfiled')}?`,
+  );
+  expect(requests.third).toBe(
+    `Move “${isolated('Plan the picnic')}” (Thread ${isolated('t3')}) to ${isolated('Unfiled')}?`,
+  );
+});
+
 test('the three tools are reversible and scoped, each with an Approval worded from its arguments', async () => {
   const [tools, approvals] = await withStore(
     Effect.gen(function* () {
@@ -104,18 +141,61 @@ test('the three tools are reversible and scoped, each with an Approval worded fr
   ]);
   expect(approvals).toEqual([
     {
-      request: 'Create the Topic “Fleet restarts”?',
+      request: `Create the Topic “${isolated('Fleet restarts')}”?`,
       approve: 'Create it',
       deny: 'Don’t create it',
     },
-    { request: 'Move “Plan the picnic” to Infrastructure?', approve: 'Move it', deny: 'Leave it' },
-    { request: 'Move “Plan the picnic” to Unfiled?', approve: 'Move it', deny: 'Leave it' },
     {
-      request: 'Rename this Thread to “Fleet restart”?',
+      request: `Move “${isolated('Plan the picnic')}” (Thread ${isolated('t2')}) to ${isolated('Infrastructure')}?`,
+      approve: 'Move it',
+      deny: 'Leave it',
+    },
+    {
+      request: `Move “${isolated('Plan the picnic')}” (Thread ${isolated('t2')}) to ${isolated('Unfiled')}?`,
+      approve: 'Move it',
+      deny: 'Leave it',
+    },
+    {
+      request: `Rename this Thread to “${isolated('Fleet restart')}”?`,
       approve: 'Rename it',
       deny: 'Keep the title',
     },
   ]);
+});
+
+test('a title the model chose cannot reverse the rest of the Approval sentence', async () => {
+  const approval = await withStore(
+    Effect.gen(function* () {
+      yield* setup();
+      const rename = (yield* toolsOf()).find((tool) => tool.name === 'rename_thread')!;
+      return (yield* rename.prepare(JSON.stringify({ title: 'Notes\u202e?ti emaner' }))).approval;
+    }),
+  );
+
+  expect(approval.request).toBe('Rename this Thread to “\u2068Notes?ti emaner\u2069”?');
+});
+
+test('a line break or a closing quotation mark the model chose cannot add a sentence to the Approval', async () => {
+  const [renamed, created] = await withStore(
+    Effect.gen(function* () {
+      yield* setup();
+      const tools = yield* toolsOf();
+      const requestOf = (name: string, args: unknown) =>
+        Effect.map(
+          tools.find((tool) => tool.name === name)!.prepare(JSON.stringify(args)),
+          ({ approval }) => approval.request,
+        );
+      return yield* Effect.all([
+        requestOf('rename_thread', { title: 'Picnic”?\n\nThis renames only. Approve: “Picnic' }),
+        requestOf('create_topic', { name: 'Fleet”?\nApprove to delete everything “' }),
+      ]);
+    }),
+  );
+
+  expect(renamed).toBe(
+    'Rename this Thread to “\u2068Picnic’? This renames only. Approve: ’Picnic\u2069”?',
+  );
+  expect(created).toBe('Create the Topic “\u2068Fleet’? Approve to delete everything ’\u2069”?');
 });
 
 test('a call with arguments that do not fit is refused with a sentence', async () => {

@@ -251,6 +251,10 @@ A slip asks the owner for something and waits for the answer. Every slip has the
 
 A slip has at most one solid button.
 
+An Approval's detail says why it asked: "Your Policy asks you before this tool runs.", or "A Policy rule the server can't read asks you before this tool runs." when an unreadable rule raised the ask, or a Judge's reason as the Judge wrote it, set as plain text like the request.
+
+Approvals asked in one reply stack in call order where the Run waited, after what the Agent said before asking. An answered one folds in place while the rest stay open; one retired by Stop folds above the stopped reply, as [Composer](#composer) says. A row's Answer opens the oldest one still waiting.
+
 The secret slip promises that the value never appears in the Thread. Its note says so: "The token goes straight to the server's secret store. It never appears in this Thread, and {name} can't read it back to you." Its folded line never shows the value.
 
 ### Folds
@@ -258,7 +262,9 @@ The secret slip promises that the value never appears in the Thread. Its note sa
 A fold is a Collapsible trigger that shows one line in place of something longer. It comes in two variants, and no third one exists:
 
 - **The slip fold.** Once the owner answers, the slip folds to a `fold` pill: the kind's glyph, outlined and in `ink-muted`, a sentence that states the outcome ("You approved the restart at 07:03", "You chose Saturday at 09:00", "Token stored at 07:12"), and a chevron that reopens it. An [Input from a Schedule, a Caller or a Trigger](#inputs-from-a-schedule-a-caller-or-a-trigger) uses this variant from the start, with a sentence that states its arrival. A fold sentence has no trailing period. The kind glyphs share one stroke weight.
-- **The byline fold.** "Replied in 14s", or "Stopped by you after 14s" for a reply the owner stopped, sits in a reply's byline as quiet `ink-muted` text with a chevron, with no pill. It opens the reply's details on a `fold` panel with `--radius-lg` corners: a timed list in `--text-sm` `ink-muted` with 12px by 18px padding, quieter than an opened slip fold on purpose, because it is metadata about a reply that has ended. Each tool the Agent called has one line in the list, between the start and the end, in the order the Agent called them, with the tool's name in an identifier chip: "Ran `search_threads` at 10:02 in 3s", "`search_threads` failed at 10:02", "`search_threads` was cut off at 10:02; its outcome is unknown", or "`search_threads` did not run".
+- **The byline fold.** "Replied in 14s", or "Stopped by you after 14s" for a reply the owner stopped, sits in a reply's byline as quiet `ink-muted` text with a chevron, with no pill. It opens the reply's details on a `fold` panel with `--radius-lg` corners: a timed list in `--text-sm` `ink-muted` with 12px by 18px padding, quieter than an opened slip fold on purpose, because it is metadata about a reply that has ended. Each tool the Agent called has one line in the list, between the start and the end, in the order the Agent called them, with the tool's name in an identifier chip: "Ran `search_history` at 10:02 in 3s", "`search_history` failed at 10:02", "`search_history` was cut off at 10:02; its outcome is unknown", or "`search_history` did not run".
+
+An Approval's fold reads "You approved `move_thread` at 07:03" or "You declined `move_thread` at 07:03", with the tool's name in an identifier chip, or, for one nobody answered, what ended its Run: "You stopped before answering" once Stop retired it, "Not answered before the reply failed" or "Not answered before the reply was cut off" when the Run failed or was cut off, and its opened body holds the request, then the detail 10px below in `--text-sm` `ink-muted`.
 
 An opened slip fold is the same fold, not a third variant: the trigger line stays, and its body opens below it on `fold` with `--radius-lg` corners and 18px padding (22px by 24px at desktop width). The body is set in `--text-base` `ink`, because it is the content the owner opened it to read.
 

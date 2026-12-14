@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { Data, Effect, Schema } from 'effect';
+import { Data, Effect, Result, Schema } from 'effect';
 
 /** The config file read when `ODIN_CONFIG` is not set, relative to the working directory. */
 export const defaultConfigFile = 'odin.config.json';
@@ -79,6 +79,72 @@ export type StoreConfig = typeof StoreConfig.Type;
 /** The Thread store file used when `store.file` is not set, relative to the working directory. */
 export const defaultStoreFile = 'odin.db';
 
+// ntfy's own rule for a topic name.
+const isNtfyTopic = Schema.makeFilter<string>(
+  (value) =>
+    /^[-_A-Za-z0-9]{1,64}$/.test(value) ||
+    'Expected an ntfy topic: 1 to 64 letters, digits, hyphens, and underscores',
+);
+
+// An ntfy server's address carries no secret: a user name, a password or
+// ntfy's `?auth=` query would be written to the log with each failed send.
+const isPlainHttpUrl = Schema.makeFilter<string>((value) => {
+  const url = URL.parse(value);
+  return (
+    (url !== null &&
+      ['http:', 'https:'].includes(url.protocol) &&
+      url.username === '' &&
+      url.password === '' &&
+      url.search === '' &&
+      url.hash === '') ||
+    'Expected an http or https URL with no user name, password, query or fragment. Put an access token in the variable that tokenEnv names'
+  );
+});
+
+/** An ntfy server and topic, and the variable that holds its access token when it needs one. */
+export const NtfyChannel = Schema.Struct({
+  url: Schema.String.check(isPlainHttpUrl),
+  topic: Schema.String.check(isNtfyTopic),
+  tokenEnv: Schema.optionalKey(Schema.String.check(isEnvVarName)),
+});
+export type NtfyChannel = typeof NtfyChannel.Type;
+
+/** Where Odin tells the owner that an Approval waits. See docs/configuration.md, "Notifications". */
+export const NotificationConfig = Schema.Struct({ ntfy: NtfyChannel });
+export type NotificationConfig = typeof NotificationConfig.Type;
+
+const decodeNotification = Schema.decodeUnknownResult(
+  Schema.Struct({ notification: NotificationConfig }),
+  { onExcessProperty: 'error', errors: 'all' },
+);
+
+/** The notification section as the server reads it: a channel, a warning, or neither. */
+export interface NotificationSection {
+  readonly channel?: NtfyChannel;
+  readonly warning?: string;
+}
+
+/**
+ * The file's notification section, read: its ntfy channel, or, for a section
+ * the server cannot read, a warning that names each field at fault and what to
+ * fix, and no channel. A bad section never fails the file, because
+ * notifications are not core: Odin then sends none. An absent section gives
+ * neither.
+ */
+export function configuredNotification(
+  config: Pick<OdinConfig, 'notification'>,
+): NotificationSection {
+  if (config.notification === undefined) {
+    return {};
+  }
+  const read = decodeNotification({ notification: config.notification });
+  return Result.isSuccess(read)
+    ? { channel: read.success.notification.ntfy }
+    : {
+        warning: `The notification section cannot be read, so Odin sends no notifications until it is fixed:\n${read.failure.message}`,
+      };
+}
+
 // The Judge (docs/configuration.md, "The Judge"): which configured provider
 // and model reviews the calls the Policy marks review, and how long one
 // review may take.
@@ -126,6 +192,12 @@ export const OdinConfig = Schema.Struct({
    * read warns and never fails the file (docs/configuration.md, "The Policy").
    */
   policy: Schema.optionalKey(Schema.Json),
+  /**
+   * Where Odin notifies the owner, read by `configuredNotification`. A section
+   * the server cannot read warns and never fails the file
+   * (docs/configuration.md, "Notifications").
+   */
+  notification: Schema.optionalKey(Schema.Json),
   /** The Judge's model and timeout. See docs/configuration.md, "The Judge". */
   judge: Schema.optionalKey(JudgeConfig),
 });

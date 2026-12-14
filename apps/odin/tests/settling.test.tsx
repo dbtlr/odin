@@ -239,6 +239,18 @@ test('Settle Thread is off with its reason while a Run runs, and posts nothing',
   expect(screen.getByRole('dialog')).toBeTruthy();
 });
 
+test('Settle Thread is off with its reason while a Run waits for the owner, and posts nothing', async () => {
+  const posts = serve([{ threadId: 'one', title: 'First question', status: 'waiting' }]);
+  const { user } = await openChat();
+  await user.click(await screen.findByRole('button', { name: 'Thread menu' }));
+  const settle = within(await menu()).getByRole('button', { name: 'Settle Thread' });
+  expect(settle.getAttribute('aria-disabled')).toBe('true');
+  const reason = document.getElementById(settle.getAttribute('aria-describedby') ?? '');
+  expect(reason?.textContent).toBe('You can settle it when the reply finishes');
+  await user.click(settle);
+  expect(posts).toEqual([]);
+});
+
 test('a refused settle keeps the menu open with the server sentence', async () => {
   const refusal = 'This Thread has a reply in progress. Settle it when the reply finishes.';
   serve(listed, { refuse: refusal });

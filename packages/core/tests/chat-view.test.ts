@@ -46,6 +46,7 @@ test('a Run that continued after a restart is timed from when it continued', () 
         step: 0,
         liveOutputId: 'o2',
         inForce,
+        cause: 'restart',
       }),
       at(5, '2026-12-12T11:30:14.000Z', {
         _tag: 'AssistantMessageRecorded',
@@ -140,5 +141,154 @@ test('a call the Policy refused is listed as not run, and its decision is not a 
   expect(view.transcript[0]).toMatchObject({
     status: 'thinking',
     toolCalls: [{ id: 'call-1', name: 'send_note', outcome: 'not-run', durationMs: null }],
+  });
+});
+
+/** A Run r1 on Thread t1 whose reply asked the owner about one call, up to the wait. */
+const askedRun: ReadonlyArray<StoredEvent> = [
+  at(1, '2026-12-12T11:00:00.000Z', { _tag: 'ThreadOpened', threadId: 't1', agentName: 'Odin' }),
+  at(2, '2026-12-12T11:00:00.000Z', {
+    _tag: 'InputReceived',
+    threadId: 't1',
+    inputId: 'i1',
+    principal: { kind: 'owner' },
+    input: { kind: 'chat', text: 'Send it.', attachments: [] },
+  }),
+  at(3, '2026-12-12T11:00:00.000Z', {
+    _tag: 'RunStarted',
+    threadId: 't1',
+    runId: 'r1',
+    inputId: 'i1',
+    inForce,
+  }),
+  at(4, '2026-12-12T11:00:02.000Z', {
+    _tag: 'AssistantMessageRecorded',
+    threadId: 't1',
+    runId: 'r1',
+    step: 1,
+    modelCallId: 'c1',
+    messageId: 'm1',
+    text: '',
+    toolCalls: [{ id: 'call-1', name: 'send_note', arguments: '{"note":"hi"}' }],
+  }),
+  at(5, '2026-12-12T11:00:03.000Z', {
+    _tag: 'ApprovalRequested',
+    threadId: 't1',
+    runId: 'r1',
+    approvalId: 'a1',
+    toolCallId: 'call-1',
+    toolName: 'send_note',
+    text: { request: 'Send the note “hi”?', approve: 'Send it', deny: 'Don’t send it' },
+    why: { source: 'policy', rule: { source: 'file', rule: 1 }, raisedForUnreadableRule: false },
+  }),
+  at(6, '2026-12-12T11:00:03.000Z', { _tag: 'RunWaiting', threadId: 't1', runId: 'r1' }),
+];
+
+const askedApproval = {
+  id: 'a1',
+  toolCallId: 'call-1',
+  toolName: 'send_note',
+  request: 'Send the note “hi”?',
+  approve: 'Send it',
+  deny: 'Don’t send it',
+  why: { source: 'policy', rule: { source: 'file', rule: 1 }, raisedForUnreadableRule: false },
+  requestedAt: '2026-12-12T11:00:03.000Z',
+};
+
+test('a waiting Run shows as waiting, with the Approval it waits on, in the list and the transcript', () => {
+  const view = chatViewOf(askedRun, 't1', [], new Map(), new Map());
+
+  expect(view.threads[0]?.latest).toMatchObject({
+    status: 'waiting',
+    liveOutput: 'r1',
+    approvals: [{ ...askedApproval, state: 'waiting' }],
+  });
+  expect(view.threads[0]?.latest.endedAt).toBeUndefined();
+  expect(view.transcript[0]).toMatchObject({
+    status: 'waiting',
+    approvals: [{ ...askedApproval, state: 'waiting' }],
+  });
+});
+
+test('an answer continues the Run with a new live output, and its Approval keeps the answer and when it came', () => {
+  const view = chatViewOf(
+    [
+      ...askedRun,
+      at(7, '2026-12-12T11:05:03.000Z', {
+        _tag: 'ApprovalAnswered',
+        threadId: 't1',
+        runId: 'r1',
+        step: 2,
+        approvalId: 'a1',
+        toolCallId: 'call-1',
+        answer: 'approved',
+        principal: { kind: 'owner' },
+        waitedMs: 300_000,
+      }),
+      at(8, '2026-12-12T11:05:03.000Z', {
+        _tag: 'RunContinued',
+        threadId: 't1',
+        runId: 'r1',
+        step: 2,
+        liveOutputId: 'o2',
+        inForce,
+        cause: 'answer',
+      }),
+    ],
+    't1',
+    [],
+    new Map(),
+    new Map(),
+  );
+
+  const entry = view.transcript[0];
+  expect(entry).toMatchObject({
+    status: 'thinking',
+    liveOutput: 'o2',
+    startedAt: '2026-12-12T11:00:00.000Z',
+    approvals: [
+      {
+        ...askedApproval,
+        state: 'approved',
+        answeredAt: '2026-12-12T11:05:03.000Z',
+        waitedMs: 300_000,
+      },
+    ],
+  });
+  // An answer is not a restart.
+  expect(entry?.restartedAt).toBeUndefined();
+});
+
+test('a waiting Run that the owner stops retires its Approval unanswered', () => {
+  const view = chatViewOf(
+    [
+      ...askedRun,
+      at(7, '2026-12-12T11:06:00.000Z', {
+        _tag: 'ToolCallEnded',
+        threadId: 't1',
+        runId: 'r1',
+        step: 2,
+        toolCallId: 'call-1',
+        outcome: 'not-run',
+        content: 'Retired.',
+        durationMs: null,
+      }),
+      at(8, '2026-12-12T11:06:00.000Z', {
+        _tag: 'RunStopped',
+        threadId: 't1',
+        runId: 'r1',
+        principal: { kind: 'owner' },
+      }),
+    ],
+    't1',
+    [],
+    new Map(),
+    new Map(),
+  );
+
+  expect(view.transcript[0]).toMatchObject({
+    status: 'stopped',
+    endedAt: '2026-12-12T11:06:00.000Z',
+    approvals: [{ ...askedApproval, state: 'retired' }],
   });
 });

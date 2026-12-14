@@ -248,4 +248,32 @@ export const threadStoreMigrations = Migrator.fromRecord({
       )
     `;
   }),
+
+  // A Run waits for the owner (ADR-0010). Each Approval is a projection row,
+  // and a Run's status can be waiting. No earlier event records an Approval,
+  // so the empty table is what a rebuild would give. A table that is already
+  // there is kept, so running the migration again changes nothing.
+  '0011_waiting_runs': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE TABLE IF NOT EXISTS approvals (
+        id TEXT PRIMARY KEY,
+        thread_id TEXT NOT NULL,
+        run_id TEXT NOT NULL,
+        tool_call_id TEXT NOT NULL,
+        tool_name TEXT NOT NULL,
+        request TEXT NOT NULL,
+        approve TEXT NOT NULL,
+        deny TEXT NOT NULL,
+        why TEXT NOT NULL,
+        requested_at TEXT NOT NULL,
+        sequence INTEGER NOT NULL,
+        state TEXT NOT NULL,
+        answered_by TEXT,
+        answered_at TEXT,
+        waited_ms INTEGER
+      )
+    `;
+    yield* sql`CREATE INDEX IF NOT EXISTS approvals_by_run ON approvals (run_id, tool_call_id)`;
+  }),
 });

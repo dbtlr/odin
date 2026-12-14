@@ -2,7 +2,7 @@ import { attachmentUrl } from '../attachments.ts';
 import type { AttachmentRef } from '../attachments.ts';
 import { cutOffTwiceReason, retryStoppedReason } from './decider.ts';
 import type { Filing, Topic } from './decider.ts';
-import type { InputContent, StoredEvent, ToolCallOutcome } from './events.ts';
+import type { ApprovalReason, InputContent, StoredEvent, ToolCallOutcome } from './events.ts';
 
 /** An Attachment as the chat page shows it, with the route that reads its bytes. */
 export interface ExchangeAttachment extends AttachmentRef {
@@ -20,8 +20,36 @@ export interface Exchange {
   readonly startedAt: string;
   readonly restartedAt?: string;
   readonly endedAt?: string;
-  readonly status: 'thinking' | 'replying' | 'completed' | 'stopped' | 'failed' | 'cut-off';
+  readonly status:
+    | 'thinking'
+    | 'replying'
+    | 'waiting'
+    | 'completed'
+    | 'stopped'
+    | 'failed'
+    | 'cut-off';
   readonly reason?: string;
+  /** The Approvals the Run asked for, in the order it asked. Absent when it asked for none. */
+  readonly approvals?: ReadonlyArray<ExchangeApproval>;
+}
+
+/**
+ * An Approval as the chat page shows it (docs/thread-store.md, "Waiting for
+ * the owner"): the call it is for, what the owner is asked, why, and where it
+ * stands. An answered Approval has when the answer came and how long it waited.
+ */
+export interface ExchangeApproval {
+  readonly id: string;
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly request: string;
+  readonly approve: string;
+  readonly deny: string;
+  readonly why: ApprovalReason;
+  readonly requestedAt: string;
+  readonly state: 'waiting' | 'approved' | 'declined' | 'retired';
+  readonly answeredAt?: string;
+  readonly waitedMs?: number;
 }
 export interface ThreadSummary extends Filing {
   readonly threadId: string;
@@ -94,6 +122,21 @@ export function chatViewOf(
     lines.set(id, { ...line, ...update });
     toolCalls.set(runId, lines);
   };
+  const approvals = new Map<string, Array<ExchangeApproval>>();
+  /** Replaces the Approvals of a Run that match `which` with `update` applied. */
+  const updateApprovals = (
+    runId: string,
+    which: (approval: ExchangeApproval) => boolean,
+    update: Partial<ExchangeApproval>,
+  ) => {
+    const asked = approvals.get(runId);
+    if (asked !== undefined) {
+      approvals.set(
+        runId,
+        asked.map((approval) => (which(approval) ? { ...approval, ...update } : approval)),
+      );
+    }
+  };
   const rows = new Map<string, ThreadSummary>();
   const selectedInputs = new Set<string>();
   for (const { event, recordedAt } of events) {
@@ -141,6 +184,34 @@ export function chatViewOf(
     if (event._tag === 'ToolCallDecided') {
       continue;
     }
+    if (event._tag === 'ApprovalRequested') {
+      approvals.set(runId, [
+        ...(approvals.get(runId) ?? []),
+        {
+          id: event.approvalId,
+          toolCallId: event.toolCallId,
+          toolName: event.toolName,
+          ...event.text,
+          why: event.why,
+          requestedAt: recordedAt,
+          state: 'waiting',
+        },
+      ]);
+    }
+    if (event._tag === 'ApprovalAnswered') {
+      updateApprovals(runId, ({ id }) => id === event.approvalId, {
+        state: event.answer,
+        answeredAt: recordedAt,
+        waitedMs: event.waitedMs,
+      });
+    }
+    if (
+      event._tag === 'RunCompleted' ||
+      event._tag === 'RunStopped' ||
+      event._tag === 'RunFailed'
+    ) {
+      updateApprovals(runId, ({ state }) => state === 'waiting', { state: 'retired' });
+    }
     if (event._tag === 'ToolCallEnded') {
       toolCallLine(runId, event.toolCallId, {
         endedAt: recordedAt,
@@ -150,7 +221,9 @@ export function chatViewOf(
       continue;
     }
     let latest: Exchange;
-    if (event._tag === 'RunStarted') {
+    if (event._tag === 'ApprovalRequested' || event._tag === 'ApprovalAnswered') {
+      latest = { ...exchanges.get(byRun.get(runId)!)!, approvals: approvals.get(runId) };
+    } else if (event._tag === 'RunStarted') {
       const { inputId } = event;
       byRun.set(runId, inputId);
       const first = exchanges.get(inputId);
@@ -162,6 +235,15 @@ export function chatViewOf(
         startedAt: recordedAt,
         status: 'thinking',
         restartedAt: first?.endedAt,
+      };
+    } else if (event._tag === 'RunWaiting') {
+      latest = { ...exchanges.get(byRun.get(runId)!)!, status: 'waiting' };
+    } else if (event._tag === 'RunContinued' && event.cause === 'answer') {
+      // The owner's answer continues the Run with a new live output.
+      latest = {
+        ...exchanges.get(byRun.get(runId)!)!,
+        liveOutput: event.liveOutputId,
+        status: 'thinking',
       };
     } else if (event._tag === 'RunContinued') {
       const run = exchanges.get(byRun.get(runId)!)!;
@@ -175,7 +257,8 @@ export function chatViewOf(
       };
     } else {
       const run = exchanges.get(byRun.get(runId)!)!;
-      const ended = { ...run, endedAt: recordedAt };
+      const asked = approvals.get(runId);
+      const ended = { ...run, endedAt: recordedAt, ...(asked && { approvals: asked }) };
       if (event._tag === 'RunFailed') {
         latest =
           event.reason === cutOffTwiceReason ||

@@ -160,7 +160,14 @@ export function Reply({ entry, identity, again, pending, liveText }: ReplyProps)
               Thinking
             </span>
           )}
-          {!active && (
+          {/* The Approval slip is later work; until then the byline says the Run waits. */}
+          {!active && entry.status === 'waiting' && (
+            <span className="by-status">
+              <Glyph entry={entry} />
+              Waiting for you
+            </span>
+          )}
+          {!active && entry.status !== 'waiting' && (
             <CollapsibleTrigger>
               {stopped ? 'Stopped by you after ' : 'Replied in '}
               {duration(entry)}
@@ -169,7 +176,7 @@ export function Reply({ entry, identity, again, pending, liveText }: ReplyProps)
             </CollapsibleTrigger>
           )}
         </div>
-        {!active && (
+        {!active && entry.status !== 'waiting' && (
           <CollapsiblePanel className="details">
             <Details entry={entry} identity={identity} />
           </CollapsiblePanel>

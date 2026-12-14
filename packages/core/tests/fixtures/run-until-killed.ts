@@ -7,17 +7,35 @@
 // - read-tool: the read tool lookup_word is running.
 // - write-tool: the consequential tool send_note is running.
 // - after-result: lookup_word returned, and the next Model call's partial reply is in flight.
+//
+// With a Policy that pins send_note to ask the owner (docs/thread-store.md,
+// "Waiting for the owner"):
+//
+// - asked: the reply asked about send_note and called lookup_word, which is
+//   running, so the Run is not yet waiting.
+// - parked: the Run waits for the owner's answer.
+// - answered: the owner approved send_note, and the call has not started.
+// - approved-running: the approved send_note is running.
+// - approved-result: send_note returned, and the next Model call's partial reply is in flight.
 import { EventType } from '@tanstack/ai';
 import type { StreamChunk } from '@tanstack/ai';
-import { Effect, Stream } from 'effect';
+import { Effect, Option, Stream } from 'effect';
 import { startRun } from '../../src/run.ts';
 import { threadModelMessages } from '../../src/thread-store/model-messages.ts';
+import { answerApproval } from '../../src/thread-store/approvals.ts';
 import { recordRun } from '../../src/thread-store/record-run.ts';
 import { ThreadStore, threadStoreLayer } from '../../src/thread-store/store.ts';
 import { toolRegistry } from '../../src/tools.ts';
 import { scriptedCompletions } from './chat-completions.ts';
-import { agent, modelSelection, openTurn } from './store-commands.ts';
-import { allowConsequential, lookupWord, sendNote, toolCallIds } from './test-tools.ts';
+import type { ScriptedReply } from './chat-completions.ts';
+import { agent, inForce, modelSelection, openTurn, owner } from './store-commands.ts';
+import {
+  allowConsequential,
+  asksForNotes,
+  lookupWord,
+  sendNote,
+  toolCallIds,
+} from './test-tools.ts';
 
 const [file, point = 'reply'] = process.argv.slice(2);
 if (file === undefined) {
@@ -66,10 +84,139 @@ function scenario() {
   }
 }
 
+const hang = streaming.pipe(Effect.andThen(Effect.never));
+
+/** send_note's work when it returns at once. */
+const sent = () => Effect.succeed({ sent: true });
+
+/**
+ * The Run of an Approval point: the tools and the model's script of the turn
+ * that asks, and, for a point after the answer, the tools and script of the
+ * continuation.
+ */
+function approvalScenario() {
+  const ask = { toolCalls: [{ id: 'call-1', name: 'send_note', arguments: '{"note":"hi"}' }] };
+  switch (point) {
+    case 'asked':
+      return {
+        tools: [sendNote(sent), lookupWord(() => hang)],
+        replies: [
+          {
+            toolCalls: [
+              ...ask.toolCalls,
+              { id: 'call-2', name: 'lookup_word', arguments: '{"word":"Run"}' },
+            ],
+          },
+        ],
+      };
+    case 'parked':
+      return { tools: [sendNote(sent)], replies: [ask], parked: hang };
+    case 'answered':
+      return { tools: [sendNote(sent)], replies: [ask], answered: hang };
+    case 'approved-running':
+      return {
+        tools: [sendNote(() => hang)],
+        replies: [ask],
+        continuation: { replies: [], reached: () => false },
+      };
+    case 'approved-result':
+      return {
+        tools: [sendNote(sent)],
+        replies: [ask],
+        continuation: {
+          replies: [{ text: 'Sent', hang: true }],
+          reached: (chunk: StreamChunk) => chunk.type === EventType.TEXT_MESSAGE_CONTENT,
+        },
+      };
+    default:
+      return undefined;
+  }
+}
+
+/** Records Run r1 through the tool loop from `step`, the model answering `replies`. */
+function loop({
+  tools,
+  replies,
+  step = 1,
+  policy,
+  newToolCallId,
+}: {
+  readonly tools: ReturnType<typeof toolRegistry>;
+  readonly replies: ReadonlyArray<ScriptedReply>;
+  readonly step?: number;
+  readonly policy: typeof allowConsequential;
+  readonly newToolCallId?: () => string;
+}) {
+  const model = scriptedCompletions(replies);
+  return recordRun({
+    runId: 'r1',
+    threadId: 't1',
+    step,
+    model: modelSelection,
+    tools,
+    policy,
+    newToolCallId,
+    newApprovalId: () => 'approval-1',
+    chunks: (wrapFetch) =>
+      Stream.unwrap(
+        Effect.map(threadModelMessages('t1'), (messages) =>
+          startRun({
+            agent,
+            adapter: model.adapter,
+            messages,
+            threadId: 't1',
+            runId: 'r1',
+            tools,
+            wrapFetch: model.wrapFetch(wrapFetch),
+          }),
+        ),
+      ),
+  });
+}
+
+/** Runs an Approval point's scenario until it reaches the point. */
+const approvalProgram = (run: NonNullable<ReturnType<typeof approvalScenario>>) =>
+  Effect.gen(function* () {
+    const tools = toolRegistry(run.tools);
+    yield* Stream.runDrain(
+      loop({ tools, replies: run.replies, policy: asksForNotes, newToolCallId: toolCallIds() }),
+    );
+    if (run.parked !== undefined) {
+      return yield* run.parked;
+    }
+    const continued = yield* answerApproval({
+      approvalId: 'approval-1',
+      answer: 'approved',
+      principal: owner,
+      inForce,
+      newLiveOutputId: () => 'o2',
+    });
+    if (run.answered !== undefined) {
+      return yield* run.answered;
+    }
+    const { continuation } = run;
+    if (continuation === undefined) {
+      return;
+    }
+    yield* loop({
+      tools,
+      replies: continuation.replies,
+      step: Option.getOrThrow(continued).step + 1,
+      policy: asksForNotes,
+    }).pipe(
+      Stream.tap((chunk) => (continuation.reached(chunk) ? streaming : Effect.void)),
+      Stream.runDrain,
+    );
+  });
+
 const program = Effect.gen(function* () {
   const store = yield* ThreadStore;
   yield* store.execute({ _tag: 'ConfigureAgent', agent });
   yield* store.executeAll(openTurn);
+  const asking = approvalScenario();
+  if (asking !== undefined) {
+    return yield* approvalProgram(asking);
+  }
   const run = scenario();
   if (run === undefined) {
     return yield* recordRun({

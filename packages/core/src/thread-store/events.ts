@@ -172,9 +172,21 @@ export const RunStarted = Schema.TaggedStruct('RunStarted', {
   inForce: Schema.NullOr(RunInForce),
 });
 
+const runContinuedV1 = Schema.TaggedStruct('RunContinued', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  step: Schema.Number,
+  liveOutputId: Schema.String,
+  inForce: RunInForce,
+});
+
 /**
- * A Run that a restart cut off continues under its own id from `step`, its
- * last recorded step (0 when it has none), with a new live output (ADR-0009).
+ * A Run continues under its own id from `step`, its last recorded step (0
+ * when it has none), with a new live output (ADR-0009, ADR-0010): after a
+ * restart cut it off, or after the owner answered every Approval it waited
+ * on. Only a continuation after a restart counts toward the bound of two
+ * attempts per step. A Run continued before version 2 continued after a
+ * restart.
  */
 export const RunContinued = Schema.TaggedStruct('RunContinued', {
   threadId: Schema.String,
@@ -182,6 +194,7 @@ export const RunContinued = Schema.TaggedStruct('RunContinued', {
   step: Schema.Number,
   liveOutputId: Schema.String,
   inForce: RunInForce,
+  cause: Schema.Literals(['restart', 'answer']),
 });
 
 const assistantMessageV1 = Schema.TaggedStruct('AssistantMessageRecorded', {
@@ -383,6 +396,68 @@ export const ToolCallEnded = Schema.TaggedStruct('ToolCallEnded', {
   durationMs: Schema.NullOr(Schema.Number),
 });
 
+/** What the owner is asked about a tool call: the request sentence and the labels of its two buttons. */
+export const ApprovalText = Schema.Struct({
+  request: Schema.String,
+  approve: Schema.String,
+  deny: Schema.String,
+});
+export type ApprovalText = typeof ApprovalText.Type;
+
+/**
+ * Why a tool call waits for the owner: the Policy's rule gave ask, or the
+ * Judge raised a reviewed call to an ask with a reason (ADR-0003).
+ */
+export const ApprovalReason = Schema.Union([
+  Schema.Struct({
+    source: Schema.Literal('policy'),
+    rule: PolicyRuleRef,
+    raisedForUnreadableRule: Schema.Boolean,
+  }),
+  Schema.Struct({ source: Schema.Literal('judge'), reason: Schema.String }),
+]);
+export type ApprovalReason = typeof ApprovalReason.Type;
+
+/**
+ * An Approval the owner is asked for one tool call (ADR-0010): the text the
+ * tool's definition wrote from the call's real arguments, and why it asked.
+ * It is not a step of the Run.
+ */
+export const ApprovalRequested = Schema.TaggedStruct('ApprovalRequested', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  approvalId: Schema.String,
+  toolCallId: Schema.String,
+  toolName: Schema.String,
+  text: ApprovalText,
+  why: ApprovalReason,
+});
+
+/** The Run waits for the owner's answer to its unanswered Approvals. It has not ended. */
+export const RunWaiting = Schema.TaggedStruct('RunWaiting', {
+  threadId: Schema.String,
+  runId: Schema.String,
+});
+
+/** The owner's answer to an Approval. */
+export const ApprovalAnswer = Schema.Literals(['approved', 'declined']);
+export type ApprovalAnswer = typeof ApprovalAnswer.Type;
+
+/**
+ * The answer to an Approval, recorded as a step of its Run: who answered,
+ * and how long the Approval waited, in milliseconds.
+ */
+export const ApprovalAnswered = Schema.TaggedStruct('ApprovalAnswered', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  step: Schema.Number,
+  approvalId: Schema.String,
+  toolCallId: Schema.String,
+  answer: ApprovalAnswer,
+  principal: Principal,
+  waitedMs: Schema.Number,
+});
+
 export const RunCompleted = Schema.TaggedStruct('RunCompleted', {
   threadId: Schema.String,
   runId: Schema.String,
@@ -425,6 +500,9 @@ export const OdinEvent = Schema.Union([
   RunCompleted,
   RunStopped,
   RunFailed,
+  ApprovalRequested,
+  RunWaiting,
+  ApprovalAnswered,
 ]);
 export type OdinEvent = typeof OdinEvent.Type;
 export type OdinEventType = OdinEvent['_tag'];
@@ -444,7 +522,7 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   ThreadOpened: 1,
   InputReceived: 2,
   RunStarted: 2,
-  RunContinued: 1,
+  RunContinued: 2,
   AssistantMessageRecorded: 3,
   PolicyTableRecorded: 1,
   ToolCallDecided: 1,
@@ -453,6 +531,9 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   RunCompleted: 1,
   RunStopped: 1,
   RunFailed: 1,
+  ApprovalRequested: 1,
+  RunWaiting: 1,
+  ApprovalAnswered: 1,
 };
 
 /** The stream of the Policy's tables: the Odin server has one Policy. */
@@ -499,6 +580,7 @@ const decodeAssistantMessageV2 = Schema.decodeUnknownEffect(
   Schema.fromJsonString(assistantMessageV2),
 );
 const decodeToolCallEndedV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(toolCallEndedV1));
+const decodeRunContinuedV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(runContinuedV1));
 const decodeCurrent = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinEvent));
 
 /**
@@ -562,6 +644,13 @@ export function decodeStoredEvent({
   if (type === 'ToolCallEnded' && version === 1) {
     // Version 1 has every outcome but refused, so it reads as it was written.
     return decodeToolCallEndedV1(payload).pipe(Effect.mapError(() => invalid));
+  }
+  if (type === 'RunContinued' && version === 1) {
+    // Version 1 was recorded before a Run could wait, so a restart continued it.
+    return decodeRunContinuedV1(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, cause: 'restart' })),
+    );
   }
   if (!isOdinEventType(type) || currentEventVersion[type] !== version) {
     return Effect.fail(

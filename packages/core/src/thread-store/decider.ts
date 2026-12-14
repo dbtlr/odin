@@ -2,6 +2,9 @@ import { Data, Result } from 'effect';
 import type { AttachmentRef } from '../attachments.ts';
 import type {
   AgentSection,
+  ApprovalAnswer,
+  ApprovalReason,
+  ApprovalText,
   OdinEvent,
   PolicyOutcome,
   PolicyRuleRef,
@@ -66,7 +69,37 @@ export interface HeldContent {
   readonly size: number;
 }
 
-export type RunStatus = 'running' | 'completed' | 'stopped' | 'failed';
+/**
+ * Where a Run stands. `running` and `waiting` have not ended: a waiting Run
+ * waits for the owner's answer to its Approvals and holds no process (ADR-0010).
+ */
+export type RunStatus = 'running' | 'waiting' | 'completed' | 'stopped' | 'failed';
+
+/** Whether a Run with `status` has not ended, so its Thread takes no new Run and cannot be settled. */
+export const runInProgress = (status: RunStatus): boolean =>
+  status === 'running' || status === 'waiting';
+
+/** Where an Approval stands: waiting for the owner, answered, or retired unanswered when its Run ended. */
+export type ApprovalState =
+  | { readonly kind: 'waiting' }
+  | {
+      readonly kind: 'answered';
+      readonly answer: ApprovalAnswer;
+      /** When the owner answered, as an ISO time. */
+      readonly answeredAt: string;
+      readonly waitedMs: number;
+    }
+  | { readonly kind: 'retired' };
+
+/** One Approval of a Run, for one of its tool calls. */
+export interface ApprovalRecord {
+  readonly id: string;
+  readonly runId: string;
+  readonly toolCallId: string;
+  /** When the Approval was requested, as an ISO time. */
+  readonly requestedAt: string;
+  readonly state: ApprovalState;
+}
 
 export interface RunRecord {
   readonly id: string;
@@ -98,12 +131,15 @@ export interface ToolCallRecord {
   readonly decision: PolicyOutcome | null;
   readonly started: boolean;
   readonly ended: boolean;
+  /** The Approval the owner was asked for the call, if any. */
+  readonly approval: ApprovalRecord | null;
 }
 
 /**
  * The records a command is decided against. The store loads the ones the
- * command names; for Start Run and Settle Thread, `runs` also holds the Thread's running Run, and
- * for Recover Run, every Run of the recovered Run's Input.
+ * command names; for Start Run and Settle Thread, `runs` also holds the
+ * Thread's Run that is running or waiting, for Recover Run, every Run of the
+ * recovered Run's Input, and for Answer Approval, the Run of the Approval.
  */
 export interface DecisionState {
   readonly topics: ReadonlyArray<Topic>;
@@ -275,6 +311,28 @@ export type Command =
       readonly liveOutputId: string;
       /** What is in force when the Run continues. */
       readonly inForce: RunInForce;
+    }
+  | {
+      readonly _tag: 'RequestApproval';
+      readonly runId: string;
+      readonly toolCallId: string;
+      readonly approvalId: string;
+      /** What the tool's definition wrote from the call's arguments. */
+      readonly text: ApprovalText;
+      readonly why: ApprovalReason;
+    }
+  | { readonly _tag: 'WaitForOwner'; readonly runId: string }
+  | {
+      readonly _tag: 'AnswerApproval';
+      readonly approvalId: string;
+      readonly answer: ApprovalAnswer;
+      readonly principal: Principal;
+      /** When the answer arrived, as an ISO time: the wait is measured to it. */
+      readonly answeredAt: string;
+      /** The new live output the Run streams to when this answer continues it. */
+      readonly liveOutputId: string;
+      /** What is in force when the Run continues. */
+      readonly inForce: RunInForce;
     };
 
 /** Why Recover Run fails a Run that restarts cut off twice at the same step (docs/thread-store.md, Recovery at boot). */
@@ -304,6 +362,18 @@ export const toolCallCutOff = {
 export const toolCallNotRun =
   'This tool call did not run, because its Run ended before it started.';
 
+/** What the model is sent for a tool call whose Approval the owner never answered because they stopped the Run. */
+export const toolCallRetired =
+  'The owner stopped the Run before answering the Approval for this tool call, so Odin did not run it.';
+
+/** Why Start Run and Settle Thread are refused while the Thread has a Run waiting for the owner. */
+export const threadWaiting = {
+  startRun: (threadId: string, runId: string) =>
+    `Thread ${threadId} has Run ${runId} waiting for your answer to an Approval. Answer it or stop the Run before sending another message.`,
+  settle:
+    'This Thread is waiting for your answer to an Approval. Answer it or stop the Run before you settle it.',
+} as const;
+
 /** The rule a rejected command broke. */
 export type RejectionRule =
   | 'InvalidTopic'
@@ -329,7 +399,13 @@ export type RejectionRule =
   | 'ToolCallNotOpen'
   | 'ToolCallNotAllowed'
   | 'ToolCallNotRefusable'
-  | 'PolicyTableNotRecorded';
+  | 'PolicyTableNotRecorded'
+  | 'ToolCallNotAsked'
+  | 'NothingToWaitFor'
+  | 'ApprovalNotFound'
+  | 'ApprovalAnswered'
+  | 'RunNotWaiting'
+  | 'RunWaitingForOwner';
 
 /** A command the store refused. `message` says which rule it broke. */
 export class CommandRejected extends Data.TaggedError('CommandRejected')<{
@@ -460,10 +536,13 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (state.filing.settledAt !== null) {
         return accept();
       }
-      const running = [...state.runs.values()].some(
-        (run) => run.threadId === threadId && run.status === 'running',
+      const inProgress = [...state.runs.values()].find(
+        (run) => run.threadId === threadId && runInProgress(run.status),
       );
-      return running
+      if (inProgress?.status === 'waiting') {
+        return reject('ThreadRunning', threadWaiting.settle);
+      }
+      return inProgress
         ? reject(
             'ThreadRunning',
             'This Thread has a reply in progress. Settle it when the reply finishes.',
@@ -584,8 +663,11 @@ export function decide(state: DecisionState, command: Command): Decision {
         return reject('ThreadSettled', 'This Thread is settled. Return it before starting a Run.');
       }
       const busy = [...state.runs.values()].find(
-        (run) => run.threadId === command.threadId && run.status === 'running',
+        (run) => run.threadId === command.threadId && runInProgress(run.status),
       );
+      if (busy?.status === 'waiting') {
+        return reject('ThreadBusy', threadWaiting.startRun(command.threadId, busy.id));
+      }
       if (busy !== undefined) {
         return reject(
           'ThreadBusy',
@@ -608,16 +690,23 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (run === undefined) {
         return reject('RunNotFound', `No Run has the id ${command.runId}.`);
       }
-      if (run.status !== 'running') {
+      // Only Stop Run ends a Run that waits for the owner (ADR-0010).
+      if (run.status === 'waiting' && command._tag !== 'StopRun') {
+        return reject(
+          'RunWaitingForOwner',
+          `Run ${command.runId} is waiting for the owner's answer.`,
+        );
+      }
+      if (!runInProgress(run.status)) {
         return reject('RunEnded', `Run ${command.runId} has already ${run.status}.`);
       }
       // A Run that ends early leaves no tool call without a result, so its
       // Thread's next Context has a result for every call (ADR-0009).
       const closed =
         command._tag === 'StopRun'
-          ? closeOpenToolCalls(run, state.toolCalls, toolCallCutOff.stop)
+          ? closeOpenToolCalls(run, state.toolCalls, 'stop')
           : command._tag === 'FailRun'
-            ? closeOpenToolCalls(run, state.toolCalls, toolCallCutOff.failure)
+            ? closeOpenToolCalls(run, state.toolCalls, 'failure')
             : [];
       return accept(...closed, runEvent(run, command));
     }
@@ -653,11 +742,16 @@ export function decide(state: DecisionState, command: Command): Decision {
         return decideToolCall(state, call, threadId, command);
       }
       // Only the Policy lets a call start (ADR-0003), and only a call it did
-      // not allow can be refused.
-      if (command._tag === 'StartToolCall' && call.decision !== 'allow') {
+      // not allow can be refused. An approval lets a call the Policy asked
+      // about start, and never one the Policy has since denied.
+      if (
+        command._tag === 'StartToolCall' &&
+        call.decision !== 'allow' &&
+        !(approved(call) && call.decision !== 'deny')
+      ) {
         return reject(
           'ToolCallNotAllowed',
-          `Tool call ${command.toolCallId} cannot start: the Policy has not allowed it.`,
+          `Tool call ${command.toolCallId} cannot start: neither the Policy nor the owner has allowed it.`,
         );
       }
       if (
@@ -707,7 +801,7 @@ export function decide(state: DecisionState, command: Command): Decision {
         return accept({ _tag: 'RunCompleted', threadId, runId: run.id });
       }
       if (continuedAt(run, state.runs) === run.lastStep) {
-        return accept(...closeOpenToolCalls(run, state.toolCalls, toolCallCutOff.restart), {
+        return accept(...closeOpenToolCalls(run, state.toolCalls, 'restart'), {
           _tag: 'RunFailed',
           threadId,
           runId: run.id,
@@ -719,7 +813,7 @@ export function decide(state: DecisionState, command: Command): Decision {
       const cutOff = closeOpenToolCalls(
         run,
         state.toolCalls.filter((call) => call.started && call.toolClass !== 'read'),
-        toolCallCutOff.restart,
+        'restart',
       );
       return accept(...cutOff, {
         _tag: 'RunContinued',
@@ -728,8 +822,15 @@ export function decide(state: DecisionState, command: Command): Decision {
         step: run.lastStep + cutOff.length,
         liveOutputId: command.liveOutputId,
         inForce: command.inForce,
+        cause: 'restart',
       });
     }
+    case 'RequestApproval':
+      return requestApproval(state, command);
+    case 'WaitForOwner':
+      return waitForOwner(state, command);
+    case 'AnswerApproval':
+      return answerApproval(state, command);
     default: {
       const _exhaustive: never = command;
       return _exhaustive;
@@ -744,7 +845,11 @@ function decideToolCall(
   threadId: string,
   command: Extract<Command, { _tag: 'DecideToolCall' }>,
 ): Decision {
-  if (call.decision !== null) {
+  // A call is decided once, with one exception: the Policy in force when the
+  // owner's approval is taken up may deny the approved call, and that deny is
+  // a decision of its own, so the refusal names its rule and table.
+  const deniesApproved = command.outcome === 'deny' && call.decision !== 'deny' && approved(call);
+  if (call.decision !== null && !deniesApproved) {
     return reject('ToolCallNotOpen', `Tool call ${call.id} has already been decided.`);
   }
   if (state.policyTable !== command.tableId) {
@@ -771,13 +876,14 @@ function loopEnded(run: RunRecord, toolCalls: ReadonlyArray<ToolCallRecord>): bo
 
 /**
  * Records a result for each of `toolCalls` that has none, as the steps after
- * the Run's last: `cutOff` for a call that started, whose outcome is unknown,
- * and not run for a call that never started.
+ * the Run's last, when the Run is cut off by `ending`: cut off for a call that
+ * started, whose outcome is unknown, and not run for a call that never
+ * started. A stop retires a waiting Approval, and its call never runs.
  */
 function closeOpenToolCalls(
   run: RunRecord,
   toolCalls: ReadonlyArray<ToolCallRecord>,
-  cutOff: string,
+  ending: keyof typeof toolCallCutOff,
 ): Array<OdinEvent> {
   const open = toolCalls.filter(({ ended }) => !ended);
   return open.map((call, index) => ({
@@ -787,9 +893,155 @@ function closeOpenToolCalls(
     step: run.lastStep + index + 1,
     toolCallId: call.id,
     outcome: call.started ? 'cut-off' : 'not-run',
-    content: call.started ? cutOff : toolCallNotRun,
+    content: call.started
+      ? toolCallCutOff[ending]
+      : ending === 'stop' && call.approval?.state.kind === 'waiting'
+        ? toolCallRetired
+        : toolCallNotRun,
     durationMs: null,
   }));
+}
+
+/** Whether the owner approved the call. */
+function approved(call: ToolCallRecord): boolean {
+  return call.approval?.state.kind === 'answered' && call.approval.state.answer === 'approved';
+}
+
+/**
+ * Records the Approval the owner is asked for an open call of a running Run:
+ * one the Policy decided ask, or, with the Judge's reason, one it decided
+ * review. A call is asked about once.
+ */
+function requestApproval(
+  state: DecisionState,
+  command: Extract<Command, { _tag: 'RequestApproval' }>,
+): Decision {
+  const run = state.runs.get(command.runId);
+  if (run === undefined) {
+    return reject('RunNotFound', `No Run has the id ${command.runId}.`);
+  }
+  if (run.status !== 'running') {
+    return reject('RunEnded', `Run ${command.runId} is not running: it is ${run.status}.`);
+  }
+  const call = state.toolCalls.find(({ id }) => id === command.toolCallId);
+  if (call === undefined) {
+    return reject(
+      'ToolCallNotFound',
+      `Run ${command.runId} made no tool call ${command.toolCallId}.`,
+    );
+  }
+  if (call.started || call.ended) {
+    return reject(
+      'ToolCallNotOpen',
+      `Tool call ${command.toolCallId} has already ${call.ended ? 'ended' : 'started'}.`,
+    );
+  }
+  const asks = command.why.source === 'policy' ? 'ask' : 'review';
+  if (call.decision !== asks || call.approval !== null) {
+    return reject(
+      'ToolCallNotAsked',
+      call.approval === null
+        ? `Tool call ${command.toolCallId} cannot ask the owner: the Policy decided it ${call.decision ?? 'nothing yet'}.`
+        : `Tool call ${command.toolCallId} has already asked the owner.`,
+    );
+  }
+  return accept({
+    _tag: 'ApprovalRequested',
+    threadId: run.threadId,
+    runId: run.id,
+    approvalId: command.approvalId,
+    toolCallId: call.id,
+    toolName: call.name,
+    text: command.text,
+    why: command.why,
+  });
+}
+
+/**
+ * Parks a running Run on its unanswered Approvals (ADR-0010). Every other
+ * call of its last reply has a result, so the Run holds nothing but the
+ * Approvals.
+ */
+function waitForOwner(
+  state: DecisionState,
+  command: Extract<Command, { _tag: 'WaitForOwner' }>,
+): Decision {
+  const run = state.runs.get(command.runId);
+  if (run === undefined) {
+    return reject('RunNotFound', `No Run has the id ${command.runId}.`);
+  }
+  if (run.status !== 'running') {
+    return reject('RunEnded', `Run ${command.runId} is not running: it is ${run.status}.`);
+  }
+  const open = state.toolCalls.filter(({ ended }) => !ended);
+  const waiting = open.filter((call) => call.approval?.state.kind === 'waiting');
+  if (waiting.length === 0 || waiting.length !== open.length) {
+    return reject(
+      'NothingToWaitFor',
+      waiting.length === 0
+        ? `Run ${command.runId} has no Approval to wait for.`
+        : `Run ${command.runId} has tool calls to run before it waits.`,
+    );
+  }
+  return accept({ _tag: 'RunWaiting', threadId: run.threadId, runId: run.id });
+}
+
+/**
+ * Records the owner's answer to an Approval of a waiting Run, as the Run's
+ * next step, with how long it waited. The answer to the last unanswered
+ * Approval continues the Run under its own id with a new live output.
+ */
+function answerApproval(
+  state: DecisionState,
+  command: Extract<Command, { _tag: 'AnswerApproval' }>,
+): Decision {
+  const call = state.toolCalls.find(({ approval }) => approval?.id === command.approvalId);
+  const approval = call?.approval;
+  const run =
+    approval === undefined || approval === null ? undefined : state.runs.get(approval.runId);
+  if (call === undefined || approval === undefined || approval === null || run === undefined) {
+    return reject('ApprovalNotFound', `No Approval has the id ${command.approvalId}.`);
+  }
+  if (approval.state.kind === 'answered') {
+    return reject(
+      'ApprovalAnswered',
+      `This Approval was already answered: the owner ${approval.state.answer} it.`,
+    );
+  }
+  if (approval.state.kind === 'retired' || run.status !== 'waiting') {
+    return reject(
+      'RunNotWaiting',
+      approval.state.kind === 'retired' || !runInProgress(run.status)
+        ? `Run ${run.id} is no longer waiting for this Approval: it ${run.status}.`
+        : `Run ${run.id} is not waiting for this Approval yet. Answer it once the Run waits.`,
+    );
+  }
+  const step = run.lastStep + 1;
+  const answered: OdinEvent = {
+    _tag: 'ApprovalAnswered',
+    threadId: run.threadId,
+    runId: run.id,
+    step,
+    approvalId: approval.id,
+    toolCallId: call.id,
+    answer: command.answer,
+    principal: command.principal,
+    waitedMs: Math.max(0, Date.parse(command.answeredAt) - Date.parse(approval.requestedAt)),
+  };
+  const stillWaiting = state.toolCalls.some(
+    (other) => other.id !== call.id && other.approval?.state.kind === 'waiting',
+  );
+  return stillWaiting
+    ? accept(answered)
+    : accept(answered, {
+        _tag: 'RunContinued',
+        threadId: run.threadId,
+        runId: run.id,
+        step,
+        liveOutputId: command.liveOutputId,
+        inForce: command.inForce,
+        cause: 'answer',
+      });
 }
 
 /**

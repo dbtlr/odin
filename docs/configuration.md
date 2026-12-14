@@ -84,12 +84,12 @@ The Odin server rejects a field that is not in this reference, so a misspelled f
 
 The Policy decides every tool call before it starts ([ADR-0003](decisions/0003-policy-decides-permissions.md)). It gives each call one of four outcomes:
 
-| Outcome  | What happens                                                                                                                                      |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `allow`  | The call runs.                                                                                                                                    |
-| `review` | A Judge reads the call, and lets it run or raises it to an ask. Until the Judge exists, the call does not run and the model is told why.          |
-| `ask`    | The Run waits for the owner's Approval. Until Approvals exist, the call does not run, and the model is told that Approvals are not available yet. |
-| `deny`   | The call does not run, and the model is told that the Policy denies it.                                                                           |
+| Outcome  | What happens                                                                                                                                          |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allow`  | The call runs.                                                                                                                                        |
+| `review` | A Judge reads the call, and lets it run or raises it to an ask. Until the Judge exists, the call does not run and the model is told why.              |
+| `ask`    | The Run waits for the owner's Approval. An approved call runs as approved; a declined call does not run, and the model is told the owner declined it. |
+| `deny`   | The call does not run, and the model is told that the Policy denies it.                                                                               |
 
 The Policy reads only who is behind the Run (its Principal), the tool and its Tool class, and the Workspace. It never reads a request, a tool call's arguments or a reply, so nothing the model writes can change an outcome.
 

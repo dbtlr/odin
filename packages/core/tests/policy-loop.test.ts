@@ -163,41 +163,34 @@ test('a call the Policy denies never reaches its implementation, and the model i
   expect(events.at(-1)).toMatchObject({ _tag: 'RunCompleted' });
 });
 
-test.each([
-  {
-    outcome: 'ask',
-    policy: () => configuredPolicyOf({ rules: [{ toolClass: 'consequential', outcome: 'ask' }] }),
-  },
-  // The owner's consequential calls are reviewed by the default rows.
-  { outcome: 'review', policy: () => defaultPolicy },
-])(
-  'a call whose outcome is $outcome never reaches its implementation, and is refused because Approvals are not available yet',
-  async ({ outcome, policy }) => {
-    const { tool, ran } = countedTool('send_note', 'consequential');
+// The owner's consequential calls are reviewed by the default rows. A call
+// the Policy asks about waits for the owner (tests/waiting-run.test.ts).
+test('a call the Policy marks review never reaches its implementation, and is refused because the Judge is not available yet', async () => {
+  const { tool, ran } = countedTool('send_note', 'consequential');
 
-    const events = await withStore(
-      Effect.gen(function* () {
-        yield* turn({
-          runId: 'r1',
-          inputId: 'i1',
-          responses: [{ toolCalls: [call('call-1', 'send_note')] }, { text: 'Not yet.' }],
-          tools: toolRegistry([tool]),
-          policy: policy(),
-        });
-        return yield* log;
-      }),
-    );
+  const events = await withStore(
+    Effect.gen(function* () {
+      yield* turn({
+        runId: 'r1',
+        inputId: 'i1',
+        responses: [{ toolCalls: [call('call-1', 'send_note')] }, { text: 'Not yet.' }],
+        tools: toolRegistry([tool]),
+        policy: defaultPolicy,
+      });
+      return yield* log;
+    }),
+  );
 
-    expect(ran).toEqual([]);
-    expect(events.find(({ _tag }) => _tag === 'ToolCallDecided')).toMatchObject({ outcome });
-    expect(events.find(({ _tag }) => _tag === 'ToolCallEnded')).toMatchObject({
-      outcome: 'refused',
-      content: toolCallRefused[outcome === 'ask' ? 'ask' : 'review'],
-    });
-    expect(toolCallRefused.ask).toContain('Approvals are not available yet');
-    expect(toolCallRefused.review).toContain('Approvals are not available yet');
-  },
-);
+  expect(ran).toEqual([]);
+  expect(events.find(({ _tag }) => _tag === 'ToolCallDecided')).toMatchObject({
+    outcome: 'review',
+  });
+  expect(events.find(({ _tag }) => _tag === 'ToolCallEnded')).toMatchObject({
+    outcome: 'refused',
+    content: toolCallRefused.review,
+  });
+  expect(toolCallRefused.review).toContain('the Judge is not available yet');
+});
 
 test('a call the Policy allows runs, and its record names its outcome, its rule and its table', async () => {
   const { tool, ran } = countedTool('send_note', 'consequential');
@@ -345,7 +338,7 @@ test('putting a table in force warns of each unreadable rule and records the tab
   ]);
 });
 
-test('while a rule cannot be read, a call the rules allow is refused as an ask', async () => {
+test('while a rule cannot be read, a call the rules allow asks the owner, and the Approval says an unreadable rule raised it', async () => {
   const { tool, ran } = countedTool('rename_note', 'reversible-scoped');
   const policy = configuredPolicyOf({ rules: [{ toolClass: 'destructive', outcome: 'deny' }] });
 
@@ -354,7 +347,7 @@ test('while a rule cannot be read, a call the rules allow is refused as an ask',
       yield* turn({
         runId: 'r1',
         inputId: 'i1',
-        responses: [{ toolCalls: [call('call-1', 'rename_note')] }, { text: 'Held.' }],
+        responses: [{ toolCalls: [call('call-1', 'rename_note')] }],
         tools: toolRegistry([tool]),
         policy,
       });
@@ -368,6 +361,14 @@ test('while a rule cannot be read, a call the rules allow is refused as an ask',
     rule: { source: 'default', row: 'owner-reversible-scoped' },
     raisedForUnreadableRule: true,
   });
+  expect(events.find(({ _tag }) => _tag === 'ApprovalRequested')).toMatchObject({
+    why: {
+      source: 'policy',
+      rule: { source: 'default', row: 'owner-reversible-scoped' },
+      raisedForUnreadableRule: true,
+    },
+  });
+  expect(events.at(-1)).toMatchObject({ _tag: 'RunWaiting' });
 });
 
 /** Every row of the Policy's projections. */

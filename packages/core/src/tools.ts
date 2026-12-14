@@ -1,7 +1,7 @@
 import { toolDefinition } from '@tanstack/ai';
 import { toolSchema } from '@tanstack/ai-effect';
 import { Data, Effect, Schema } from 'effect';
-import type { ToolClass } from './thread-store/events.ts';
+import type { ApprovalText, ToolClass } from './thread-store/events.ts';
 
 // The tools an Agent can call (docs/glossary.md, Tool class). A tool is
 // defined once: a name, a description, an input schema, a Tool class, an
@@ -18,14 +18,10 @@ export class ToolError extends Data.TaggedError('ToolError')<{ readonly message:
 /**
  * What the owner is asked when the Policy asks before a call runs: a request
  * sentence and the labels of the two buttons, written from the call's real
- * arguments. Nothing asks yet: until Approvals exist, a call the Policy asks
- * about is refused.
+ * arguments. The Approval records it (docs/thread-store.md, "Waiting for the
+ * owner").
  */
-export interface ApprovalText {
-  readonly request: string;
-  readonly approve: string;
-  readonly deny: string;
-}
+export type { ApprovalText } from './thread-store/events.ts';
 
 /** A tool call whose arguments the tool accepted: ready to run, and to ask about. */
 export interface PreparedCall {

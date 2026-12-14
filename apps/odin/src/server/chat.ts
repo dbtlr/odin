@@ -3,6 +3,8 @@ import {
   ConfigError,
   StoreError,
   ThreadStore,
+  answerApproval,
+  runInProgress,
   configuredPolicy,
   makeRunStop,
   putPolicyInForce,
@@ -17,6 +19,7 @@ import {
 } from '@odin/core';
 import type {
   AgentConfig,
+  Approval,
   ContinuedRun,
   Exchange,
   OdinConfig,
@@ -468,17 +471,19 @@ export function respondToStop(request: Request): Effect.Effect<Response> {
       if (run?.threadId !== threadId) {
         return Response.json({ error: `Thread ${threadId} has no Run ${runId}.` }, { status: 404 });
       }
-      if (run.status !== 'running') {
+      if (!runInProgress(run.status)) {
         return runEnded(runId, run.status);
       }
+      // A Run that no server process is running has nothing to abort: one
+      // that waits for the owner holds no process (ADR-0010).
+      const stopRecorded = store
+        .execute({ _tag: 'StopRun', runId, principal: owner })
+        .pipe(Effect.as({ tookHold: true, status: 'stopped' } as const));
       const live = liveRuns.get(runId);
-      // A Run that no server process is running has nothing to abort.
+      const stopped = live === undefined ? yield* stopRecorded : yield* live.stop(owner);
+      // A Run that parked before the stop took hold is stopped while it waits.
       const { tookHold, status } =
-        live === undefined
-          ? yield* store
-              .execute({ _tag: 'StopRun', runId, principal: owner })
-              .pipe(Effect.as({ tookHold: true, status: 'stopped' } as const))
-          : yield* live.stop(owner);
+        !stopped.tookHold && stopped.status === 'waiting' ? yield* stopRecorded : stopped;
       return tookHold ? new Response(null, { status: 204 }) : runEnded(runId, status);
     }).pipe(Effect.provideContext(storeContext));
   }).pipe(
@@ -541,6 +546,7 @@ export function respondToChatQuery(request: Request): Effect.Effect<Response> {
       const store = yield* ThreadStore;
       const messages = yield* store.threadMessages(threadId);
       const running = yield* store.runningRun(threadId);
+      const interrupts = yield* waitingApprovals(threadId);
       return Response.json({
         // A tool call's result, and a reply that only called tools, are not chat messages.
         messages: messages.flatMap((message) =>
@@ -553,11 +559,131 @@ export function respondToChatQuery(request: Request): Effect.Effect<Response> {
           onNone: () => null,
           onSome: (run) => ({ runId: run.liveOutput, run: run.id }),
         }),
-        interrupts: null,
+        interrupts,
       });
     }).pipe(Effect.provideContext(storeContext));
   }).pipe(
     Effect.catchTags({
+      ConfigError: (error) => serverError(error.message),
+      StoreError: (error) => serverError(error.message),
+    }),
+  );
+}
+
+/**
+ * The Approvals a Thread's waiting Run waits on, in the shape of the chat
+ * client's pending interrupts (docs/thread-store.md, "Loading a Thread"), or
+ * null when no Run of the Thread waits.
+ */
+function waitingApprovals(threadId: string) {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const waiting = (yield* store.approvals(threadId)).filter(
+      ({ state }) => state.kind === 'waiting',
+    );
+    const runId = waiting[0]?.runId;
+    const run = runId === undefined ? undefined : Option.getOrUndefined(yield* store.run(runId));
+    if (run?.status !== 'waiting') {
+      return null;
+    }
+    return {
+      runId: run.id,
+      pending: waiting.filter((approval) => approval.runId === run.id).map(pendingApproval),
+    };
+  });
+}
+
+/** One waiting Approval as a pending AG-UI interrupt, with Odin's fields in its metadata. */
+function pendingApproval(approval: Approval) {
+  return {
+    id: approval.id,
+    reason: 'approval',
+    message: approval.text.request,
+    toolCallId: approval.toolCallId,
+    metadata: {
+      toolName: approval.toolName,
+      request: approval.text.request,
+      approve: approval.text.approve,
+      deny: approval.text.deny,
+      why: approval.why,
+      requestedAt: approval.requestedAt,
+    },
+  };
+}
+
+const AnswerRequest = Schema.Struct({
+  threadId: Schema.String,
+  approvalId: Schema.String,
+  answer: Schema.Literals(['approved', 'declined']),
+});
+const decodeAnswerRequest = Schema.decodeUnknownEffect(Schema.fromJsonString(AnswerRequest));
+
+/**
+ * Answers the owner's answer to an Approval (docs/thread-store.md, "Waiting
+ * for the owner"): records it, and when it answers the last Approval its Run
+ * waits on, continues the Run in this request, under the Policy and the Agent
+ * settings in force now, and answers once the continuation's first chunk is in
+ * its new live output. Nothing is recorded when the Agent cannot run.
+ */
+export function respondToApproval(request: Request): Effect.Effect<Response> {
+  return Effect.gen(function* () {
+    const notAnAnswer = new BadChatRequest({
+      message:
+        'An answer is JSON that names the threadId and the approvalId as text, and an answer of approved or declined.',
+    });
+    const body = yield* Effect.tryPromise({ try: () => request.text(), catch: () => notAnAnswer });
+    const { threadId, approvalId, answer } = yield* decodeAnswerRequest(body).pipe(
+      Effect.mapError(() => notAnAnswer),
+    );
+    const config = yield* loadConfig;
+    const storeContext = yield* threadStoreFor(config);
+    return yield* Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const saved = yield* readSettings(store);
+      const approval = Option.getOrUndefined(yield* store.approval(approvalId));
+      const thread = Option.getOrUndefined(yield* store.thread(threadId));
+      if (approval?.threadId !== threadId || thread?.agentName !== saved.id) {
+        return Response.json(
+          { error: `Thread ${threadId} has no Approval ${approvalId}.` },
+          { status: 404 },
+        );
+      }
+      const agent = runtimeAgent(config, saved);
+      if (!agent) {
+        return yield* new ConfigError({ message: missingProvider(saved.model.provider) });
+      }
+      // Checked before the answer is recorded, so a missing key records nothing.
+      yield* textAdapterFor({ model: agent.model, env: process.env });
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      // Recorded before the answer, so recovery never takes the continued Run
+      // for one that a stopped process left behind.
+      ownRuns.add(approval.runId);
+      const continued = yield* answerApproval({
+        approvalId,
+        answer,
+        principal: owner,
+        inForce: inForceOf(saved),
+        newLiveOutputId: () => randomUUID(),
+      });
+      if (Option.isNone(continued)) {
+        return Response.json({ activeRun: null });
+      }
+      const { run } = continued.value;
+      yield* startContinuation({
+        agent,
+        policy: configuredPolicy(config),
+        provider: saved.model.provider,
+        continued: continued.value,
+        storeContext,
+      });
+      return Response.json({ activeRun: { runId: run.liveOutput, run: run.id } });
+    }).pipe(Effect.provideContext(storeContext));
+  }).pipe(
+    Effect.catchTags({
+      BadChatRequest: (error) =>
+        Effect.succeed(Response.json({ error: error.message }, { status: 400 })),
+      CommandRejected: (error) =>
+        Effect.succeed(Response.json({ error: error.message }, { status: 409 })),
       ConfigError: (error) => serverError(error.message),
       StoreError: (error) => serverError(error.message),
     }),

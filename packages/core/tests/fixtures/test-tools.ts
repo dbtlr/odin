@@ -23,6 +23,11 @@ export const allowConsequential = policyInForce(
   readPolicy({ rules: [{ principal: 'owner', toolClass: 'consequential', outcome: 'allow' }] }),
 );
 
+/** A Policy that pins send_note to ask the owner before it runs. */
+export const asksForNotes = policyInForce(
+  readPolicy({ rules: [{ tool: 'send_note', outcome: 'ask' }] }),
+);
+
 /** A read tool: looks a word up in the glossary. */
 export function lookupWord(run: (word: string) => Effect.Effect<unknown>) {
   return defineTool({

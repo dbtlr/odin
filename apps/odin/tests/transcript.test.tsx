@@ -2,6 +2,7 @@
 import { render, screen, cleanup } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vite-plus/test';
+import { outcome, Status } from '../src/components/chat/status.tsx';
 import { Reply } from '../src/components/chat/transcript.tsx';
 afterEach(cleanup);
 const identity = { name: 'Mira', initial: 'M', avatarUrl: undefined };
@@ -131,3 +132,23 @@ test("a reply's details list each tool call it made, with its outcome and time",
 function clockOf(iso: string) {
   return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
+
+test('a Run that waits for the owner shows Waiting for you, never a failure, and offers no Send again', () => {
+  render(
+    <Reply
+      identity={identity}
+      entry={{ ...entry, status: 'waiting', endedAt: undefined, replies: [] }}
+      again={vi.fn()}
+    />,
+  );
+  expect(screen.getByText('Waiting for you')).toBeTruthy();
+  expect(screen.queryByText(/failed/i)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull();
+});
+
+test('the status line and a list row say a waiting Run waits for the owner', () => {
+  const waiting = { ...entry, status: 'waiting' as const, endedAt: undefined };
+  render(<Status entry={waiting} />);
+  expect(screen.getByText('Waiting for you')).toBeTruthy();
+  expect(outcome(waiting)).toBe('Waiting for you');
+});

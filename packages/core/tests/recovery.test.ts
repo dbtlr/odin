@@ -10,13 +10,14 @@ import { afterEach, beforeEach, expect, test } from 'vite-plus/test';
 import { startRun } from '../src/run.ts';
 import { cutOffTwiceReason, toolCallCutOff } from '../src/thread-store/decider.ts';
 import { threadModelMessages } from '../src/thread-store/model-messages.ts';
+import { answerApproval } from '../src/thread-store/approvals.ts';
 import { recordRun } from '../src/thread-store/record-run.ts';
 import { recoverRuns } from '../src/thread-store/recovery.ts';
 import { ThreadStore, threadStoreLayer } from '../src/thread-store/store.ts';
 import { toolRegistry } from '../src/tools.ts';
 import { agent, inForce, modelSelection, openTurn, owner } from './fixtures.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
-import { lookupWord, sendNote } from './fixtures/test-tools.ts';
+import { asksForNotes, lookupWord, sendNote } from './fixtures/test-tools.ts';
 
 const childScript = fileURLToPath(new URL('fixtures/run-until-killed.ts', import.meta.url));
 
@@ -40,7 +41,16 @@ function withStore<A, E>(program: Effect.Effect<A, E, ThreadStore | SqlClient.Sq
  * `point`: while the reply streams, by default (see fixtures/run-until-killed.ts).
  */
 async function killMidRun(
-  point: 'reply' | 'read-tool' | 'write-tool' | 'after-result' = 'reply',
+  point:
+    | 'reply'
+    | 'read-tool'
+    | 'write-tool'
+    | 'after-result'
+    | 'asked'
+    | 'parked'
+    | 'answered'
+    | 'approved-running'
+    | 'approved-result' = 'reply',
 ): Promise<void> {
   const child = spawn(process.execPath, [childScript, file, point], {
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -183,6 +193,7 @@ test('a Run cut off by a killed process continues under its own id with a new li
     step: 0,
     liveOutputId: 'o2',
     inForce,
+    cause: 'restart',
   });
   expect(result.log.filter(({ _tag }) => _tag === 'RunStarted')).toHaveLength(1);
   // The cut-off Model call keeps its record, with no end; the reply in flight is not stored.
@@ -439,5 +450,176 @@ test('after a restart, a call that is not a read and was cut off is recorded as 
     tool_call_id: 'odin-call-1',
     content: toolCallCutOff.restart,
   });
+  expect(result.r1).toEqual(Option.some('completed'));
+});
+
+// A Run that waits for the owner across a restart (ADR-0010). Each test
+// kills the server at one window of an Approval's life, then recovers as the
+// next start does, and continues the Run under the Policy that pins send_note
+// to ask. send_note is not a read, so it must never run twice.
+
+/**
+ * Recovers the Runs a killed process left, continues Run r1 from the step
+ * after its last recorded one when recovery continued it, and then, while it
+ * waits, approves its Approval and continues it again, as the answer
+ * endpoint does. Reports what each tool ran, the log, and the Run's status.
+ */
+const recoverAndAnswer = Effect.gen(function* () {
+  const store = yield* ThreadStore;
+  const ran: Array<string> = [];
+  const tools = toolRegistry([
+    lookupWord((word) =>
+      Effect.sync(() => {
+        ran.push(`lookup_word ${word}`);
+        return { word, found: true };
+      }),
+    ),
+    sendNote((note) =>
+      Effect.sync(() => {
+        ran.push(`send_note ${note}`);
+        return { sent: true };
+      }),
+    ),
+  ]);
+  const continueFrom = (step: number) => {
+    const model = scriptedCompletions([{ text: 'Done.' }]);
+    return recordRun({
+      runId: 'r1',
+      threadId: 't1',
+      step: step + 1,
+      model: modelSelection,
+      tools,
+      policy: asksForNotes,
+      chunks: (wrapFetch) =>
+        Stream.unwrap(
+          Effect.map(threadModelMessages('t1'), (messages) =>
+            startRun({
+              agent,
+              adapter: model.adapter,
+              messages,
+              threadId: 't1',
+              runId: 'r1',
+              tools,
+              wrapFetch: model.wrapFetch(wrapFetch),
+            }),
+          ),
+        ),
+    }).pipe(Stream.runDrain);
+  };
+  const recovered = yield* recover('o3');
+  for (const { step } of recovered) {
+    yield* continueFrom(step);
+  }
+  const afterRecovery = yield* runStatus('r1');
+  if (Option.getOrUndefined(afterRecovery) === 'waiting') {
+    const answered = yield* answerApproval({
+      approvalId: 'approval-1',
+      answer: 'approved',
+      principal: owner,
+      inForce,
+      newLiveOutputId: () => 'o4',
+    });
+    for (const { step } of Option.toArray(answered)) {
+      yield* continueFrom(step);
+    }
+  }
+  return {
+    recovered,
+    afterRecovery,
+    ran,
+    log: (yield* store.events).map(({ event }) => event),
+    r1: yield* runStatus('r1'),
+  };
+});
+
+/** How often a log started send_note, and how its one call ended. */
+const noteCall = (log: ReadonlyArray<{ readonly _tag: string }>) => ({
+  starts: log.filter(
+    (event) => event._tag === 'ToolCallStarted' && 'name' in event && event.name === 'send_note',
+  ).length,
+  ended: log.find(
+    (event) =>
+      event._tag === 'ToolCallEnded' && 'toolCallId' in event && event.toolCallId === 'odin-call-1',
+  ),
+});
+
+test('a server that stops after the ask is recorded and before the Run waits continues the Run, which then waits and finishes on the answer', async () => {
+  await killMidRun('asked');
+  const before = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      return {
+        log: (yield* store.events).map(({ event }) => event._tag),
+        r1: yield* runStatus('r1'),
+      };
+    }),
+  );
+  expect(before.r1).toEqual(Option.some('running'));
+  expect(before.log).toContain('ApprovalRequested');
+  expect(before.log).not.toContain('RunWaiting');
+
+  const result = await withStore(recoverAndAnswer);
+
+  expect(result.recovered).toHaveLength(1);
+  // The read that the restart cut off ran again; the asked call waited.
+  expect(result.afterRecovery).toEqual(Option.some('waiting'));
+  expect(result.ran).toEqual(['lookup_word Run', 'send_note hi']);
+  expect(result.log.filter(({ _tag }) => _tag === 'ApprovalRequested')).toHaveLength(1);
+  expect(noteCall(result.log)).toMatchObject({ starts: 1, ended: { outcome: 'returned' } });
+  expect(result.r1).toEqual(Option.some('completed'));
+});
+
+test('a Run parks, the server restarts, the answer arrives, and the Run finishes: recovery leaves a waiting Run alone', async () => {
+  await killMidRun('parked');
+
+  const result = await withStore(recoverAndAnswer);
+
+  expect(result.recovered).toEqual([]);
+  expect(result.afterRecovery).toEqual(Option.some('waiting'));
+  expect(result.log.filter(({ _tag }) => _tag === 'RunContinued')).toMatchObject([
+    { cause: 'answer', liveOutputId: 'o4' },
+  ]);
+  expect(result.ran).toEqual(['send_note hi']);
+  expect(noteCall(result.log)).toMatchObject({ starts: 1, ended: { outcome: 'returned' } });
+  expect(result.r1).toEqual(Option.some('completed'));
+});
+
+test('a server that stops after the answer is recorded and before the call starts runs the approved call once at the next start', async () => {
+  await killMidRun('answered');
+
+  const result = await withStore(recoverAndAnswer);
+
+  // The answer is a step, so this first restart after it is no second attempt.
+  expect(result.recovered).toMatchObject([{ step: 2 }]);
+  expect(result.ran).toEqual(['send_note hi']);
+  expect(noteCall(result.log)).toMatchObject({ starts: 1, ended: { outcome: 'returned' } });
+  expect(result.log.filter(({ _tag }) => _tag === 'RunContinued')).toMatchObject([
+    { cause: 'answer', liveOutputId: 'o2' },
+    { cause: 'restart', liveOutputId: 'o3' },
+  ]);
+  expect(result.r1).toEqual(Option.some('completed'));
+});
+
+test('an approved call that a restart cuts off while it runs is never run twice: it is recorded as cut off, and the model is told', async () => {
+  await killMidRun('approved-running');
+
+  const result = await withStore(recoverAndAnswer);
+
+  expect(result.ran).toEqual([]);
+  expect(noteCall(result.log)).toMatchObject({
+    starts: 1,
+    ended: { outcome: 'cut-off', content: toolCallCutOff.restart },
+  });
+  expect(result.r1).toEqual(Option.some('completed'));
+});
+
+test('an approved call whose result was recorded before a restart is not run again, and the Run goes on from the next Model call', async () => {
+  await killMidRun('approved-result');
+
+  const result = await withStore(recoverAndAnswer);
+
+  expect(result.ran).toEqual([]);
+  expect(noteCall(result.log)).toMatchObject({ starts: 1, ended: { outcome: 'returned' } });
+  expect(result.log.at(-2)).toMatchObject({ _tag: 'AssistantMessageRecorded', text: 'Done.' });
   expect(result.r1).toEqual(Option.some('completed'));
 });

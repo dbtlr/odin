@@ -6,9 +6,11 @@ import {
   emptyDecisionState,
   toolCallCutOff,
   toolCallNotRun,
+  toolCallRetired,
 } from '../src/thread-store/decider.ts';
 import type {
   AgentRecord,
+  ApprovalState,
   Command,
   DecisionState,
   RunRecord,
@@ -393,7 +395,15 @@ describe('Recover Run', () => {
 
   test('continues a Run with no recorded step under its own id, with a new live output', () => {
     expect(events(stateWith({ run: running }), recover)).toEqual([
-      { _tag: 'RunContinued', threadId: 't1', runId: 'r1', step: 0, liveOutputId: 'o2', inForce },
+      {
+        _tag: 'RunContinued',
+        threadId: 't1',
+        runId: 'r1',
+        step: 0,
+        liveOutputId: 'o2',
+        inForce,
+        cause: 'restart',
+      },
     ]);
   });
 
@@ -449,6 +459,7 @@ function requested(id: string, name = 'lookup'): ToolCallRecord {
     decision: null,
     started: false,
     ended: false,
+    approval: null,
   };
 }
 
@@ -622,7 +633,15 @@ describe('Recover Run with tool calls', () => {
 
   test('continues a Run whose last reply made tool calls, rather than completing it', () => {
     expect(events(withToolCalls([requested('call-1')]), recover)).toEqual([
-      { _tag: 'RunContinued', threadId: 't1', runId: 'r1', step: 1, liveOutputId: 'o2', inForce },
+      {
+        _tag: 'RunContinued',
+        threadId: 't1',
+        runId: 'r1',
+        step: 1,
+        liveOutputId: 'o2',
+        inForce,
+        cause: 'restart',
+      },
     ]);
   });
 
@@ -633,7 +652,15 @@ describe('Recover Run with tool calls', () => {
     );
 
     expect(events(state, recover)).toEqual([
-      { _tag: 'RunContinued', threadId: 't1', runId: 'r1', step: 3, liveOutputId: 'o2', inForce },
+      {
+        _tag: 'RunContinued',
+        threadId: 't1',
+        runId: 'r1',
+        step: 3,
+        liveOutputId: 'o2',
+        inForce,
+        cause: 'restart',
+      },
     ]);
   });
 
@@ -658,7 +685,15 @@ describe('Recover Run with tool calls', () => {
         content: toolCallCutOff.restart,
         durationMs: null,
       },
-      { _tag: 'RunContinued', threadId: 't1', runId: 'r1', step: 6, liveOutputId: 'o2', inForce },
+      {
+        _tag: 'RunContinued',
+        threadId: 't1',
+        runId: 'r1',
+        step: 6,
+        liveOutputId: 'o2',
+        inForce,
+        cause: 'restart',
+      },
     ]);
   });
 
@@ -784,5 +819,191 @@ describe('The Policy decides each tool call', () => {
     }
     expect(rejection(withTable([decided('call-1', 'allow')]), refuse)).toBe('ToolCallNotRefusable');
     expect(rejection(withTable([requested('call-1')]), refuse)).toBe('ToolCallNotRefusable');
+  });
+});
+
+/** Tool call `id`, decided ask, with its Approval in `state`. */
+const asked = (id: string, state: ApprovalState = { kind: 'waiting' }): ToolCallRecord => ({
+  ...decided(id, 'ask'),
+  toolClass: 'consequential',
+  approval: {
+    id: `a-${id}`,
+    runId: 'r1',
+    toolCallId: id,
+    requestedAt: '2026-12-14T10:00:00.000Z',
+    state,
+  },
+});
+
+/** The owner's approval of `approvalId`, 4.5 seconds after the ask. */
+const answerOf = (approvalId: string): Command => ({
+  _tag: 'AnswerApproval',
+  approvalId,
+  answer: 'approved',
+  principal: owner,
+  answeredAt: '2026-12-14T10:00:04.500Z',
+  liveOutputId: 'o2',
+  inForce,
+});
+
+describe('Approvals', () => {
+  const request: Command = {
+    _tag: 'RequestApproval',
+    runId: 'r1',
+    toolCallId: 'call-1',
+    approvalId: 'a-call-1',
+    text: { request: 'Send it?', approve: 'Send', deny: 'Don’t' },
+    why: { source: 'policy', rule: { source: 'file', rule: 1 }, raisedForUnreadableRule: false },
+  };
+
+  test('asks only about a call the Policy decided ask, and only once', () => {
+    expect(rejection(withToolCalls([decided('call-1', 'allow')]), request)).toBe(
+      'ToolCallNotAsked',
+    );
+    expect(rejection(withToolCalls([asked('call-1')]), request)).toBe('ToolCallNotAsked');
+    expect(events(withToolCalls([decided('call-1', 'ask')]), request)).toMatchObject([
+      { _tag: 'ApprovalRequested', approvalId: 'a-call-1', toolName: 'lookup' },
+    ]);
+  });
+
+  test('a Run waits only once every call but those that ask has a result', () => {
+    const wait: Command = { _tag: 'WaitForOwner', runId: 'r1' };
+    expect(rejection(withToolCalls([asked('call-1'), requested('call-2')]), wait)).toBe(
+      'NothingToWaitFor',
+    );
+    expect(rejection(withToolCalls([{ ...requested('call-1'), ended: true }]), wait)).toBe(
+      'NothingToWaitFor',
+    );
+    expect(events(withToolCalls([asked('call-1')]), wait)).toEqual([
+      { _tag: 'RunWaiting', threadId: 't1', runId: 'r1' },
+    ]);
+  });
+
+  test('an answer is the next step, with how long it waited, and the last answer continues the Run', () => {
+    const waiting = { status: 'waiting' as const, lastStep: 3 };
+    const two = withToolCalls([asked('call-1'), asked('call-2')], waiting);
+    expect(events(two, answerOf('a-call-1'))).toEqual([
+      expect.objectContaining({ _tag: 'ApprovalAnswered', step: 4, waitedMs: 4500 }),
+    ]);
+    const last = withToolCalls(
+      [
+        asked('call-1', {
+          kind: 'answered',
+          answer: 'declined',
+          answeredAt: '2026-12-14T10:00:01.000Z',
+          waitedMs: 1000,
+        }),
+        asked('call-2'),
+      ],
+      waiting,
+    );
+    expect(events(last, answerOf('a-call-2'))).toEqual([
+      expect.objectContaining({ _tag: 'ApprovalAnswered', step: 4 }),
+      {
+        _tag: 'RunContinued',
+        threadId: 't1',
+        runId: 'r1',
+        step: 4,
+        liveOutputId: 'o2',
+        inForce,
+        cause: 'answer',
+      },
+    ]);
+    expect(rejection(last, answerOf('a-call-1'))).toBe('ApprovalAnswered');
+  });
+
+  test('an answer is refused while the Run still runs, and once it has ended', () => {
+    expect(rejection(withToolCalls([asked('call-1')]), answerOf('a-call-1'))).toBe('RunNotWaiting');
+    expect(
+      rejection(
+        withToolCalls([asked('call-1', { kind: 'retired' })], { status: 'stopped' }),
+        answerOf('a-call-1'),
+      ),
+    ).toBe('RunNotWaiting');
+    expect(rejection(withToolCalls([asked('call-1')]), answerOf('a-other'))).toBe(
+      'ApprovalNotFound',
+    );
+  });
+
+  test('only an approved call of those that asked can start', () => {
+    const start: Command = {
+      _tag: 'StartToolCall',
+      runId: 'r1',
+      step: 5,
+      toolCallId: 'call-1',
+      toolClass: 'consequential',
+      principal: owner,
+    };
+    expect(rejection(withToolCalls([asked('call-1')]), start)).toBe('ToolCallNotAllowed');
+    const approved = asked('call-1', {
+      kind: 'answered',
+      answer: 'approved',
+      answeredAt: '2026-12-14T10:00:01.000Z',
+      waitedMs: 1000,
+    });
+    expect(events(withToolCalls([approved]), start)).toMatchObject([
+      { _tag: 'ToolCallStarted', toolCallId: 'call-1' },
+    ]);
+  });
+
+  test('the Policy decides an approved call again only to deny it, and a call it denied cannot start', () => {
+    const decideAgain = (outcome: PolicyOutcome): Command => ({
+      _tag: 'DecideToolCall',
+      runId: 'r1',
+      toolCallId: 'call-1',
+      toolClass: 'consequential',
+      principal: owner,
+      outcome,
+      rule: { source: 'file', rule: 1 },
+      tableId: defaultPolicy.id,
+      raisedForUnreadableRule: false,
+    });
+    const approvedState: ApprovalState = {
+      kind: 'answered',
+      answer: 'approved',
+      answeredAt: '2026-12-14T10:00:01.000Z',
+      waitedMs: 1000,
+    };
+    const approved = {
+      ...withToolCalls([asked('call-1', approvedState)]),
+      policyTable: defaultPolicy.id,
+    };
+    expect(events(approved, decideAgain('deny'))).toMatchObject([
+      { _tag: 'ToolCallDecided', toolCallId: 'call-1', outcome: 'deny' },
+    ]);
+    expect(rejection(approved, decideAgain('allow'))).toBe('ToolCallNotOpen');
+    expect(rejection(approved, decideAgain('ask'))).toBe('ToolCallNotOpen');
+
+    // An ask the owner has not approved keeps its one decision.
+    const waiting = { ...withToolCalls([asked('call-1')]), policyTable: defaultPolicy.id };
+    expect(rejection(waiting, decideAgain('deny'))).toBe('ToolCallNotOpen');
+
+    const denied = {
+      ...withToolCalls([{ ...asked('call-1', approvedState), decision: 'deny' as const }]),
+      policyTable: defaultPolicy.id,
+    };
+    expect(rejection(denied, decideAgain('deny'))).toBe('ToolCallNotOpen');
+    expect(
+      rejection(denied, {
+        _tag: 'StartToolCall',
+        runId: 'r1',
+        step: 5,
+        toolCallId: 'call-1',
+        toolClass: 'consequential',
+        principal: owner,
+      }),
+    ).toBe('ToolCallNotAllowed');
+  });
+
+  test('only Stop ends a waiting Run', () => {
+    const waiting = withToolCalls([asked('call-1')], { status: 'waiting' });
+    expect(rejection(waiting, { _tag: 'CompleteRun', runId: 'r1' })).toBe('RunWaitingForOwner');
+    expect(rejection(waiting, { _tag: 'FailRun', runId: 'r1', reason: 'No.' })).toBe(
+      'RunWaitingForOwner',
+    );
+    expect(events(waiting, { _tag: 'StopRun', runId: 'r1', principal: owner })).toMatchObject([
+      { _tag: 'ToolCallEnded', outcome: 'not-run', content: toolCallRetired },
+      { _tag: 'RunStopped' },
+    ]);
   });
 });

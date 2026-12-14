@@ -26,7 +26,7 @@ The examples in this document show an Agent named Odin.
 
 ## Character
 
-The Agent writes, and the owner speaks briefly. The Agent's replies are unboxed serif prose at reading size, like a note from a chief of staff. The owner's messages are short pills on the right. Anything that asks the owner for something sits in a tinted slip inset into the column, led by a glyph that names its kind, and folds to a quiet line once answered. The theme highlight ties actions and details in the reply together. Around the Thread, the window is flat: a list of Threads as plain rows beside the Thread as a plain page.
+The Agent writes, and the owner speaks briefly. The Agent's replies are unboxed serif prose at reading size, like a note from a chief of staff. The owner's messages are short pills on the right. Anything that asks the owner for something sits in a tinted slip inset into the column, led by a glyph that names its kind, and folds to a quiet line once answered. An Input from a Schedule, a Caller or a Trigger is the same quiet line, never a voice in the conversation. The theme highlight ties actions and details in the reply together. Around the Thread, the window is flat: a list of Threads as plain rows beside the Thread as a plain page.
 
 Keep these properties when you change the design:
 
@@ -77,7 +77,7 @@ The table defines the contract for each role. The palettes above set its main co
 | `--color-list`            | The list: its region at desktop width, home on a phone, and the entire offline page. One flat step deeper than `column`.                                                                                                                                                                       | `ink`, `ink-muted`, `action` 4.5:1; `lamp`, `highlight` 3:1    |
 | `--color-slip`            | A slip that waits for the owner, the "Needs you" band, and the popover or bottom sheet that holds a slip opened from a row. It is the strongest tint in the window.                                                                                                                            | `ink`, `ink-muted` 4.5:1; `edge-control`, `focus` 3:1          |
 | `--color-media`           | Media panels: an image, a chart, or a file row. Quieter than `slip`.                                                                                                                                                                                                                           | `ink`, `ink-muted` 4.5:1; `edge-control`, `chart` 3:1          |
-| `--color-fold`            | A folded slip, an opened fold's body, and a reply's details. Quieter than `slip`.                                                                                                                                                                                                              | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1                   |
+| `--color-fold`            | A folded slip, the fold of an Input from a Schedule, a Caller or a Trigger, an opened fold's body, and a reply's details. Quieter than `slip`.                                                                                                                                                 | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1                   |
 | `--color-composer`        | The composer capsule, and the ring around a tray tile's remove disc.                                                                                                                                                                                                                           | `ink`, `ink-muted` 4.5:1; `edge-control`, `action` 3:1         |
 | `--color-raised`          | Outlined buttons, row actions, text fields, a file's icon tile, a file tile in the composer's tray, and an identifier chip on a slip or in an opened fold.                                                                                                                                     | `ink`, `ink-muted` 4.5:1; `edge-control` 3:1                   |
 | `--color-code`            | An identifier chip in prose.                                                                                                                                                                                                                                                                   | `ink` 4.5:1                                                    |
@@ -159,11 +159,11 @@ Every control has a hit area of at least 44px by 44px. A quiet control, such as 
 
 ## The Thread
 
-This contract designs Threads that a chat Input started: the owner's own message. Rules that rest on that message (the title and label taken from it, the owner's pill, and Send again) apply to chat Threads only. A Thread that a Schedule firing, a Caller's Request, or a Trigger event started has no such message; how it shows where it came from, what it is called, and how it is retried are designed before those Inputs reach the UI.
+An Input is the owner's chat message, a Schedule firing, a Caller's Request, or a Trigger event, and a Thread can hold any of them at any position. The owner's pill and Send again belong to chat Inputs. [Inputs from a Schedule, a Caller or a Trigger](#inputs-from-a-schedule-a-caller-or-a-trigger) covers the other three kinds: what their Thread is called, how the Input shows in the transcript, and how its Run is retried.
 
 ### Header
 
-The Agent's avatar sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600. The title is the first message's text, or, when the first message has only attachments, its first attachment's name. It wraps when long and is clamped to three lines with an ellipsis; the full first message stays visible as the first message below. Under the title, the status line shows the Agent's state on one line of fixed height, so the header never shifts when the state changes. See [The Agent's avatar and status](#the-agents-avatar-and-status). The header opens the transcript and scrolls with it; on both layouts, a pinned bar repeats it in compact form once its title scrolls away (see [Layout](#layout) and [Inside a Thread on a phone](#inside-a-thread-on-a-phone)).
+The Agent's avatar sits centered at the top, 36px across. Under it, the Thread's title is centered in `--font-prose` at weight 600. The title is the first message's text, or, when the first message has only attachments, its first attachment's name. A Thread whose first Input is a Schedule firing takes the Schedule's name. A Thread whose first Input is a Request or a Trigger event takes that Input's text, or its source's name when the Input has no text. The title wraps when long and is clamped to three lines with an ellipsis; the full first message stays visible as the first message below. Under the title, the status line shows the Agent's state on one line of fixed height, so the header never shifts when the state changes. See [The Agent's avatar and status](#the-agents-avatar-and-status). The header opens the transcript and scrolls with it; on both layouts, a pinned bar repeats it in compact form once its title scrolls away (see [Layout](#layout) and [Inside a Thread on a phone](#inside-a-thread-on-a-phone)).
 
 ### The owner's messages
 
@@ -176,6 +176,26 @@ The message's attachments stack above the pill, right-aligned and 8px apart, in 
 - **A text file** is the [file row](#media) with its Open button, 84% of the column's width on a phone and 300px at desktop width, so a usual name fits beside Open. A long name wraps. Several files stack 8px apart.
 
 Images have `--radius-md` corners, no frame, and no shadow, and keep their own colors. Tapping an image opens it at full size in a new tab, and Open opens a file's text in a new tab. An image that cannot be shown takes a file row instead, so the transcript never shows a broken image.
+
+### Inputs from a Schedule, a Caller or a Trigger
+
+An Input that no chat message carried is a Schedule firing, a Caller's Request, or a Trigger event. It shows as a slip fold (see [Folds](#folds)) at the left of the reading column, at any position in the transcript, one entry gap from what surrounds it. It is never a pill: the right side of the transcript belongs to the owner.
+
+The fold's sentence names the source and when the Input arrived. Its glyph names the kind, outlined in `ink-muted` at the kind glyphs' stroke weight.
+
+| Kind              | Glyph                                   | Sentence                         | Source line                                            |
+| ----------------- | --------------------------------------- | -------------------------------- | ------------------------------------------------------ |
+| A Schedule firing | A calendar                              | "Morning brief ran at 07:00"     | "Morning brief, a Schedule for every weekday at 07:00" |
+| A Request         | An incoming arrow                       | "norn on asgard asked at 14:12"  | "norn on asgard, a Caller"                             |
+| A Trigger event   | A bolt, drawn as one open zigzag stroke | "Heimdall alerts fired at 03:41" | "Heimdall alerts, a Trigger"                           |
+
+The source is the Schedule's name, the Caller's name, or the Trigger's name. The pill is never wider than the column. A long source name is cut at its end with an ellipsis, and the verb, the time, and the chevron are never cut.
+
+The opened body is an opened slip fold's body. It holds the Input's text in `--text-base` `ink`, then, 10px below, the source line in `--text-sm` `ink-muted`. The source line gives the source's name in full and its kind, and a Schedule's line adds its rule. A rule's "at" stays on the line with its time. The Input's text is set as plain text with its line breaks: a Request's or an event's text comes from outside Odin, so no markup in it is rendered and nothing in it is a link. An Input with no text has a body that holds the source line alone. The body stays when its text repeats the Thread's title, because it carries the source line.
+
+A Request's or a Trigger event's fold renders opened while it is the Thread's newest Input, so the owner reads what the reply answers, and closed once a newer Input follows. A Schedule firing's fold renders closed, because its text is the same at every firing. The owner can open or close any of them.
+
+The Thread's header and the pinned bar carry no kind glyph. [Reply outcomes](#reply-outcomes) covers how a Run of such an Input is retried.
 
 ### The Agent's avatar and status
 
@@ -237,7 +257,7 @@ The secret slip promises that the value never appears in the Thread. Its note sa
 
 A fold is a Collapsible trigger that shows one line in place of something longer. It comes in two variants, and no third one exists:
 
-- **The slip fold.** Once the owner answers, the slip folds to a `fold` pill: the kind's glyph, outlined and in `ink-muted`, a sentence that states the outcome ("You approved the restart at 07:03", "You chose Saturday at 09:00", "Token stored at 07:12"), and a chevron that reopens it. A fold sentence has no trailing period. The kind glyphs share one stroke weight.
+- **The slip fold.** Once the owner answers, the slip folds to a `fold` pill: the kind's glyph, outlined and in `ink-muted`, a sentence that states the outcome ("You approved the restart at 07:03", "You chose Saturday at 09:00", "Token stored at 07:12"), and a chevron that reopens it. An [Input from a Schedule, a Caller or a Trigger](#inputs-from-a-schedule-a-caller-or-a-trigger) uses this variant from the start, with a sentence that states its arrival. A fold sentence has no trailing period. The kind glyphs share one stroke weight.
 - **The byline fold.** "Replied in 14s", or "Stopped by you after 14s" for a reply the owner stopped, sits in a reply's byline as quiet `ink-muted` text with a chevron, with no pill. It opens the reply's details on a `fold` panel with `--radius-lg` corners: a timed list in `--text-sm` `ink-muted` with 12px by 18px padding, quieter than an opened slip fold on purpose, because it is metadata about a reply that has ended.
 
 An opened slip fold is the same fold, not a third variant: the trigger line stays, and its body opens below it on `fold` with `--radius-lg` corners and 18px padding (22px by 24px at desktop width). The body is set in `--text-base` `ink`, because it is the content the owner opened it to read.
@@ -254,7 +274,9 @@ A Run ends in one of four ways: finished, failed, cut off, or stopped; a finishe
 | Cut off twice            | A slip fold: "Reply cut off by two restarts at 11:39".                                                                | A restart arc, struck through | Both restart times, the sentence "{name} won't try a third time. Send your message again to get the reply.", then "Send again". |
 | Stopped                  | The reply's text up to the stop, with its byline fold reading "Stopped by you after 14s", then "Send again" under it. | A ringed square               | The reply's details, ending with when the owner stopped it.                                                                     |
 
-A failed or cut-off Run sits where its reply would have been, under the owner's message. Its fold renders opened while it is the Thread's latest Run, so "Send again" is in view, and closed once anything newer follows it. A stopped reply keeps its text where it stopped, with no caret; a Run stopped before any text arrived shows its byline and "Stopped by you" fold alone. "Send again" shows only while its Run is the Thread's latest, and goes once anything newer follows it, so a reopened older fold has none. It is one outlined button with the send arrow, 14px below the fold's body, the stopped text, or the byline. It sends a new copy of the owner's message, which starts a new Run.
+A failed or cut-off Run sits where its reply would have been, under the owner's message or the Input's fold. Its fold renders opened while it is the Thread's latest Run, so "Send again" is in view, and closed once anything newer follows it. A stopped reply keeps its text where it stopped, with no caret; a Run stopped before any text arrived shows its byline and "Stopped by you" fold alone. "Send again" shows only while its Run is the Thread's latest, and goes once anything newer follows it, so a reopened older fold has none. It is one outlined button with the send arrow, 14px below the fold's body, the stopped text, or the byline. It sends a new copy of the owner's message, which starts a new Run.
+
+Send again belongs to a chat Input. Under a failed, cut-off, or stopped Run of an Input from a Schedule, a Caller or a Trigger, the button reads "Run again" and carries the kind's glyph in place of the send arrow. It sends a new copy of that Input under its original Principal (the Schedule, the Caller, or the Trigger), never under the owner's, so the Policy answers as it did the first time. A note in `--text-sm` `ink-muted` says so: "Run again starts it as {source}, not as you." The note is the last line of a failed or cut-off fold's body, which is open while the button shows. Under a stopped reply, which has no such body, the note sits 14px below the stopped text or the byline, and the button 8px below the note. A fold reopened after something newer follows has neither the button nor the note. For such an Input, the cut-off sentence reads "{name} won't try a third time. Run it again to get the reply."
 
 A Run cut off by one restart is retried once with the same Input. An Input shows one outcome, that of its latest Run: once the retry has started, the cut-off Run shows no fold of its own. While the retry runs, the Thread shows it thinking or replying. When the retry finishes, only the finished reply shows, with "after a restart" in its byline fold. A retry that fails or cannot start shows as failed, with its reason; a stopped retry shows as stopped; and a retry cut off again shows as cut off twice.
 
@@ -325,7 +347,7 @@ The inbox opens on **All Threads**. Below the top bar use a 46px row with a down
 
 Choosing a filter limits the list, preserving an open Thread on desktop even if it leaves the filter. Reuse “‹ Threads” to return to All Threads. Its disc counts only hidden Threads in Needs you and disappears at zero. Keep Settings and the desktop New Thread action. The filtered title replaces the filter row and has a more button for a named Topic. An empty filter reads “No Threads here yet.” Keep the welcome and Settings reachable when the Agent has no Threads. If the selected Topic disappears, return to All Threads.
 
-Each Thread appears once. Needs you and Working take precedence over Pinned. Show a muted pin beside the time for pinned rows in these first two groups. In Pinned, the heading carries the state and all titles retain the same left edge. In All Threads append a named Topic to the row state after a middle dot. Truncate the Topic first, protecting the state and Send again. Omit the suffix in filtered views and when showing an error.
+Each Thread appears once. Needs you and Working take precedence over Pinned. Show a muted pin beside the time for pinned rows in these first two groups. In Pinned, the heading carries the state and all titles retain the same left edge. In All Threads append a named Topic to the row state after a middle dot. Truncate the Topic first, protecting the state and the row action. Omit the suffix in filtered views and when showing an error.
 
 Under the full Thread header's status, center a 44px row with a folder or inbox glyph, the Topic name or “Unfiled” and a down chevron in `action`, then a pin glyph and “Pin” or “Unpin” in `ink`. Both controls use small text at weight 500. The Topic control opens Move to Topic. Keep a Thread menu at the upper right for access when the header scrolls away, centered 38px from the top on desktop. It stays visible even before the title scrolls away, an exception to the empty area in Layout. Its actions are listed in [The Thread menu](#the-thread-menu). On phones the approved Thread menu occupies the right 56px slot of the pinned bar, including before the title scrolls away. This is an exception to the empty slot rule below.
 
@@ -354,7 +376,7 @@ Use the Settings Field and Input for “Topic name”. Disable Create Topic or S
 
 A row links to its Thread, in two lines, with 10px by 24px padding (10px by 22px on a phone). A row action is a separate button beside the link, never inside it. It has no card, tint, or divider of its own.
 
-1. The Thread's label, its first message, on one line with an ellipsis; when the first message has only attachments, its first attachment's name (the list row's `titleFromAttachment`), cut in the middle so its extension stays: `--text-base` at weight 500 at desktop width, `--text-lg` on a phone. The time of its latest activity sits at the right in `--text-sm` `ink-muted` with tabular figures: a clock time today, then "Yesterday", then a weekday within the past week, then a day and short month.
+1. The Thread's label, its first message, on one line with an ellipsis; when the first message has only attachments, its first attachment's name (the list row's `titleFromAttachment`), cut in the middle so its extension stays: `--text-base` at weight 500 at desktop width, `--text-lg` on a phone. The time of its latest activity sits at the right in `--text-sm` `ink-muted` with tabular figures: a clock time today, then "Yesterday", then a weekday within the past week, then a day and short month. A Thread whose first Input is not a chat message takes its label from its title (see [Header](#header)). When the Thread's latest Input came from a Schedule, a Caller or a Trigger, that kind's glyph sits before the time in `ink-muted`, at the pin's size, at least 12px clear of the label. A pinned row in Needs you or Working shows the kind's glyph, then the pin, then the time, with one even gap.
 2. The state: the contract's glyph in a fixed 18px slot, and a short fixed phrase in `--text-sm` `ink-muted`. Waiting rows use the slip's heading for the kind ("Needs your approval", "Needs your answer", "Needs a secret") with the `lamp` disc. Outcome rows say "Reply failed", "Reply cut off", or "Reply stopped" with the outcome glyph in `ink`. Live rows say what the Agent is doing and for how long ("Thinking, 40s", "Replying, 2m") with the status line's dots. Finished rows say "Replied" with the ringed check. A Thread with a waiting slip shows the waiting phrase, even if an earlier Run in it failed.
 
 Rows never use the random status phrases, and their glyphs never move: only the open Thread's status line is animated. A row that needs the owner stands out by its band and its glyph, never by color.
@@ -363,11 +385,12 @@ At desktop width, the open Thread's row takes the `column` tone across the list'
 
 ### Row actions
 
-A row in Needs you carries one action, named for what it does: "Answer" for a waiting slip, and "Send again" for a failed, cut-off, or stopped reply. Later kinds of action follow the same pattern: one verb per row.
+A row in Needs you carries one action, named for what it does: "Answer" for a waiting slip, and "Send again" for a failed, cut-off, or stopped reply, or "Run again" when that reply's Input came from a Schedule, a Caller or a Trigger. Later kinds of action follow the same pattern: one verb per row.
 
 The action is a small outlined pill: 30px tall, on `raised`, with a 1.5px `edge-control` edge and its label in `--text-sm` at weight 600 in `ink`. It sits at the end of the row's second line, inset as far as the row's padding, and has a 44px by 44px hit area of its own there, clear of the label line, so it never catches a tap meant for the row. The state phrase stops short of it.
 
 - **Send again** sends a new copy of the owner's message at once, as "Send again" under a failed, cut-off, or stopped reply does. Once the server accepts it, the row moves to Working. When the server refuses it and no Run starts, the row stays in Needs you, and its second line shows the server's sentence, led by the ringed exclamation mark, in place of its state.
+- **Run again** takes Send again's place when the Thread's latest Input came from a Schedule, a Caller or a Trigger. It sends a new copy of that Input at once under its original Principal, as "Run again" in the transcript does, and the row moves or stays as it does for Send again. The pill carries the label alone, with no glyph.
 - **Answer** opens the waiting slip without leaving the open Thread: in a popover at desktop width, in a bottom sheet on a phone. While the slip is showing, the pill stays pressed: `control-pressed` fill, a 1.5px `ink` edge, and the same label. Clicking or tapping outside the slip, or pressing Escape, closes it and releases the pill. Focus moves into the slip when it opens and returns to the pill when it closes.
 
 The slip inside the popover or sheet is the same slip as in the Thread, with the same anatomy, controls, and copy. Answering it closes the popover or sheet, and the Thread's transcript shows the answer as a fold.
@@ -387,7 +410,7 @@ A settled Thread has left the list and stays reachable under Settled. It keeps i
 - **The owner settles it** with Settle Thread in the Thread menu. Settle actions live only in that menu: a row, a reply, and the header carry none. A Thread with a running Run cannot be settled: the item stays in the menu, off, with its reason under it (see [The Thread menu](#the-thread-menu)).
 - **A Thread settles itself** once the owner answers a slip in it and the Run that waited finishes. Any answer counts, a denial included. A pinned Thread never settles itself, and neither does a Thread with no answered slip, so a long-running Thread stays in the list. This rule takes effect when slips are built.
 
-A settled Thread returns to its group in three ways: Undo on the settled note, Return to Threads in its Thread menu, and any new Input in it, Send again included.
+A settled Thread returns to its group in three ways: Undo on the settled note, Return to Threads in its Thread menu, and any new Input in it, Send again and Run again included.
 
 When a Thread settles, a note at the foot of the list says "{label} settled." in `--text-sm` `ink`, followed by an "Undo" text action in `action` at weight 600 with a 44px hit area. A long label is cut with an ellipsis, and " settled." and Undo stay whole. Undo puts the Thread back in its group. A newer note replaces an older one. The note belongs to the tab that settled the Thread: it goes when the owner undoes it, when the Thread returns another way, and on reload.
 
@@ -402,11 +425,11 @@ The Settled view replaces the list's content in the same place: the list's regio
 - **The top bar** begins with "‹ Threads", a text action in `action` at weight 500 whose chevron lines up with the rows' text, back to the list. When Threads need the owner, a `count` disc follows the label 7px after it, counting the Threads in Needs you, because the view hides the Needs you band. At desktop width, New Thread follows; the gear ends the bar.
 - **The title** "Settled" sits under the bar in the filter row's 46px slot, at weight 600, `--text-base` at desktop width and `--text-lg` on a phone, with the number of settled Threads after it in `--text-sm` `ink-muted` at weight 400 with tabular figures.
 - **Groups** sort settled Threads by when they settled, newest first, under the list's quiet headings: "Today", "Yesterday", "Earlier this week", and "Older". A group with no Threads is not shown.
-- **Rows** are the list's rows. The second line is the Thread's last state, with the list's glyph and phrase: "Replied", "Reply failed", "Reply cut off", or "Reply stopped". It names no Topic. The time at the right is when the Thread settled: a clock time in Today and Yesterday, a weekday in Earlier this week, and a day and short month in Older. Settled rows carry no row action.
+- **Rows** are the list's rows. The second line is the Thread's last state, with the list's glyph and phrase: "Replied", "Reply failed", "Reply cut off", or "Reply stopped". It names no Topic. The time at the right is when the Thread settled: a clock time in Today and Yesterday, a weekday in Earlier this week, and a day and short month in Older. Settled rows carry no row action and no kind glyph, because the time beside it would be when the Thread settled.
 
 The view lists every settled Thread, whatever Topic filter the list had, and "‹ Threads" returns to the list as the owner left it. With no settled Threads, the view says "No settled Threads." in `ink-muted` under the title.
 
-A settled Thread opens like any Thread, at its newest message, and its row in the Settled view becomes the open row. Its status line reads "Settled at 07:04" in the idle style, whatever its last Run's outcome; a failed, cut-off, or stopped reply keeps its fold and Send again in the transcript. On a phone, its way back returns to the Settled view and keeps the `count` disc for the Threads in Needs you.
+A settled Thread opens like any Thread, at its newest message, and its row in the Settled view becomes the open row. Its status line reads "Settled at 07:04" in the idle style, whatever its last Run's outcome; a failed, cut-off, or stopped reply keeps its fold and Send again or Run again in the transcript. On a phone, its way back returns to the Settled view and keeps the `count` disc for the Threads in Needs you.
 
 The composer of a settled Thread is the ordinary composer. While its draft holds text or an attachment, a hint above it reads "Sending returns this Thread to Threads", led by the Return to Threads glyph at 18px in `ink-muted`, in the style of the hint on phone home. When a settled Thread returns while it is open, it stays open, and the list's region shows the list with its row open. A Topic filter stays as the owner left it: a returned Thread outside the filter stays open with no open row.
 
@@ -480,25 +503,26 @@ The three waiting lists show the slip kind's lamp. A waiting list with no phrase
 
 The app builds these parts from ui-sdk components.
 
-| Part                                                                        | ui-sdk component                                                                              |
-| --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| Slip buttons, choices, Open, Send again, attach, send, Stop, and remove     | Button                                                                                        |
-| "Something else…" and its free-answer field                                 | Collapsible, with a Field and an Input                                                        |
-| The secret field                                                            | Field, with a Password Input; its note is the Field's description                             |
-| The reveal toggle                                                           | Toggle, with a visible pressed state                                                          |
-| The slip fold and the byline fold                                           | Collapsible trigger, in two variants                                                          |
-| The way back in a Thread on a phone, and settings                           | Button                                                                                        |
-| Row actions, New Thread in the top bar, and Undo                            | Button; a row action shows its pressed state through `aria-expanded`                          |
-| Settle Thread and Return to Threads in the Thread menu                      | Button; Settle Thread is `aria-disabled` while a Run is running, so its reason stays readable |
-| Slip and Topic popovers on desktop                                          | Popover with its trigger                                                                      |
-| Slip and Topic sheets on a phone                                            | Drawer from the bottom edge                                                                   |
-| A row in the list, the Settled entry, and the Settled view's way back       | A plain link; no ui-sdk component                                                             |
-| The composer's message field                                                | Field, with a Textarea                                                                        |
-| Settings fields: the name, the highlight, the instructions, and each phrase | Field, with an Input, or a Textarea for the instructions; a hint is the Field's description   |
-| Provider and Model menus                                                    | Field with a Select                                                                           |
-| Save, Discard, Change image, a phrase list's pen, remove, and Add a phrase  | Button                                                                                        |
-| Theme choices, Use, Reset to default                                        | Button                                                                                        |
-| A row in the settings index                                                 | A plain link; no ui-sdk component                                                             |
+| Part                                                                               | ui-sdk component                                                                                      |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Slip buttons, choices, Open, Send again, Run again, attach, send, Stop, and remove | Button                                                                                                |
+| "Something else…" and its free-answer field                                        | Collapsible, with a Field and an Input                                                                |
+| The secret field                                                                   | Field, with a Password Input; its note is the Field's description                                     |
+| The reveal toggle                                                                  | Toggle, with a visible pressed state                                                                  |
+| The slip fold and the byline fold                                                  | Collapsible trigger, in two variants                                                                  |
+| The fold of an Input from a Schedule, a Caller or a Trigger                        | The slip fold's Collapsible trigger; its source name truncates, and its verb, time and chevron do not |
+| The way back in a Thread on a phone, and settings                                  | Button                                                                                                |
+| Row actions, New Thread in the top bar, and Undo                                   | Button; a row action shows its pressed state through `aria-expanded`                                  |
+| Settle Thread and Return to Threads in the Thread menu                             | Button; Settle Thread is `aria-disabled` while a Run is running, so its reason stays readable         |
+| Slip and Topic popovers on desktop                                                 | Popover with its trigger                                                                              |
+| Slip and Topic sheets on a phone                                                   | Drawer from the bottom edge                                                                           |
+| A row in the list, the Settled entry, and the Settled view's way back              | A plain link; no ui-sdk component                                                                     |
+| The composer's message field                                                       | Field, with a Textarea                                                                                |
+| Settings fields: the name, the highlight, the instructions, and each phrase        | Field, with an Input, or a Textarea for the instructions; a hint is the Field's description           |
+| Provider and Model menus                                                           | Field with a Select                                                                                   |
+| Save, Discard, Change image, a phrase list's pen, remove, and Add a phrase         | Button                                                                                                |
+| Theme choices, Use, Reset to default                                               | Button                                                                                                |
+| A row in the settings index                                                        | A plain link; no ui-sdk component                                                                     |
 
 The app does not use toasts. An outcome shows in the transcript, as a fold or a reply, and settling shows as the note at the foot of the list.
 
@@ -509,4 +533,4 @@ The app does not use toasts. An outcome shows in the transcript, as a fold or a 
 - Motion (the status glyphs, the halo, and the caret) stops when the user prefers reduced motion. Each state still reads in a still frame.
 - A popover or bottom sheet takes focus when it opens, closes on Escape, and returns focus to the control that opened it.
 - When a control the owner used disappears, focus moves to the nearest survivor: after answering from a row, to that Thread's row if it stays in the list, otherwise to the next row, otherwise to the list's top bar, because a group's heading goes with its last Thread. After Settle Thread, focus returns to the Thread menu's button at desktop width, and on a phone to Undo in the settled note. After Return to Threads, focus returns to the Thread menu's button on both layouts. After Undo, focus moves to the returned Thread's row when the list shows it, otherwise to the list's top bar.
-- Meaning never rests on color alone: a slip's kind is its glyph and heading, and its state is its shape (open slip or fold) and its sentence.
+- Meaning never rests on color alone: a slip's kind is its glyph and heading, and its state is its shape (open slip or fold) and its sentence. An Input's kind is its glyph, its fold's sentence, and its source line; a row's kind glyph has a text alternative that names the kind ("from a Schedule", "from a Caller", "from a Trigger").

@@ -163,12 +163,13 @@ test('a call the Policy denies never reaches its implementation, and the model i
   expect(events.at(-1)).toMatchObject({ _tag: 'RunCompleted' });
 });
 
-// The owner's consequential calls are reviewed by the default rows. A call
-// the Policy asks about waits for the owner (tests/waiting-run.test.ts).
-test('a call the Policy marks review never reaches its implementation, and is refused because the Judge is not available yet', async () => {
+// The owner's consequential calls are reviewed by the default rows
+// (tests/judge.test.ts). A call the Policy asks about waits for the owner
+// (tests/waiting-run.test.ts).
+test('a call the Policy marks review never reaches its implementation unjudged: a Run given no Judge asks the owner', async () => {
   const { tool, ran } = countedTool('send_note', 'consequential');
 
-  const events = await withStore(
+  const { events, approvals } = await withStore(
     Effect.gen(function* () {
       yield* turn({
         runId: 'r1',
@@ -177,7 +178,7 @@ test('a call the Policy marks review never reaches its implementation, and is re
         tools: toolRegistry([tool]),
         policy: defaultPolicy,
       });
-      return yield* log;
+      return { events: yield* log, approvals: yield* (yield* ThreadStore).approvals('t1') };
     }),
   );
 
@@ -185,11 +186,12 @@ test('a call the Policy marks review never reaches its implementation, and is re
   expect(events.find(({ _tag }) => _tag === 'ToolCallDecided')).toMatchObject({
     outcome: 'review',
   });
-  expect(events.find(({ _tag }) => _tag === 'ToolCallEnded')).toMatchObject({
-    outcome: 'refused',
-    content: toolCallRefused.review,
+  expect(events.find(({ _tag }) => _tag === 'JudgeVerdictRecorded')).toMatchObject({
+    verdict: 'ask',
+    failure: 'failed',
   });
-  expect(toolCallRefused.review).toContain('the Judge is not available yet');
+  expect(approvals).toMatchObject([{ toolCallId: 'odin-call-1', why: { source: 'judge' } }]);
+  expect(events.at(-1)).toMatchObject({ _tag: 'RunWaiting' });
 });
 
 test('a call the Policy allows runs, and its record names its outcome, its rule and its table', async () => {
@@ -414,7 +416,8 @@ test('rebuilding the projections reproduces the recorded tables and each decisio
       id: 'odin-call-2',
       policy_outcome: 'review',
       policy_table: defaultPolicy.id,
-      outcome: 'refused',
+      judge_verdict: 'ask',
+      outcome: null,
     },
   ]);
 });

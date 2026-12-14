@@ -5,6 +5,8 @@ import type {
   ApprovalAnswer,
   ApprovalReason,
   ApprovalText,
+  JudgeFailure,
+  JudgeVerdict,
   OdinEvent,
   PolicyOutcome,
   PolicyRuleRef,
@@ -133,6 +135,8 @@ export interface ToolCallRecord {
   readonly ended: boolean;
   /** The Approval the owner was asked for the call, if any. */
   readonly approval: ApprovalRecord | null;
+  /** The Judge's verdict on a call the Policy decided review, once it is recorded. */
+  readonly verdict: JudgeVerdict | null;
 }
 
 /**
@@ -280,6 +284,17 @@ export type Command =
       readonly raisedForUnreadableRule: boolean;
     }
   | {
+      readonly _tag: 'RecordJudgeVerdict';
+      readonly runId: string;
+      readonly toolCallId: string;
+      readonly verdict: JudgeVerdict;
+      readonly reason: string;
+      /** Why Odin could not read the Judge's answer, which makes the verdict ask; null when it could. */
+      readonly failure: JudgeFailure | null;
+      /** The Judge's Model call. */
+      readonly modelCallId: string;
+    }
+  | {
       readonly _tag: 'StartToolCall';
       readonly runId: string;
       readonly step: number;
@@ -399,6 +414,7 @@ export type RejectionRule =
   | 'ToolCallNotOpen'
   | 'ToolCallNotAllowed'
   | 'ToolCallNotRefusable'
+  | 'ToolCallNotReviewed'
   | 'PolicyTableNotRecorded'
   | 'ToolCallNotAsked'
   | 'NothingToWaitFor'
@@ -715,6 +731,7 @@ export function decide(state: DecisionState, command: Command): Decision {
         ? accept()
         : accept({ _tag: 'PolicyTableRecorded', tableId: command.tableId, table: command.table });
     case 'DecideToolCall':
+    case 'RecordJudgeVerdict':
     case 'StartToolCall':
     case 'EndToolCall': {
       const run = state.runs.get(command.runId);
@@ -741,17 +758,23 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (command._tag === 'DecideToolCall') {
         return decideToolCall(state, call, threadId, command);
       }
-      // Only the Policy lets a call start (ADR-0003), and only a call it did
-      // not allow can be refused. An approval lets a call the Policy asked
-      // about start, and never one the Policy has since denied.
+      if (command._tag === 'RecordJudgeVerdict') {
+        return recordJudgeVerdict(call, threadId, command);
+      }
+      // Only the Policy's allow, the Judge's run on a call the Policy
+      // reviews, or the owner's approval lets a call start (ADR-0003), and
+      // only a call the Policy did not allow can be refused. An approval lets
+      // a call start that the Policy or the Judge asked about, and never one
+      // the Policy has since denied.
       if (
         command._tag === 'StartToolCall' &&
         call.decision !== 'allow' &&
+        !(call.decision === 'review' && call.verdict === 'run') &&
         !(approved(call) && call.decision !== 'deny')
       ) {
         return reject(
           'ToolCallNotAllowed',
-          `Tool call ${command.toolCallId} cannot start: neither the Policy nor the owner has allowed it.`,
+          `Tool call ${command.toolCallId} cannot start: neither the Policy, the Judge nor the owner has allowed it.`,
         );
       }
       if (
@@ -863,6 +886,28 @@ function decideToolCall(
 }
 
 /**
+ * Records the Judge's verdict on an open call the Policy decided review. A
+ * call is judged once: a verdict commits with the call's start or its
+ * Approval, so a call with a verdict is never judged again.
+ */
+function recordJudgeVerdict(
+  call: ToolCallRecord,
+  threadId: string,
+  command: Extract<Command, { _tag: 'RecordJudgeVerdict' }>,
+): Decision {
+  if (call.decision !== 'review' || call.verdict !== null) {
+    return reject(
+      'ToolCallNotReviewed',
+      call.verdict === null
+        ? `Tool call ${call.id} cannot be judged: the Policy decided it ${call.decision ?? 'nothing yet'}.`
+        : `Tool call ${call.id} has already been judged.`,
+    );
+  }
+  const { _tag, ...verdict } = command;
+  return accept({ _tag: 'JudgeVerdictRecorded', threadId, ...verdict });
+}
+
+/**
  * Whether a Run's recorded steps already end its loop, so that it only needs
  * Run completed: its last recorded step is a reply that called no tool.
  */
@@ -910,7 +955,7 @@ function approved(call: ToolCallRecord): boolean {
 /**
  * Records the Approval the owner is asked for an open call of a running Run:
  * one the Policy decided ask, or, with the Judge's reason, one it decided
- * review. A call is asked about once.
+ * review that the Judge raised to an ask. A call is asked about once.
  */
 function requestApproval(
   state: DecisionState,
@@ -936,8 +981,12 @@ function requestApproval(
       `Tool call ${command.toolCallId} has already ${call.ended ? 'ended' : 'started'}.`,
     );
   }
-  const asks = command.why.source === 'policy' ? 'ask' : 'review';
-  if (call.decision !== asks || call.approval !== null) {
+  // The Policy's ask asks; a reviewed call asks only on the Judge's ask.
+  const asks =
+    command.why.source === 'policy'
+      ? call.decision === 'ask'
+      : call.decision === 'review' && call.verdict === 'ask';
+  if (!asks || call.approval !== null) {
     return reject(
       'ToolCallNotAsked',
       call.approval === null

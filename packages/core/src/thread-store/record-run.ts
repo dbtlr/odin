@@ -3,6 +3,9 @@ import { EventType } from '@tanstack/ai';
 import type { FetchWrapper, StreamChunk } from '@tanstack/ai';
 import type { AIError } from '@tanstack/ai-effect';
 import { Cause, Clock, Deferred, Effect, Exit, Option, Ref, Stream } from 'effect';
+import { ConfigError } from '../agent-config.ts';
+import { consultJudge, judgeCaseOf } from '../judge.ts';
+import type { Judge } from '../judge.ts';
 import { decidePolicy, defaultPolicy } from '../policy.ts';
 import type { PolicyDecision, PolicyInForce } from '../policy.ts';
 import { toolRegistry } from '../tools.ts';
@@ -56,15 +59,25 @@ export function odinToolCallId(): string {
 }
 
 /**
- * What the model is sent for a tool call the Policy did not allow, which
- * never reached its tool (ADR-0003). The Judge does not exist yet, so a call
- * that is reviewed is refused.
+ * What the model is sent for a tool call the Policy denied, which never
+ * reached its tool (ADR-0003).
  */
 export const toolCallRefused = {
   deny: 'The Policy denies this tool call, so Odin did not run it.',
-  review:
-    'The Policy has a Judge review this tool call before it runs, and the Judge is not available yet, so Odin did not run it.',
 } as const;
+
+/**
+ * The Judge of a Run given none: every call it reviews asks the owner, with
+ * a reason that says its Model call failed. Its record names the Run's own
+ * model, which is the Judge's when nothing else is configured.
+ */
+export function unconfiguredJudge(model: ModelCallTarget): Judge {
+  return {
+    model,
+    timeoutMs: 30_000,
+    chunks: () => Stream.fail(new ConfigError({ message: 'No Judge is configured for this Run.' })),
+  };
+}
 
 /**
  * The name of the `CUSTOM` chunk that ends a Run's live output when the Run
@@ -108,17 +121,19 @@ export const approvalAnswered = {
 
 /**
  * What the loop does with the Policy's decision on a call: run it, refuse it
- * with what the model is told, or ask the owner, saying why.
+ * with what the model is told, have the Judge review it, or ask the owner,
+ * saying why.
  */
 type PolicyAction =
   | { readonly kind: 'run' }
   | { readonly kind: 'refuse'; readonly reason: string }
+  | { readonly kind: 'review' }
   | { readonly kind: 'ask'; readonly why: ApprovalReason };
 
 /**
- * The loop's action for each outcome, kept apart from the decision. Waiting
- * on the Judge for review will replace its branch, and the Judge raises a
- * call to an ask through the same path as the Policy's ask.
+ * The loop's action for each outcome, kept apart from the decision. Only a
+ * review reaches the Judge, which runs the call or raises it to an ask
+ * through the same path as the Policy's ask.
  */
 function actionFor(decision: PolicyDecision): PolicyAction {
   const { outcome } = decision;
@@ -128,7 +143,7 @@ function actionFor(decision: PolicyDecision): PolicyAction {
     case 'deny':
       return { kind: 'refuse', reason: toolCallRefused.deny };
     case 'review':
-      return { kind: 'refuse', reason: toolCallRefused.review };
+      return { kind: 'review' };
     case 'ask':
       return {
         kind: 'ask',
@@ -324,13 +339,15 @@ export const makeRunStop: Effect.Effect<RunStop> = Effect.gen(function* () {
  * tool ends the Run, and Run completed commits next. Otherwise the Policy
  * decides each tool call before it starts (ADR-0003), from the Tool class and
  * the Principal of the Run's Input, and the decision commits with the call's
- * start, its refusal, or its Approval. A call the Policy allows is recorded as
- * started before its tool runs, and its result or error after, with the time
- * it took; a call it does not allow reaches its tool only when the owner
- * approves it. Then the next Model call is made, unless a call still waits for
- * the owner: then the Run's chunks end on the waiting notice and the Run is
- * recorded as waiting, not failed (ADR-0010). A Run that continues starts by
- * running the tool calls its last reply made that have no result.
+ * start, its refusal, or its Approval. A call the Policy reviews goes to
+ * `judge`, whose verdict runs it or asks the owner. A call that runs is
+ * recorded as started before its tool runs, and its result or error after,
+ * with the time it took; a call that the Policy does not allow reaches its
+ * tool only when the Judge lets a reviewed call run or the owner approves it.
+ * Then the next Model call is made, unless a call still waits for the owner:
+ * then the Run's chunks end on the waiting notice and the Run is recorded as
+ * waiting, not failed (ADR-0010). A Run that continues starts by running the
+ * tool calls its last reply made that have no result.
  *
  * When `stop` stops the Run, the stream is interrupted, along with a tool that
  * is running; the text of each message so far commits with Run stopped, and
@@ -353,6 +370,7 @@ export function recordRun({
   maxModelCalls = maxModelCallsPerRun,
   newToolCallId = odinToolCallId,
   newApprovalId = randomUUID,
+  judge = unconfiguredJudge(model),
 }: {
   readonly runId: string;
   readonly threadId: string;
@@ -374,6 +392,8 @@ export function recordRun({
   readonly newToolCallId?: () => string;
   /** Makes the id of each Approval the Run asks for. A random UUID by default. */
   readonly newApprovalId?: () => string;
+  /** The Judge that reviews the calls the Policy marks review. With none, each such call asks the owner. */
+  readonly judge?: Judge;
 }): Stream.Stream<StreamChunk, AIError | StoreError | CommandRejected, ThreadStore> {
   return Stream.unwrap(
     Effect.gen(function* () {
@@ -595,21 +615,28 @@ export function recordRun({
           return { pass: [chunk], last: false };
         });
 
+      /**
+       * Keeps the exact request of Model call `modelCallId` as its Context
+       * before it goes out. The model client sends the same request again
+       * after a 429, a 5xx or a dropped connection, so only the first attempt
+       * records it.
+       */
+      const contextRecorder = (modelCallId: string): FetchWrapper => {
+        let contextRecorded = false;
+        return (next) => async (input, init) => {
+          const body = bodyText(init);
+          if (body !== undefined && !contextRecorded) {
+            contextRecorded = true;
+            await Effect.runPromise(store.recordContext({ modelCallId, threadId, body }));
+          }
+          return next(input, init);
+        };
+      };
+
       // One Model call, with its record begun before its request goes out.
       const modelCall = Stream.unwrap(
         Effect.map(startCall, (modelCallId) => {
-          // Keeps the exact request as the call's Context before it goes out. The
-          // model client sends the same request again after a 429, a 5xx or a
-          // dropped connection, so only the first attempt records it.
-          let contextRecorded = false;
-          const wrapFetch: FetchWrapper = (next) => async (input, init) => {
-            const body = bodyText(init);
-            if (body !== undefined && !contextRecorded) {
-              contextRecorded = true;
-              await Effect.runPromise(store.recordContext({ modelCallId, threadId, body }));
-            }
-            return next(input, init);
-          };
+          const wrapFetch = contextRecorder(modelCallId);
           return chunks(wrapFetch).pipe(
             Stream.mapEffect(passOn),
             Stream.takeUntil(({ last }) => last),
@@ -716,8 +743,9 @@ export function recordRun({
        * the Approval with the text the tool writes from the call's arguments
        * and `why` it asks, in one transaction. The call then waits for the
        * answer, and the Run waits once every other call has its result. The
-       * Policy's ask comes here, and so will the Judge's, with its reason. A
-       * call whose arguments do not fit fails without asking.
+       * Policy's ask comes here; the Judge's ask records its Approval in
+       * `review`, in the verdict's transaction. A call whose arguments do not
+       * fit fails without asking.
        */
       const askOwner = (
         call: ToolCallRecord,
@@ -744,6 +772,145 @@ export function recordRun({
             },
           ]);
           return Option.none<ToolCallEnd>();
+        });
+
+      /**
+       * Has the Judge review a call the Policy decided review (ADR-0003). The
+       * Judge's Model call is recorded like any other, with the purpose
+       * `judge`, its own Context and the step of the reply that made the
+       * call; it is no step of the Run, and its request and answer never
+       * enter a reply's context. Its end commits in one transaction with
+       * `decided`, the verdict, and then the call's start on run or its
+       * Approval on ask, so a call is judged at most once. A call whose
+       * arguments do not fit fails without a Judge. A call cut off by a stop
+       * or a restart before that commit has no decision, so a Run that
+       * continues judges it again.
+       */
+      const review = (
+        call: ToolCallRecord,
+        tool: OdinTool,
+        principal: Principal,
+        decided: ReadonlyArray<Command>,
+      ) =>
+        Effect.gen(function* () {
+          const prepared = yield* Effect.exit(tool.prepare(call.arguments));
+          if (Exit.isFailure(prepared)) {
+            return Option.some(
+              yield* endWith(decided, notStarted(call, failureReason(prepared.cause))),
+            );
+          }
+          const modelCallId = randomUUID();
+          const startedAt = yield* now;
+          const committed = yield* Ref.make(false);
+          const judging = Effect.gen(function* () {
+            yield* store.startModelCall({
+              id: modelCallId,
+              runId,
+              threadId,
+              step: call.replyStep,
+              purpose: 'judge',
+              provider: judge.model.provider,
+              model: judge.model.model,
+              startedAt: new Date(startedAt).toISOString(),
+            });
+            const judgeCase = judgeCaseOf({
+              tool,
+              argumentsText: call.arguments,
+              principal,
+              ownerMessages: yield* store.ownerMessages(threadId),
+            });
+            const { heard, reading } = yield* consultJudge({
+              judge,
+              judgeCase,
+              threadId,
+              runId,
+              wrapFetch: contextRecorder(modelCallId),
+            });
+            const { verdict } = reading;
+            const next: Command =
+              verdict === 'run'
+                ? {
+                    _tag: 'StartToolCall',
+                    runId,
+                    step: yield* takeStep,
+                    toolCallId: call.id,
+                    toolClass: tool.toolClass,
+                    principal,
+                  }
+                : {
+                    _tag: 'RequestApproval',
+                    runId,
+                    toolCallId: call.id,
+                    approvalId: newApprovalId(),
+                    text: prepared.value.approval,
+                    why: { source: 'judge', reason: reading.reason },
+                  };
+            const endedAt = yield* now;
+            yield* Effect.uninterruptible(
+              store
+                .endModelCall(
+                  {
+                    id: modelCallId,
+                    endedAt: new Date(endedAt).toISOString(),
+                    outcome: heard.finished ? 'finished' : 'failed',
+                    firstChunkMs:
+                      heard.firstChunkAt === undefined ? null : heard.firstChunkAt - startedAt,
+                    usage: heard.usage,
+                    finishReason: heard.finishReason,
+                    error: heard.error,
+                    response: [...heard.texts].map(([messageId, answer]) => ({
+                      messageId,
+                      text: answer,
+                    })),
+                  },
+                  [
+                    ...decided,
+                    {
+                      _tag: 'RecordJudgeVerdict',
+                      runId,
+                      toolCallId: call.id,
+                      verdict,
+                      reason: reading.reason,
+                      failure: reading.failure,
+                      modelCallId,
+                    },
+                    next,
+                  ],
+                )
+                .pipe(Effect.andThen(Ref.set(committed, true))),
+            );
+            return verdict;
+          });
+          // A stop, or any other interruption, ends the Judge's Model call
+          // with no verdict; the stop records the call as not run.
+          const verdict = yield* judging.pipe(
+            Effect.onInterrupt(() =>
+              Effect.gen(function* () {
+                if (yield* Ref.get(committed)) {
+                  return;
+                }
+                const stopping = yield* Deferred.isDone(control.requested);
+                yield* store
+                  .endModelCall(
+                    {
+                      id: modelCallId,
+                      endedAt: new Date(yield* now).toISOString(),
+                      outcome: stopping ? 'stopped' : 'failed',
+                      firstChunkMs: null,
+                      usage: null,
+                      finishReason: null,
+                      error: stopping ? null : interrupted,
+                      response: [],
+                    },
+                    [],
+                  )
+                  .pipe(Effect.ignore);
+              }),
+            ),
+          );
+          return verdict === 'run'
+            ? Option.some(yield* runAllowed(call, tool, principal, [], false))
+            : Option.none<ToolCallEnd>();
         });
 
       /**
@@ -867,6 +1034,8 @@ export function recordRun({
                   durationMs: null,
                 }),
               );
+            case 'review':
+              return yield* review(call, tool, principal, decided);
             case 'ask':
               return yield* askOwner(call, tool, decided, action.why);
             default: {

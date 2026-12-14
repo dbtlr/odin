@@ -17,7 +17,10 @@ export const requestOf = Schema.decodeUnknownSync(
   ),
 );
 
-/** One scripted answer: text, tool calls, or both. `hang` streams it and then never ends. */
+/**
+ * One scripted answer: text, tool calls, or both. `hang` streams it and then
+ * never ends. `status` answers with that HTTP error status instead.
+ */
 export interface ScriptedReply {
   readonly text?: string;
   readonly toolCalls?: ReadonlyArray<{
@@ -26,6 +29,7 @@ export interface ScriptedReply {
     readonly arguments: string;
   }>;
   readonly hang?: boolean;
+  readonly status?: number;
 }
 
 function chunk(delta: unknown, finish: string | null = null) {
@@ -39,6 +43,12 @@ function chunk(delta: unknown, finish: string | null = null) {
 }
 
 function streamOf(reply: ScriptedReply): Response {
+  if (reply.status !== undefined) {
+    return Response.json(
+      { error: { message: 'The model stand-in refused the request.' } },
+      { status: reply.status },
+    );
+  }
   const toolCalls = reply.toolCalls ?? [];
   const deltas = [
     ...(reply.text === undefined ? [] : [chunk({ role: 'assistant', content: reply.text })]),

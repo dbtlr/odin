@@ -7,6 +7,7 @@ import { fakeText } from '@tanstack/ai/testing';
 import { Effect, Option, Stream } from 'effect';
 import type { SqlClient } from 'effect/sql';
 import { afterEach, beforeEach, expect, test } from 'vite-plus/test';
+import { defaultPolicy } from '../src/policy.ts';
 import { startRun } from '../src/run.ts';
 import { cutOffTwiceReason, toolCallCutOff } from '../src/thread-store/decider.ts';
 import { threadModelMessages } from '../src/thread-store/model-messages.ts';
@@ -17,6 +18,7 @@ import { ThreadStore, threadStoreLayer } from '../src/thread-store/store.ts';
 import { toolRegistry } from '../src/tools.ts';
 import { agent, inForce, modelSelection, openTurn, owner } from './fixtures.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
+import { judgeAnswer, standInJudge } from './fixtures/stand-in-judge.ts';
 import { asksForNotes, lookupWord, sendNote } from './fixtures/test-tools.ts';
 
 const childScript = fileURLToPath(new URL('fixtures/run-until-killed.ts', import.meta.url));
@@ -50,7 +52,9 @@ async function killMidRun(
     | 'parked'
     | 'answered'
     | 'approved-running'
-    | 'approved-result' = 'reply',
+    | 'approved-result'
+    | 'judging'
+    | 'judged-running' = 'reply',
 ): Promise<void> {
   const child = spawn(process.execPath, [childScript, file, point], {
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -621,5 +625,100 @@ test('an approved call whose result was recorded before a restart is not run aga
   expect(result.ran).toEqual([]);
   expect(noteCall(result.log)).toMatchObject({ starts: 1, ended: { outcome: 'returned' } });
   expect(result.log.at(-2)).toMatchObject({ _tag: 'AssistantMessageRecorded', text: 'Done.' });
+  expect(result.r1).toEqual(Option.some('completed'));
+});
+
+// A reviewed call across a restart (docs/thread-store.md, "The Judge"). A
+// Judge call changes nothing outside Odin, so one cut off is made again; a
+// call with a recorded verdict is never judged twice.
+
+/**
+ * Recovers the Runs a killed process left, and continues Run r1 under the
+ * default Policy with a Judge that lets send_note run. Reports what ran, the
+ * Judge's requests, the Run's Model calls, the log and the Run's status.
+ */
+const recoverAndJudge = Effect.gen(function* () {
+  const store = yield* ThreadStore;
+  const [continued] = yield* recover('o2');
+  const ran: Array<string> = [];
+  const tools = toolRegistry([
+    sendNote((note) =>
+      Effect.sync(() => {
+        ran.push(`send_note ${note}`);
+        return { sent: true };
+      }),
+    ),
+  ]);
+  const { judge, state } = standInJudge([judgeAnswer('run', 'The owner asked for it.')]);
+  const model = scriptedCompletions([{ text: 'Done.' }]);
+  yield* recordRun({
+    runId: 'r1',
+    threadId: 't1',
+    step: (continued?.step ?? 0) + 1,
+    model: modelSelection,
+    tools,
+    policy: defaultPolicy,
+    judge,
+    newToolCallId: () => 'unused',
+    chunks: (wrapFetch) =>
+      Stream.unwrap(
+        Effect.map(threadModelMessages('t1'), (messages) =>
+          startRun({
+            agent,
+            adapter: model.adapter,
+            messages,
+            threadId: 't1',
+            runId: 'r1',
+            tools,
+            wrapFetch: model.wrapFetch(wrapFetch),
+          }),
+        ),
+      ),
+  }).pipe(Stream.runDrain);
+  return {
+    ran,
+    judgeRequests: state.requests,
+    calls: yield* store.modelCalls('r1'),
+    log: (yield* store.events).map(({ event }) => event),
+    r1: yield* runStatus('r1'),
+  };
+});
+
+test('a reviewed call whose Judge call a restart cut off is judged again when the Run continues', async () => {
+  await killMidRun('judging');
+
+  const result = await withStore(recoverAndJudge);
+
+  expect(result.judgeRequests).toBe(1);
+  expect(result.ran).toEqual(['send_note hi']);
+  expect(
+    result.calls
+      .filter(({ purpose }) => purpose === 'judge')
+      .map(({ outcome, endedAt }) => ({ outcome, ended: endedAt !== null })),
+  ).toEqual([
+    // The cut-off call keeps its row with no end.
+    { outcome: null, ended: false },
+    { outcome: 'finished', ended: true },
+  ]);
+  expect(result.log.filter(({ _tag }) => _tag === 'ToolCallDecided')).toHaveLength(1);
+  expect(result.log.filter(({ _tag }) => _tag === 'JudgeVerdictRecorded')).toMatchObject([
+    { verdict: 'run' },
+  ]);
+  expect(result.r1).toEqual(Option.some('completed'));
+});
+
+test('a reviewed call the Judge let run is not judged again after a restart, and is cut off as any started call is', async () => {
+  await killMidRun('judged-running');
+
+  const result = await withStore(recoverAndJudge);
+
+  expect(result.judgeRequests).toBe(0);
+  expect(result.ran).toEqual([]);
+  expect(result.calls.filter(({ purpose }) => purpose === 'judge')).toHaveLength(1);
+  expect(result.log.filter(({ _tag }) => _tag === 'JudgeVerdictRecorded')).toHaveLength(1);
+  expect(result.log.find(({ _tag }) => _tag === 'ToolCallEnded')).toMatchObject({
+    outcome: 'cut-off',
+    content: toolCallCutOff.restart,
+  });
   expect(result.r1).toEqual(Option.some('completed'));
 });

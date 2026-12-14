@@ -33,6 +33,7 @@ const unusedStore = {
   // A Run that has made no Model call is under its limit.
   modelCalls: () => Effect.succeed([]),
   contextRequest: () => Effect.die('unused'),
+  ownerMessages: () => Effect.die('unused'),
   attachmentContent: () => Effect.die('unused'),
   searchHistory: () => Effect.die('unused'),
   readThreadHistory: () => Effect.die('unused'),

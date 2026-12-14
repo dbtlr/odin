@@ -79,6 +79,43 @@ export type StoreConfig = typeof StoreConfig.Type;
 /** The Thread store file used when `store.file` is not set, relative to the working directory. */
 export const defaultStoreFile = 'odin.db';
 
+// The Judge (docs/configuration.md, "The Judge"): which configured provider
+// and model reviews the calls the Policy marks review, and how long one
+// review may take.
+
+/** How long one Judge call may take when the file sets no timeout, in seconds. */
+export const defaultJudgeTimeoutSeconds = 30;
+
+const isPositive = Schema.makeFilter<number>(
+  (value) => (Number.isFinite(value) && value > 0) || 'Expected a positive number of seconds',
+);
+
+export const JudgeConfig = Schema.Struct({
+  /** A configured provider's name (`Default` is the Agent's own endpoint) and a model id. With none, the Agent's own model. */
+  model: Schema.optionalKey(
+    Schema.Struct({ provider: Schema.NonEmptyString, model: Schema.NonEmptyString }),
+  ),
+  timeoutSeconds: Schema.optionalKey(Schema.Number.check(isPositive)),
+});
+export type JudgeConfig = typeof JudgeConfig.Type;
+
+/** The providers a file configures: `Default`, from the Agent's model, and then each entry of `providers`. */
+export function configuredProviders(
+  config: Pick<OdinConfig, 'agent' | 'providers'>,
+): ReadonlyArray<{ readonly name: string; readonly baseURL: string; readonly apiKeyEnv: string }> {
+  const { baseURL, apiKeyEnv } = config.agent.model;
+  return [{ name: 'Default', baseURL, apiKeyEnv }, ...(config.providers ?? [])];
+}
+
+/** What is wrong with the file's judge section beyond its shape: a selection that names no configured provider. */
+function judgeProblem(config: OdinConfig): string | undefined {
+  const named = config.judge?.model?.provider;
+  const names = configuredProviders(config).map(({ name }) => name);
+  return named === undefined || names.includes(named)
+    ? undefined
+    : `judge.model.provider names the provider ${JSON.stringify(named)}, which is not configured. Name one of: ${names.join(', ')}.`;
+}
+
 /** The whole configuration file. See docs/configuration.md. */
 export const OdinConfig = Schema.Struct({
   agent: AgentConfig,
@@ -89,6 +126,8 @@ export const OdinConfig = Schema.Struct({
    * read warns and never fails the file (docs/configuration.md, "The Policy").
    */
   policy: Schema.optionalKey(Schema.Json),
+  /** The Judge's model and timeout. See docs/configuration.md, "The Judge". */
+  judge: Schema.optionalKey(JudgeConfig),
 });
 export type OdinConfig = typeof OdinConfig.Type;
 
@@ -125,6 +164,8 @@ export function storeFilePath({
 
 /** Reads and validates the config file at `path`. */
 export function loadOdinConfig(path: string): Effect.Effect<OdinConfig, ConfigError> {
+  const invalid = (message: string) =>
+    new ConfigError({ message: `The Odin config at ${path} is invalid:\n${message}` });
   return Effect.gen(function* () {
     const text = yield* Effect.tryPromise({
       try: () => readFile(path, 'utf8'),
@@ -135,12 +176,11 @@ export function loadOdinConfig(path: string): Effect.Effect<OdinConfig, ConfigEr
             : `Could not read the Odin config at ${path}: ${String(cause)}`,
         }),
     });
-    return yield* decodeOdinConfig(text).pipe(
-      Effect.mapError(
-        (error) =>
-          new ConfigError({ message: `The Odin config at ${path} is invalid:\n${error.message}` }),
-      ),
+    const config = yield* decodeOdinConfig(text).pipe(
+      Effect.mapError((error) => invalid(error.message)),
     );
+    const problem = judgeProblem(config);
+    return problem === undefined ? config : yield* Effect.fail(invalid(problem));
   });
 }
 

@@ -107,3 +107,6 @@ export { runInProgress, type ApprovalState } from './thread-store/decider.ts';
 export type { ApprovalAnswer, ApprovalReason } from './thread-store/events.ts';
 export type { Approval } from './thread-store/store.ts';
 export type { ExchangeApproval } from './thread-store/chat-view.ts';
+// The Judge, which reviews the calls the Policy marks review (ADR-0003).
+export { configuredJudge, judgeInstructions, type Judge } from './judge.ts';
+export { configuredProviders, JudgeConfig } from './agent-config.ts';

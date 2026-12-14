@@ -214,6 +214,12 @@ const storedSamples: ReadonlyArray<{
       '{"_tag":"ApprovalAnswered","threadId":"t1","runId":"r1","step":4,"approvalId":"a1","toolCallId":"call-1","answer":"approved","principal":{"kind":"owner"},"waitedMs":4200}',
   },
   {
+    type: 'JudgeVerdictRecorded',
+    version: 1,
+    payload:
+      '{"_tag":"JudgeVerdictRecorded","threadId":"t1","runId":"r1","toolCallId":"call-2","verdict":"ask","reason":"The Judge could not be read: it did not answer within 30 seconds.","failure":"timeout","modelCallId":"judge-1"}',
+  },
+  {
     type: 'RunCompleted',
     version: 1,
     payload: '{"_tag":"RunCompleted","threadId":"t1","runId":"r1"}',

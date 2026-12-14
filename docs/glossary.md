@@ -56,7 +56,7 @@ One request that Odin sends to a model, with the response to it. A Run makes one
 _Avoid_: Completion, generation, LLM call
 
 **Context**:
-Exactly what one Model call was sent. For a reply, that is the Agent's instructions, the part of the Thread's history in view, and the tools offered.
+Exactly what one Model call was sent. For a reply, that is the Agent's instructions, the part of the Thread's history in view, and the tools offered. For a Judge's verdict, that is the Judge's instructions, the one call it reads, the Principal, and the owner's chat messages in the Thread, with each Attachment named.
 _Avoid_: Prompt, window, payload
 
 **Compaction**:

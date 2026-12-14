@@ -73,6 +73,12 @@ export interface ToolCallLine {
   readonly outcome?: Exclude<ToolCallOutcome, 'refused'>;
   /** How long the tool ran, or null when it did not run to an end. */
   readonly durationMs?: number | null;
+  /**
+   * The Judge's reason, when the Policy had the call reviewed and the Judge
+   * let it run. A call the Judge raised to an ask carries its reason on its
+   * Approval's `why` instead.
+   */
+  readonly judgedToRun?: string;
 }
 export interface TranscriptEntry extends Exchange {
   /** The texts of the Run's replies, in order; a reply that only called tools has none. */
@@ -182,6 +188,12 @@ export function chatViewOf(
       continue;
     }
     if (event._tag === 'ToolCallDecided') {
+      continue;
+    }
+    if (event._tag === 'JudgeVerdictRecorded') {
+      if (event.verdict === 'run') {
+        toolCallLine(runId, event.toolCallId, { judgedToRun: event.reason });
+      }
       continue;
     }
     if (event._tag === 'ApprovalRequested') {

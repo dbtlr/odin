@@ -17,6 +17,11 @@
 // - answered: the owner approved send_note, and the call has not started.
 // - approved-running: the approved send_note is running.
 // - approved-result: send_note returned, and the next Model call's partial reply is in flight.
+//
+// With the default Policy, which has a Judge review send_note (docs/thread-store.md, "The Judge"):
+//
+// - judging: the Judge's request is out, and its answer never comes.
+// - judged-running: the Judge let send_note run, and it is running.
 import { EventType } from '@tanstack/ai';
 import type { StreamChunk } from '@tanstack/ai';
 import { Effect, Option, Stream } from 'effect';
@@ -25,9 +30,11 @@ import { threadModelMessages } from '../../src/thread-store/model-messages.ts';
 import { answerApproval } from '../../src/thread-store/approvals.ts';
 import { recordRun } from '../../src/thread-store/record-run.ts';
 import { ThreadStore, threadStoreLayer } from '../../src/thread-store/store.ts';
+import { defaultPolicy } from '../../src/policy.ts';
 import { toolRegistry } from '../../src/tools.ts';
 import { scriptedCompletions } from './chat-completions.ts';
 import type { ScriptedReply } from './chat-completions.ts';
+import { judgeAnswer, standInJudge } from './stand-in-judge.ts';
 import { agent, inForce, modelSelection, openTurn, owner } from './store-commands.ts';
 import {
   allowConsequential,
@@ -133,6 +140,30 @@ function approvalScenario() {
   }
 }
 
+/** The Run of a Judge point: send_note, reviewed under the default Policy, and its Judge. */
+function judgeScenario() {
+  const call = { toolCalls: [{ id: 'call-1', name: 'send_note', arguments: '{"note":"hi"}' }] };
+  switch (point) {
+    case 'judging':
+      return {
+        tools: [sendNote(sent)],
+        replies: [call],
+        judge: standInJudge([{ text: '{"verdict":', hang: true }], {
+          timeoutMs: 60_000,
+          onRequest: () => process.stdout.write('streaming\n'),
+        }).judge,
+      };
+    case 'judged-running':
+      return {
+        tools: [sendNote(() => hang)],
+        replies: [call],
+        judge: standInJudge([judgeAnswer('run', 'The owner asked for it.')]).judge,
+      };
+    default:
+      return undefined;
+  }
+}
+
 /** Records Run r1 through the tool loop from `step`, the model answering `replies`. */
 function loop({
   tools,
@@ -216,6 +247,34 @@ const program = Effect.gen(function* () {
   const asking = approvalScenario();
   if (asking !== undefined) {
     return yield* approvalProgram(asking);
+  }
+  const judging = judgeScenario();
+  if (judging !== undefined) {
+    const tools = toolRegistry(judging.tools);
+    const model = scriptedCompletions(judging.replies);
+    return yield* recordRun({
+      runId: 'r1',
+      threadId: 't1',
+      model: modelSelection,
+      tools,
+      policy: defaultPolicy,
+      judge: judging.judge,
+      newToolCallId: toolCallIds(),
+      chunks: (wrapFetch) =>
+        Stream.unwrap(
+          Effect.map(threadModelMessages('t1'), (messages) =>
+            startRun({
+              agent,
+              adapter: model.adapter,
+              messages,
+              threadId: 't1',
+              runId: 'r1',
+              tools,
+              wrapFetch: model.wrapFetch(wrapFetch),
+            }),
+          ),
+        ),
+    }).pipe(Stream.runDrain);
   }
   const run = scenario();
   if (run === undefined) {

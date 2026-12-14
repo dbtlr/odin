@@ -84,6 +84,11 @@ export const OdinConfig = Schema.Struct({
   agent: AgentConfig,
   store: Schema.optionalKey(StoreConfig),
   providers: Schema.optionalKey(Providers),
+  /**
+   * The Policy's table, read by `configuredPolicy`. A rule the server cannot
+   * read warns and never fails the file (docs/configuration.md, "The Policy").
+   */
+  policy: Schema.optionalKey(Schema.Json),
 });
 export type OdinConfig = typeof OdinConfig.Type;
 

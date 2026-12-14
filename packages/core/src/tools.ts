@@ -18,7 +18,8 @@ export class ToolError extends Data.TaggedError('ToolError')<{ readonly message:
 /**
  * What the owner is asked when the Policy asks before a call runs: a request
  * sentence and the labels of the two buttons, written from the call's real
- * arguments. Nothing asks yet; the Policy and Approvals come later.
+ * arguments. Nothing asks yet: until Approvals exist, a call the Policy asks
+ * about is refused.
  */
 export interface ApprovalText {
   readonly request: string;
@@ -101,21 +102,6 @@ export function toolRegistry(tools: ReadonlyArray<OdinTool>): ToolRegistry {
     byName.set(tool.name, tool);
   }
   return { tools, get: (name) => byName.get(name) };
-}
-
-/**
- * The registry the server may run while no Policy decides each call: read
- * tools only. A tool of any other class is a programming error until the
- * Policy exists.
- */
-export function readToolsOnly(registry: ToolRegistry): ToolRegistry {
-  const other = registry.tools.find(({ toolClass }) => toolClass !== 'read');
-  if (other !== undefined) {
-    throw new Error(
-      `Until the Policy decides each tool call, the server registers read tools only, and ${other.name} is ${other.toolClass}.`,
-    );
-  }
-  return registry;
 }
 
 /**

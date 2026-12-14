@@ -221,6 +221,102 @@ export const AssistantMessageRecorded = Schema.TaggedStruct('AssistantMessageRec
   toolCalls: Schema.Array(RequestedToolCall),
 });
 
+/** What the Policy gives a tool call (ADR-0003), from loosest to strictest. */
+export const PolicyOutcome = Schema.Literals(['allow', 'review', 'ask', 'deny']);
+export type PolicyOutcome = typeof PolicyOutcome.Type;
+
+/**
+ * Which Principals a Policy rule matches: any, every Principal of one kind,
+ * or one named Caller, Schedule or Trigger. The owner has no name.
+ */
+export const PrincipalSelector = Schema.Union([
+  Schema.Struct({ match: Schema.Literal('any') }),
+  Schema.Struct({
+    match: Schema.Literal('kind'),
+    kind: Schema.Literals(['owner', 'caller', 'schedule', 'trigger']),
+  }),
+  Schema.Struct({
+    match: Schema.Literal('named'),
+    kind: Schema.Literals(['caller', 'schedule', 'trigger']),
+    name: Schema.String,
+  }),
+]);
+export type PrincipalSelector = typeof PrincipalSelector.Type;
+
+/** Which tools a Policy rule matches: any, every tool of one Tool class, or one named tool. */
+export const ToolSelector = Schema.Union([
+  Schema.Struct({ match: Schema.Literal('any') }),
+  Schema.Struct({ match: Schema.Literal('class'), toolClass: ToolClass }),
+  Schema.Struct({ match: Schema.Literal('named'), name: Schema.String }),
+]);
+export type ToolSelector = typeof ToolSelector.Type;
+
+/**
+ * The Policy's table as Odin read it (ADR-0003): each rule of the file it
+ * could read, with its place in the file counted from 1; each it could not,
+ * with what is wrong and the rule as written (`rule` is null when the whole
+ * section could not be read); and the default rows that rank below them.
+ */
+export const PolicyTable = Schema.Struct({
+  rules: Schema.Array(
+    Schema.Struct({
+      rule: Schema.Number,
+      principal: PrincipalSelector,
+      tool: ToolSelector,
+      workspace: Schema.NullOr(Schema.String),
+      outcome: PolicyOutcome,
+    }),
+  ),
+  unreadable: Schema.Array(
+    Schema.Struct({
+      rule: Schema.NullOr(Schema.Number),
+      problem: Schema.String,
+      written: Schema.String,
+    }),
+  ),
+  defaults: Schema.Array(
+    Schema.Struct({
+      row: Schema.String,
+      principal: PrincipalSelector,
+      tool: ToolSelector,
+      outcome: PolicyOutcome,
+    }),
+  ),
+});
+export type PolicyTable = typeof PolicyTable.Type;
+
+/** The rule that gave an outcome: a rule of the file, by its place, or a default row, by its name. */
+export const PolicyRuleRef = Schema.Union([
+  Schema.Struct({ source: Schema.Literal('file'), rule: Schema.Number }),
+  Schema.Struct({ source: Schema.Literal('default'), row: Schema.String }),
+]);
+export type PolicyRuleRef = typeof PolicyRuleRef.Type;
+
+/** The table in force, recorded whenever it differs from the last one recorded. `tableId` names it. */
+export const PolicyTableRecorded = Schema.TaggedStruct('PolicyTableRecorded', {
+  tableId: Schema.String,
+  table: PolicyTable,
+});
+
+/**
+ * The Policy's decision on a tool call, recorded before the call starts or is
+ * refused: what it was decided on (the tool's Tool class and the Principal of
+ * the Run's Input), the outcome, the rule that gave it, and the table it came
+ * from. `raisedForUnreadableRule` says an unreadable rule raised the rule's
+ * outcome to ask.
+ */
+export const ToolCallDecided = Schema.TaggedStruct('ToolCallDecided', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  toolCallId: Schema.String,
+  toolClass: ToolClass,
+  principal: Principal,
+  outcome: PolicyOutcome,
+  rule: PolicyRuleRef,
+  tableId: Schema.String,
+  raisedForUnreadableRule: Schema.Boolean,
+});
+
 /**
  * A tool call about to run, recorded as a step of its Run before the tool
  * runs (ADR-0009): the tool's Tool class, and the Principal of the Input
@@ -237,19 +333,38 @@ export const ToolCallStarted = Schema.TaggedStruct('ToolCallStarted', {
   arguments: Schema.String,
 });
 
+const toolCallEndedV1Outcome = Schema.Literals(['returned', 'failed', 'cut-off', 'not-run']);
+
 /**
  * How a tool call ended: the tool returned or failed, the call was cut off
- * while it ran so its outcome is unknown, or it never ran because its Run
- * ended first.
+ * while it ran so its outcome is unknown, it never ran because its Run ended
+ * first, or the Policy's outcome refused it before it started.
  */
-export const ToolCallOutcome = Schema.Literals(['returned', 'failed', 'cut-off', 'not-run']);
+export const ToolCallOutcome = Schema.Literals([
+  'returned',
+  'failed',
+  'cut-off',
+  'not-run',
+  'refused',
+]);
 export type ToolCallOutcome = typeof ToolCallOutcome.Type;
+
+const toolCallEndedV1 = Schema.TaggedStruct('ToolCallEnded', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  step: Schema.Number,
+  toolCallId: Schema.String,
+  outcome: toolCallEndedV1Outcome,
+  content: Schema.String,
+  durationMs: Schema.NullOr(Schema.Number),
+});
 
 /**
  * A tool call's result, recorded as a step of its Run. `content` is what the
  * model is sent as the result: the tool's result, its error, or the sentence
  * that says why there is none. `durationMs` is how long the tool ran, or null
- * when it did not run to an end.
+ * when it did not run to an end. A call ended before version 2 was never
+ * refused.
  */
 export const ToolCallEnded = Schema.TaggedStruct('ToolCallEnded', {
   threadId: Schema.String,
@@ -295,6 +410,8 @@ export const OdinEvent = Schema.Union([
   RunStarted,
   RunContinued,
   AssistantMessageRecorded,
+  PolicyTableRecorded,
+  ToolCallDecided,
   ToolCallStarted,
   ToolCallEnded,
   RunCompleted,
@@ -320,17 +437,25 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   RunStarted: 2,
   RunContinued: 1,
   AssistantMessageRecorded: 3,
+  PolicyTableRecorded: 1,
+  ToolCallDecided: 1,
   ToolCallStarted: 1,
-  ToolCallEnded: 1,
+  ToolCallEnded: 2,
   RunCompleted: 1,
   RunStopped: 1,
   RunFailed: 1,
 };
 
-/** The stream an event belongs to: its Agent's, or its Thread's. */
+/** The stream of the Policy's tables: the Odin server has one Policy. */
+export const policyStream = 'policy';
+
+/** The stream an event belongs to: its Agent's, its Thread's, or the Policy's. */
 export function streamIdOf(event: OdinEvent): string {
   if ('agentId' in event) {
     return `agent:${event.agentId}`;
+  }
+  if (event._tag === 'PolicyTableRecorded') {
+    return policyStream;
   }
   return event._tag === 'AgentConfigured' ? `agent:${event.name}` : `thread:${event.threadId}`;
 }
@@ -364,6 +489,7 @@ const decodeAssistantMessageV1 = Schema.decodeUnknownEffect(
 const decodeAssistantMessageV2 = Schema.decodeUnknownEffect(
   Schema.fromJsonString(assistantMessageV2),
 );
+const decodeToolCallEndedV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(toolCallEndedV1));
 const decodeCurrent = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinEvent));
 
 /**
@@ -423,6 +549,10 @@ export function decodeStoredEvent({
       Effect.mapError(() => invalid),
       Effect.map((event): OdinEvent => ({ ...event, toolCalls: [] })),
     );
+  }
+  if (type === 'ToolCallEnded' && version === 1) {
+    // Version 1 has every outcome but refused, so it reads as it was written.
+    return decodeToolCallEndedV1(payload).pipe(Effect.mapError(() => invalid));
   }
   if (!isOdinEventType(type) || currentEventVersion[type] !== version) {
     return Effect.fail(

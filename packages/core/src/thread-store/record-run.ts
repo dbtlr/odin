@@ -3,8 +3,10 @@ import { EventType } from '@tanstack/ai';
 import type { FetchWrapper, StreamChunk } from '@tanstack/ai';
 import type { AIError } from '@tanstack/ai-effect';
 import { Cause, Clock, Deferred, Effect, Exit, Option, Ref, Stream } from 'effect';
-import { toolRegistry, ToolError } from '../tools.ts';
-import type { ToolRegistry } from '../tools.ts';
+import { decidePolicy, defaultPolicy } from '../policy.ts';
+import type { PolicyInForce, PolicyOutcome } from '../policy.ts';
+import { toolRegistry } from '../tools.ts';
+import type { OdinTool, ToolRegistry } from '../tools.ts';
 import { toolCallCutOff } from './decider.ts';
 import type { Command, CommandRejected, RunStatus, ToolCallRecord } from './decider.ts';
 import type { Principal } from './events.ts';
@@ -29,6 +31,50 @@ const reachedLimit = (limit: number) =>
   `The Run made ${limit} Model calls without finishing, which is the most a Run may make.`;
 
 const endedEarly = "The model's stream ended before the Run finished.";
+
+/**
+ * What the model is sent for a tool call the Policy did not allow, which
+ * never reached its tool (ADR-0003). The Judge and Approvals do not exist
+ * yet, so a call that asks or is reviewed is refused too.
+ */
+export const toolCallRefused = {
+  deny: 'The Policy denies this tool call, so Odin did not run it.',
+  ask: 'The Policy asks the owner before this tool call runs, and Approvals are not available yet, so Odin did not run it.',
+  review:
+    'The Policy has a Judge review this tool call before it runs, and Approvals are not available yet, so Odin did not run it.',
+} as const;
+
+/** What the loop does with the Policy's outcome for a call: run it, or refuse it with what the model is told. */
+type PolicyAction = { readonly kind: 'run' } | { readonly kind: 'refuse'; readonly reason: string };
+
+/**
+ * The loop's action for each outcome, kept apart from the decision. Waiting
+ * on the Judge for review and on the owner for ask each replace one branch.
+ */
+function actionFor(outcome: PolicyOutcome): PolicyAction {
+  switch (outcome) {
+    case 'allow':
+      return { kind: 'run' };
+    case 'deny':
+      return { kind: 'refuse', reason: toolCallRefused.deny };
+    case 'review':
+      return { kind: 'refuse', reason: toolCallRefused.review };
+    case 'ask':
+      return { kind: 'refuse', reason: toolCallRefused.ask };
+    default: {
+      const _exhaustive: never = outcome;
+      return _exhaustive;
+    }
+  }
+}
+
+/** How a tool call ends, as End tool call records it. */
+type ToolCallEnd = Omit<Extract<Command, { _tag: 'EndToolCall' }>, '_tag' | 'runId' | 'step'>;
+
+/** The end of a call that failed before its tool started: its tool is unknown, or its arguments do not fit. */
+function notStarted(call: ToolCallRecord, reason: string): ToolCallEnd {
+  return { toolCallId: call.id, outcome: 'failed', content: reason, durationMs: null };
+}
 
 /** The tool calls a Model call made, by id in the order they began: each with its tool's name and its arguments so far. */
 type DraftToolCalls = ReadonlyMap<string, { readonly name: string; readonly arguments: string }>;
@@ -167,10 +213,12 @@ export const makeRunStop: Effect.Effect<RunStop> = Effect.gen(function* () {
  *
  * When the model finishes a call cleanly, its reply commits with its tool
  * calls and the Model call's end in one transaction. A reply that called no
- * tool ends the Run, and Run completed commits next. Otherwise each tool call
- * is recorded as started, with its Tool class and the Principal of the Run's
- * Input, before its tool runs, and its result or error after, with the time it
- * took; then the next Model call is made. A Run that continues starts by
+ * tool ends the Run, and Run completed commits next. Otherwise the Policy
+ * decides each tool call before it starts (ADR-0003), from the Tool class and
+ * the Principal of the Run's Input, and the decision commits with the call's
+ * start or its refusal. A call the Policy allows is recorded as started before
+ * its tool runs, and its result or error after, with the time it took; a call
+ * it does not allow never reaches its tool. Then the next Model call is made. A Run that continues starts by
  * running the tool calls its last reply made that have no result.
  *
  * When `stop` stops the Run, the stream is interrupted, along with a tool that
@@ -189,6 +237,7 @@ export function recordRun({
   model,
   chunks,
   tools = toolRegistry([]),
+  policy = defaultPolicy,
   stop,
   maxModelCalls = maxModelCallsPerRun,
 }: {
@@ -203,6 +252,8 @@ export function recordRun({
   ) => Stream.Stream<StreamChunk, AIError | StoreError, ThreadStore>;
   /** The tools the Run can call. None by default. */
   readonly tools?: ToolRegistry;
+  /** The Policy table in force, which decides each tool call. The default rows alone by default. */
+  readonly policy?: PolicyInForce;
   readonly stop?: RunStop;
   /** The most Model calls the Run may make, counted across restarts and including one a restart cut off. */
   readonly maxModelCalls?: number;
@@ -420,47 +471,52 @@ export function recordRun({
         }),
       );
 
-      /** Runs one tool call and records it, and answers the chunk that carries its result. */
-      const runToolCall = (call: ToolCallRecord, principal: Principal) =>
+      /** Records `commands` and then the call's end, as the Run's next step, in one transaction. */
+      const endWith = (commands: ReadonlyArray<Command>, ended: ToolCallEnd) =>
         Effect.gen(function* () {
-          const tool = tools.get(call.name);
-          const prepared = yield* Effect.exit(
-            tool === undefined
-              ? Effect.fail(new ToolError({ message: `No tool named ${call.name} is available.` }))
-              : tool.prepare(call.arguments),
-          );
-          let ended: Omit<Extract<Command, { _tag: 'EndToolCall' }>, '_tag' | 'runId' | 'step'>;
-          if (Exit.isFailure(prepared) || tool === undefined) {
-            // A call whose tool is unknown, or whose arguments do not fit, never starts.
-            ended = {
-              toolCallId: call.id,
-              outcome: 'failed',
-              content: Exit.isFailure(prepared) ? failureReason(prepared.cause) : '',
-              durationMs: null,
-            };
-          } else if (call.started && call.toolClass !== 'read') {
-            // Recovery records such a call as cut off; it never runs twice.
-            ended = {
-              toolCallId: call.id,
-              outcome: 'cut-off',
-              content: toolCallCutOff.restart,
-              durationMs: null,
-            };
-          } else {
-            if (!call.started) {
-              yield* store.execute({
+          yield* store.executeAll([
+            ...commands,
+            { _tag: 'EndToolCall', runId, step: yield* takeStep, ...ended },
+          ]);
+          return ended;
+        });
+
+      /**
+       * Runs a call the Policy allowed, after recording `commands` with its
+       * start when `start` is true. A call whose arguments do not fit never
+       * starts.
+       */
+      const runAllowed = (
+        call: ToolCallRecord,
+        tool: OdinTool,
+        principal: Principal,
+        commands: ReadonlyArray<Command>,
+        start: boolean,
+      ) =>
+        Effect.gen(function* () {
+          const prepared = yield* Effect.exit(tool.prepare(call.arguments));
+          if (Exit.isFailure(prepared)) {
+            return yield* endWith(commands, notStarted(call, failureReason(prepared.cause)));
+          }
+          if (start) {
+            yield* store.executeAll([
+              ...commands,
+              {
                 _tag: 'StartToolCall',
                 runId,
                 step: yield* takeStep,
                 toolCallId: call.id,
                 toolClass: tool.toolClass,
                 principal,
-              });
-            }
-            const startedAt = yield* now;
-            const result = yield* Effect.exit(prepared.value.run);
-            const durationMs = (yield* now) - startedAt;
-            ended = Exit.isSuccess(result)
+              },
+            ]);
+          }
+          const startedAt = yield* now;
+          const result = yield* Effect.exit(prepared.value.run);
+          const durationMs = (yield* now) - startedAt;
+          return yield* endWith(
+            [],
+            Exit.isSuccess(result)
               ? {
                   toolCallId: call.id,
                   outcome: 'returned',
@@ -472,18 +528,71 @@ export function recordRun({
                   outcome: 'failed',
                   content: failureReason(result.cause),
                   durationMs,
-                };
-          }
-          yield* store.execute({ _tag: 'EndToolCall', runId, step: yield* takeStep, ...ended });
-          return {
-            type: EventType.TOOL_CALL_RESULT,
-            messageId: `${call.id}-result`,
-            toolCallId: call.id,
-            content: ended.content,
-            role: 'tool',
-            timestamp: Date.now(),
-          } satisfies StreamChunk;
+                },
+          );
         });
+
+      /**
+       * Takes one open tool call to its end. A call to a tool the registry
+       * does not hold fails without a decision. A call that started before a
+       * restart was decided then: a read runs again, and any other call is cut
+       * off. Every other call is decided by the Policy before anything else,
+       * and the decision commits with what the loop does with it.
+       */
+      const endToolCall = (call: ToolCallRecord, principal: Principal) =>
+        Effect.gen(function* () {
+          const tool = tools.get(call.name);
+          if (tool === undefined) {
+            return yield* endWith([], notStarted(call, `No tool named ${call.name} is available.`));
+          }
+          if (call.started) {
+            return call.toolClass === 'read'
+              ? yield* runAllowed(call, tool, principal, [], false)
+              : yield* endWith([], {
+                  toolCallId: call.id,
+                  outcome: 'cut-off',
+                  content: toolCallCutOff.restart,
+                  durationMs: null,
+                });
+          }
+          const decision = decidePolicy({ table: policy.table, principal, tool });
+          const decided: ReadonlyArray<Command> = [
+            { _tag: 'RecordPolicyTable', tableId: policy.id, table: policy.table },
+            {
+              _tag: 'DecideToolCall',
+              runId,
+              toolCallId: call.id,
+              toolClass: tool.toolClass,
+              principal,
+              tableId: policy.id,
+              ...decision,
+            },
+          ];
+          const action = actionFor(decision.outcome);
+          return action.kind === 'run'
+            ? yield* runAllowed(call, tool, principal, decided, true)
+            : yield* endWith(decided, {
+                toolCallId: call.id,
+                outcome: 'refused',
+                content: action.reason,
+                durationMs: null,
+              });
+        });
+
+      /** Runs or refuses one tool call and records it, and answers the chunk that carries its result. */
+      const runToolCall = (call: ToolCallRecord, principal: Principal) =>
+        Effect.map(
+          endToolCall(call, principal),
+          (ended) =>
+            ({
+              type: EventType.TOOL_CALL_RESULT,
+              messageId: `${call.id}-result`,
+              toolCallId: call.id,
+              content: ended.content,
+              role: 'tool',
+              timestamp: Date.now(),
+            }) satisfies StreamChunk,
+        );
 
       // Fails a Run that has made as many Model calls as a Run may, before
       // the tool calls of its last reply run, and tells its followers why. A

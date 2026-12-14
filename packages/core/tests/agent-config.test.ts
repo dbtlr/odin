@@ -11,6 +11,7 @@ import {
   textAdapterFor,
 } from '../src/index.ts';
 import type { OdinConfig } from '../src/index.ts';
+import { configuredPolicy } from '../src/policy.ts';
 
 const validConfig = {
   agent: {
@@ -170,6 +171,41 @@ test('a store section without a file loads, keeping the default', async () => {
   const config = await Effect.runPromise(loadOdinConfig(path));
 
   expect(config.store).toEqual({});
+});
+
+test('a policy section loads, and the Policy reads its rules', async () => {
+  const policy = { rules: [{ principal: 'owner', toolClass: 'consequential', outcome: 'allow' }] };
+  const path = await writeConfig(JSON.stringify({ ...validConfig, policy }));
+
+  const config = await Effect.runPromise(loadOdinConfig(path));
+
+  expect(configuredPolicy(config).table.rules).toEqual([
+    {
+      rule: 1,
+      principal: { match: 'kind', kind: 'owner' },
+      tool: { match: 'class', toolClass: 'consequential' },
+      workspace: null,
+      outcome: 'allow',
+    },
+  ]);
+});
+
+test('a policy rule the server cannot read does not fail the config', async () => {
+  const policy = { rules: [{ toolClass: 'destructive', outcome: 'deny' }] };
+  const path = await writeConfig(JSON.stringify({ ...validConfig, policy }));
+
+  const config = await Effect.runPromise(loadOdinConfig(path));
+
+  expect(configuredPolicy(config).table.unreadable.map(({ rule }) => rule)).toEqual([1]);
+});
+
+test('a config with no policy section takes the default rows alone', async () => {
+  const path = await writeConfig(JSON.stringify(validConfig));
+
+  const config = await Effect.runPromise(loadOdinConfig(path));
+
+  expect(configuredPolicy(config).table).toMatchObject({ rules: [], unreadable: [] });
+  expect(configuredPolicy(config).table.defaults).toHaveLength(5);
 });
 
 test('an empty store.file names the field at fault', async () => {

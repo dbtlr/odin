@@ -11,7 +11,10 @@ import type { RunStop } from '../src/thread-store/record-run.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { defineTool, toolRegistry, ToolError } from '../src/tools.ts';
 import type { ToolRegistry } from '../src/tools.ts';
+import { defaultPolicy } from '../src/policy.ts';
+import type { PolicyInForce } from '../src/policy.ts';
 import { agent, inForce, modelSelection, openTurn, owner, tempStoreRunner } from './fixtures.ts';
+import { allowConsequential } from './fixtures/test-tools.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
 import type { ScriptedReply } from './fixtures/chat-completions.ts';
 
@@ -49,12 +52,14 @@ function loop({
   tools,
   stop,
   maxModelCalls,
+  policy,
   consume = Stream.runCollect,
 }: {
   readonly responses: ReadonlyArray<ScriptedReply>;
   readonly tools: ToolRegistry;
   readonly stop?: RunStop;
   readonly maxModelCalls?: number;
+  readonly policy?: PolicyInForce;
   readonly consume?: (stream: RunStream) => Effect.Effect<unknown, RunError, ThreadStore>;
 }) {
   return Effect.gen(function* () {
@@ -71,6 +76,7 @@ function loop({
         tools,
         stop,
         maxModelCalls,
+        policy,
         chunks: (wrapFetch) =>
           Stream.unwrap(
             Effect.map(threadModelMessages('t1'), (messages) =>
@@ -296,6 +302,22 @@ test('a Run that a restart cut off during its last allowed Model call makes no f
         ],
       );
       yield* store.execute({
+        _tag: 'RecordPolicyTable',
+        tableId: defaultPolicy.id,
+        table: defaultPolicy.table,
+      });
+      yield* store.execute({
+        _tag: 'DecideToolCall',
+        runId: 'r1',
+        toolCallId: 'call-1',
+        toolClass: 'read',
+        principal: owner,
+        outcome: 'allow',
+        rule: { source: 'default', row: 'owner-read' },
+        tableId: defaultPolicy.id,
+        raisedForUnreadableRule: false,
+      });
+      yield* store.execute({
         _tag: 'StartToolCall',
         runId: 'r1',
         step: 2,
@@ -458,6 +480,7 @@ test('a stop while a tool runs interrupts the tool and records the call as cut o
     loop({
       responses: [{ toolCalls: [{ id: 'call-1', name: 'send_note', arguments: '{"note":"hi"}' }] }],
       tools: toolRegistry([slow]),
+      policy: allowConsequential,
       stop,
       consume: (stream) =>
         Effect.gen(function* () {

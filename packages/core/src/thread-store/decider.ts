@@ -3,6 +3,9 @@ import type { AttachmentRef } from '../attachments.ts';
 import type {
   AgentSection,
   OdinEvent,
+  PolicyOutcome,
+  PolicyRuleRef,
+  PolicyTable,
   Principal,
   RequestedToolCall,
   RunInForce,
@@ -89,8 +92,10 @@ export interface ToolCallRecord {
   readonly arguments: string;
   /** The step of the reply that made the call. */
   readonly replyStep: number;
-  /** The tool's Tool class, once the call has started. */
+  /** The tool's Tool class, once the call is decided or has started. */
   readonly toolClass: ToolClass | null;
+  /** The Policy's outcome for the call, once it is decided. */
+  readonly decision: PolicyOutcome | null;
   readonly started: boolean;
   readonly ended: boolean;
 }
@@ -116,6 +121,8 @@ export interface DecisionState {
   readonly heldContent: ReadonlyMap<string, HeldContent>;
   /** For a command on a Run, the tool calls of the Run, in the order its replies made them. */
   readonly toolCalls: ReadonlyArray<ToolCallRecord>;
+  /** For Record Policy table and Decide tool call, the id of the last table recorded, or null. */
+  readonly policyTable: string | null;
 }
 
 export const emptyDecisionState: DecisionState = {
@@ -128,6 +135,7 @@ export const emptyDecisionState: DecisionState = {
   runs: new Map(),
   heldContent: new Map(),
   toolCalls: [],
+  policyTable: null,
 };
 
 export type Command =
@@ -206,6 +214,25 @@ export type Command =
       readonly toolCalls?: ReadonlyArray<RequestedToolCall>;
     }
   | {
+      readonly _tag: 'RecordPolicyTable';
+      /** The table's id, the SHA-256 of its stored form. */
+      readonly tableId: string;
+      readonly table: PolicyTable;
+    }
+  | {
+      readonly _tag: 'DecideToolCall';
+      readonly runId: string;
+      readonly toolCallId: string;
+      /** What the Policy decided on: the tool's Tool class and the Principal of the Run's Input. */
+      readonly toolClass: ToolClass;
+      readonly principal: Principal;
+      readonly outcome: PolicyOutcome;
+      readonly rule: PolicyRuleRef;
+      /** The table the outcome came from, which must be the last one recorded. */
+      readonly tableId: string;
+      readonly raisedForUnreadableRule: boolean;
+    }
+  | {
       readonly _tag: 'StartToolCall';
       readonly runId: string;
       readonly step: number;
@@ -219,8 +246,11 @@ export type Command =
       readonly runId: string;
       readonly step: number;
       readonly toolCallId: string;
-      /** A call is cut off here only when it must not run again (ADR-0009). */
-      readonly outcome: 'returned' | 'failed' | 'cut-off';
+      /**
+       * A call is cut off here only when it must not run again (ADR-0009), and
+       * refused only when the Policy did not allow it.
+       */
+      readonly outcome: 'returned' | 'failed' | 'cut-off' | 'refused';
       readonly content: string;
       readonly durationMs: number | null;
     }
@@ -284,7 +314,10 @@ export type RejectionRule =
   | 'RunNotFound'
   | 'RunEnded'
   | 'ToolCallNotFound'
-  | 'ToolCallNotOpen';
+  | 'ToolCallNotOpen'
+  | 'ToolCallNotAllowed'
+  | 'ToolCallNotRefusable'
+  | 'PolicyTableNotRecorded';
 
 /** A command the store refused. `message` says which rule it broke. */
 export class CommandRejected extends Data.TaggedError('CommandRejected')<{
@@ -543,6 +576,11 @@ export function decide(state: DecisionState, command: Command): Decision {
             : [];
       return accept(...closed, runEvent(run, command));
     }
+    case 'RecordPolicyTable':
+      return state.policyTable === command.tableId
+        ? accept()
+        : accept({ _tag: 'PolicyTableRecorded', tableId: command.tableId, table: command.table });
+    case 'DecideToolCall':
     case 'StartToolCall':
     case 'EndToolCall': {
       const run = state.runs.get(command.runId);
@@ -559,13 +597,34 @@ export function decide(state: DecisionState, command: Command): Decision {
           `Run ${command.runId} made no tool call ${command.toolCallId}.`,
         );
       }
-      if (call.ended || (command._tag === 'StartToolCall' && call.started)) {
+      if (call.ended || (command._tag !== 'EndToolCall' && call.started)) {
         return reject(
           'ToolCallNotOpen',
           `Tool call ${command.toolCallId} has already ${call.ended ? 'ended' : 'started'}.`,
         );
       }
       const { threadId } = run;
+      if (command._tag === 'DecideToolCall') {
+        return decideToolCall(state, call, threadId, command);
+      }
+      // Only the Policy lets a call start (ADR-0003), and only a call it did
+      // not allow can be refused.
+      if (command._tag === 'StartToolCall' && call.decision !== 'allow') {
+        return reject(
+          'ToolCallNotAllowed',
+          `Tool call ${command.toolCallId} cannot start: the Policy has not allowed it.`,
+        );
+      }
+      if (
+        command._tag === 'EndToolCall' &&
+        command.outcome === 'refused' &&
+        (call.decision === null || call.decision === 'allow')
+      ) {
+        return reject(
+          'ToolCallNotRefusable',
+          `Tool call ${command.toolCallId} cannot be refused: the Policy has ${call.decision === null ? 'not decided it' : 'allowed it'}.`,
+        );
+      }
       const { step, toolCallId } = command;
       return command._tag === 'StartToolCall'
         ? accept({
@@ -631,6 +690,26 @@ export function decide(state: DecisionState, command: Command): Decision {
       return _exhaustive;
     }
   }
+}
+
+/** Records the Policy's decision on an open call that has none, from the table last recorded. */
+function decideToolCall(
+  state: DecisionState,
+  call: ToolCallRecord,
+  threadId: string,
+  command: Extract<Command, { _tag: 'DecideToolCall' }>,
+): Decision {
+  if (call.decision !== null) {
+    return reject('ToolCallNotOpen', `Tool call ${call.id} has already been decided.`);
+  }
+  if (state.policyTable !== command.tableId) {
+    return reject(
+      'PolicyTableNotRecorded',
+      `Tool call ${call.id} was decided from a Policy table that is not the last one recorded.`,
+    );
+  }
+  const { _tag, ...decision } = command;
+  return accept({ _tag: 'ToolCallDecided', threadId, ...decision });
 }
 
 /**

@@ -14,7 +14,8 @@ import type {
   RunRecord,
   ToolCallRecord,
 } from '../src/thread-store/decider.ts';
-import type { OdinEvent } from '../src/thread-store/events.ts';
+import type { OdinEvent, PolicyOutcome } from '../src/thread-store/events.ts';
+import { defaultPolicy } from '../src/policy.ts';
 import { inForce } from './fixtures/store-commands.ts';
 
 const agent: AgentRecord = {
@@ -445,9 +446,15 @@ function requested(id: string, name = 'lookup'): ToolCallRecord {
     arguments: '{"word":"odin"}',
     replyStep: 1,
     toolClass: null,
+    decision: null,
     started: false,
     ended: false,
   };
+}
+
+/** Tool call `id`, decided `outcome` by the Policy and not yet started. */
+function decided(id: string, outcome: PolicyOutcome): ToolCallRecord {
+  return { ...requested(id), decision: outcome };
 }
 
 /** Run r1 at `lastStep`, whose reply at step 1 made `toolCalls`. */
@@ -491,7 +498,7 @@ describe('Tool calls', () => {
 
   test('starts a requested call with its name, Tool class, Principal and arguments', () => {
     expect(
-      events(withToolCalls([requested('call-1')]), {
+      events(withToolCalls([decided('call-1', 'allow')]), {
         _tag: 'StartToolCall',
         runId: 'r1',
         step: 2,
@@ -559,9 +566,9 @@ describe('Tool calls', () => {
     } as const;
 
     expect(rejection(withToolCalls([]), start)).toBe('ToolCallNotFound');
-    expect(rejection(withToolCalls([{ ...requested('call-1'), started: true }]), start)).toBe(
-      'ToolCallNotOpen',
-    );
+    expect(
+      rejection(withToolCalls([{ ...decided('call-1', 'allow'), started: true }]), start),
+    ).toBe('ToolCallNotOpen');
     expect(rejection(withToolCalls([{ ...requested('call-1'), ended: true }]), end)).toBe(
       'ToolCallNotOpen',
     );
@@ -665,5 +672,117 @@ describe('Recover Run with tool calls', () => {
       expect.objectContaining({ toolCallId: 'call-1', outcome: 'cut-off', step: 3 }),
       { _tag: 'RunFailed', threadId: 't1', runId: 'r1', reason: cutOffTwiceReason },
     ]);
+  });
+});
+
+describe('The Policy table', () => {
+  const record: Command = {
+    _tag: 'RecordPolicyTable',
+    tableId: defaultPolicy.id,
+    table: defaultPolicy.table,
+  };
+
+  test('records a table that differs from the last one recorded', () => {
+    expect(events({ ...emptyDecisionState, policyTable: null }, record)).toEqual([
+      { _tag: 'PolicyTableRecorded', tableId: defaultPolicy.id, table: defaultPolicy.table },
+    ]);
+    expect(events({ ...emptyDecisionState, policyTable: 'an-older-table' }, record)).toHaveLength(
+      1,
+    );
+  });
+
+  test('records nothing when the table is the last one recorded', () => {
+    expect(events({ ...emptyDecisionState, policyTable: defaultPolicy.id }, record)).toEqual([]);
+  });
+});
+
+/** Run r1 with `toolCalls`, under the default table as the last one recorded. */
+function withTable(toolCalls: ReadonlyArray<ToolCallRecord>): DecisionState {
+  return { ...withToolCalls(toolCalls), policyTable: defaultPolicy.id };
+}
+
+describe('The Policy decides each tool call', () => {
+  const decideCall = (outcome: PolicyOutcome, tableId = defaultPolicy.id): Command => ({
+    _tag: 'DecideToolCall',
+    runId: 'r1',
+    toolCallId: 'call-1',
+    toolClass: 'consequential',
+    principal: owner,
+    outcome,
+    rule: { source: 'default', row: 'owner-consequential' },
+    tableId,
+    raisedForUnreadableRule: false,
+  });
+  const startCall: Command = {
+    _tag: 'StartToolCall',
+    runId: 'r1',
+    step: 2,
+    toolCallId: 'call-1',
+    toolClass: 'consequential',
+    principal: owner,
+  };
+  const refuse: Command = {
+    _tag: 'EndToolCall',
+    runId: 'r1',
+    step: 2,
+    toolCallId: 'call-1',
+    outcome: 'refused',
+    content: 'The Policy denies this tool call.',
+    durationMs: null,
+  };
+
+  test('records the outcome, the rule that gave it and the table it came from', () => {
+    expect(events(withTable([requested('call-1')]), decideCall('review'))).toEqual([
+      {
+        _tag: 'ToolCallDecided',
+        threadId: 't1',
+        runId: 'r1',
+        toolCallId: 'call-1',
+        toolClass: 'consequential',
+        principal: owner,
+        outcome: 'review',
+        rule: { source: 'default', row: 'owner-consequential' },
+        tableId: defaultPolicy.id,
+        raisedForUnreadableRule: false,
+      },
+    ]);
+  });
+
+  test('rejects a decision from a table other than the last one recorded', () => {
+    expect(rejection(withTable([requested('call-1')]), decideCall('allow', 'another-table'))).toBe(
+      'PolicyTableNotRecorded',
+    );
+  });
+
+  test('decides a call once, and never one that started or ended', () => {
+    expect(rejection(withTable([decided('call-1', 'deny')]), decideCall('allow'))).toBe(
+      'ToolCallNotOpen',
+    );
+    expect(
+      rejection(withTable([{ ...requested('call-1'), started: true }]), decideCall('allow')),
+    ).toBe('ToolCallNotOpen');
+    expect(
+      rejection(withTable([{ ...requested('call-1'), ended: true }]), decideCall('allow')),
+    ).toBe('ToolCallNotOpen');
+    expect(rejection(withTable([]), decideCall('allow'))).toBe('ToolCallNotFound');
+  });
+
+  test('starts only a call the Policy allowed', () => {
+    for (const outcome of ['deny', 'ask', 'review'] as const) {
+      expect(rejection(withTable([decided('call-1', outcome)]), startCall)).toBe(
+        'ToolCallNotAllowed',
+      );
+    }
+    expect(rejection(withTable([requested('call-1')]), startCall)).toBe('ToolCallNotAllowed');
+  });
+
+  test('refuses only a call the Policy did not allow', () => {
+    for (const outcome of ['deny', 'ask', 'review'] as const) {
+      expect(events(withTable([decided('call-1', outcome)]), refuse)).toEqual([
+        expect.objectContaining({ _tag: 'ToolCallEnded', outcome: 'refused', durationMs: null }),
+      ]);
+    }
+    expect(rejection(withTable([decided('call-1', 'allow')]), refuse)).toBe('ToolCallNotRefusable');
+    expect(rejection(withTable([requested('call-1')]), refuse)).toBe('ToolCallNotRefusable');
   });
 });

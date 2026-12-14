@@ -271,6 +271,7 @@ test('upgrading a store with a recorded reply gives its Run the step a rebuild g
         'context_parts',
         'context_pointers',
         'tool_calls',
+        'policy_tables',
       ]) {
         yield* sql`DROP TABLE ${sql(table)}`;
       }
@@ -313,6 +314,7 @@ test('upgrading a store fills the new Run columns and context pointers as a rebu
         'context_parts',
         'context_pointers',
         'tool_calls',
+        'policy_tables',
       ]) {
         yield* sql`DROP TABLE ${sql(table)}`;
       }

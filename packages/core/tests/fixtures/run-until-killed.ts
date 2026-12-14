@@ -17,7 +17,7 @@ import { ThreadStore, threadStoreLayer } from '../../src/thread-store/store.ts';
 import { toolRegistry } from '../../src/tools.ts';
 import { scriptedCompletions } from './chat-completions.ts';
 import { agent, modelSelection, openTurn } from './store-commands.ts';
-import { lookupWord, sendNote } from './test-tools.ts';
+import { allowConsequential, lookupWord, sendNote } from './test-tools.ts';
 
 const [file, point = 'reply'] = process.argv.slice(2);
 if (file === undefined) {
@@ -91,6 +91,7 @@ const program = Effect.gen(function* () {
     threadId: 't1',
     model: modelSelection,
     tools,
+    policy: allowConsequential,
     chunks: (wrapFetch) =>
       Stream.unwrap(
         Effect.map(threadModelMessages('t1'), (messages) =>

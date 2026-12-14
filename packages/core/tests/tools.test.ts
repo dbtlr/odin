@@ -1,6 +1,6 @@
 import { Effect, Exit, Schema } from 'effect';
 import { expect, test } from 'vite-plus/test';
-import { defineTool, offeredTools, readToolsOnly, toolRegistry, ToolError } from '../src/tools.ts';
+import { defineTool, offeredTools, toolRegistry, ToolError } from '../src/tools.ts';
 
 const lookup = defineTool({
   name: 'lookup_word',
@@ -91,13 +91,6 @@ test('the registry refuses two tools with one name, and a name a model cannot ca
   expect(() => toolRegistry([lookup, lookup])).toThrow('Two tools are named lookup_word.');
   expect(() => toolRegistry([{ ...lookup, name: 'look up' }])).toThrow(
     'The tool name “look up” is not valid',
-  );
-});
-
-test('until the Policy decides each call, a registry for the server holds read tools only', () => {
-  expect(readToolsOnly(toolRegistry([lookup])).tools).toEqual([lookup]);
-  expect(() => readToolsOnly(toolRegistry([lookup, forget]))).toThrow(
-    'forget_word is consequential',
   );
 });
 

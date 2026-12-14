@@ -35,14 +35,14 @@ export interface ThreadSummary extends Filing {
 /**
  * One tool call of a Run, as a reply's details list it: when it started and
  * ended, and how. A call that never started has no start, and one still
- * running has no end.
+ * running has no end. A call the Policy refused is listed as not run.
  */
 export interface ToolCallLine {
   readonly id: string;
   readonly name: string;
   readonly startedAt?: string;
   readonly endedAt?: string;
-  readonly outcome?: ToolCallOutcome;
+  readonly outcome?: Exclude<ToolCallOutcome, 'refused'>;
   /** How long the tool ran, or null when it did not run to an end. */
   readonly durationMs?: number | null;
 }
@@ -131,10 +131,13 @@ export function chatViewOf(
       toolCallLine(runId, event.toolCallId, { name: event.name, startedAt: recordedAt });
       continue;
     }
+    if (event._tag === 'ToolCallDecided') {
+      continue;
+    }
     if (event._tag === 'ToolCallEnded') {
       toolCallLine(runId, event.toolCallId, {
         endedAt: recordedAt,
-        outcome: event.outcome,
+        outcome: event.outcome === 'refused' ? 'not-run' : event.outcome,
         durationMs: event.durationMs,
       });
       continue;

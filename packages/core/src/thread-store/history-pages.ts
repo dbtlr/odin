@@ -1,0 +1,238 @@
+import { Effect, Option, Schema } from 'effect';
+import type { SqlClient } from 'effect/sql';
+import type { SqlError } from 'effect/sql/SqlError';
+import { RequestedToolCall, ToolCallOutcome } from './events.ts';
+
+// Reads of a Thread's whole history and of the Agent's list of Threads, for
+// the Agent's own history tools. Every read is of one Agent's Threads: a
+// Thread of another Agent is as absent as one that does not exist.
+
+type Failure = SqlError | Schema.SchemaError;
+
+/** The name `Unfiled` stands for in a Topic filter: a Thread with no Topic. */
+export const unfiledTopic = 'Unfiled';
+
+/**
+ * A Thread's title, as SQL: its first Input's text, or the name of that
+ * Input's first attachment when it has no text. `threadId` is a column of the
+ * query that uses it.
+ */
+export function titleOfThread(sql: SqlClient.SqlClient, threadId: 'h.thread_id' | 't.id') {
+  return sql`COALESCE(
+    (SELECT CASE WHEN m.text = '' THEN json_extract(m.attachments, '$[0].name') ELSE m.text END
+     FROM messages m WHERE m.thread_id = ${sql.literal(threadId)} AND m.role = 'user'
+     ORDER BY m.sequence LIMIT 1),
+    '')`;
+}
+
+/** Who wrote a Thread's title: the kind of Principal of its first Input. */
+export function titleAuthorOfThread(sql: SqlClient.SqlClient, threadId: 'h.thread_id' | 't.id') {
+  return sql`COALESCE(
+    (SELECT COALESCE(json_extract(e.payload, '$.principal.kind'), 'owner')
+     FROM messages m JOIN events e ON e.sequence = m.sequence
+     WHERE m.thread_id = ${sql.literal(threadId)} AND m.role = 'user'
+     ORDER BY m.sequence LIMIT 1),
+    'owner')`;
+}
+
+/** A tool call of a reply, by name and how it ended; `running` while it has no outcome. */
+export interface HistoryToolCall {
+  readonly name: string;
+  readonly outcome: ToolCallOutcome | 'running';
+}
+
+/** One message of a Thread: an Input or a reply, with the tool calls a reply made. */
+export interface HistoryEntry {
+  readonly at: string;
+  /** `agent` for a reply, else the kind of Principal of the Input. */
+  readonly by: string;
+  readonly text: string;
+  readonly toolCalls: ReadonlyArray<HistoryToolCall>;
+}
+
+/** A page of a Thread's history, from the start of the Thread. */
+export interface ThreadHistory {
+  readonly threadId: string;
+  readonly title: string;
+  readonly titleBy: string;
+  /** How many entries the whole Thread has. */
+  readonly total: number;
+  readonly entries: ReadonlyArray<HistoryEntry>;
+}
+
+/** One row of the Agent's list of Threads. */
+export interface ThreadListing {
+  readonly threadId: string;
+  readonly title: string;
+  readonly titleBy: string;
+  readonly topic: string | null;
+  readonly pinned: boolean;
+  readonly settled: boolean;
+  readonly latestActivity: string;
+  /** The status of the Thread's latest Run, or null when it has had none. */
+  readonly latestRun: string | null;
+}
+
+const HeaderRow = Schema.Struct({
+  title: Schema.String,
+  titleBy: Schema.String,
+  total: Schema.Number,
+});
+const EntryRow = Schema.Struct({
+  at: Schema.String,
+  by: Schema.String,
+  text: Schema.String,
+  runId: Schema.NullOr(Schema.String),
+  toolCalls: Schema.fromJsonString(Schema.Array(RequestedToolCall)),
+});
+const OutcomeRow = Schema.Struct({ id: Schema.String, outcome: Schema.NullOr(ToolCallOutcome) });
+const ListingRow = Schema.Struct({
+  threadId: Schema.String,
+  title: Schema.String,
+  titleBy: Schema.String,
+  topic: Schema.NullOr(Schema.String),
+  pinned: Schema.Number,
+  settled: Schema.Number,
+  latestActivity: Schema.String,
+  latestRun: Schema.NullOr(Schema.String),
+});
+const TopicRow = Schema.Struct({ id: Schema.String, name: Schema.String });
+
+const decodeRows = <S extends Schema.Constraint>(row: S, found: ReadonlyArray<unknown>) =>
+  Schema.decodeUnknownEffect(Schema.Array(row))(found);
+
+export function makeHistoryPages(sql: SqlClient.SqlClient) {
+  /** The tool calls of one reply, each by name and outcome. */
+  const toolCallsOfReply = (runId: string, calls: typeof EntryRow.Type.toolCalls) =>
+    Effect.gen(function* () {
+      if (calls.length === 0) {
+        return [];
+      }
+      const outcomes = new Map(
+        (yield* decodeRows(
+          OutcomeRow,
+          yield* sql`SELECT id, outcome FROM tool_calls WHERE run_id = ${runId}`,
+        )).map(({ id, outcome }) => [id, outcome]),
+      );
+      return calls.map(({ id, name }): HistoryToolCall => ({
+        name,
+        outcome: outcomes.get(id) ?? 'running',
+      }));
+    });
+
+  /**
+   * `limit` entries of a Thread of `agentName` after skipping `skip`, in the
+   * order of the log and from the Thread's start, whatever its context
+   * pointer is. None when the Agent has no such Thread.
+   */
+  const readThread = ({
+    agentName,
+    threadId,
+    limit,
+    skip,
+  }: {
+    readonly agentName: string;
+    readonly threadId: string;
+    readonly limit: number;
+    readonly skip: number;
+  }): Effect.Effect<Option.Option<ThreadHistory>, Failure> =>
+    Effect.gen(function* () {
+      const [header] = yield* decodeRows(
+        HeaderRow,
+        yield* sql`
+          SELECT ${titleOfThread(sql, 't.id')} AS title, ${titleAuthorOfThread(sql, 't.id')} AS titleBy,
+            (SELECT COUNT(*) FROM messages WHERE thread_id = t.id AND role IN ('user', 'assistant')) AS total
+          FROM threads t WHERE t.id = ${threadId} AND t.agent_name = ${agentName}
+        `,
+      );
+      if (header === undefined) {
+        return Option.none();
+      }
+      const rows = yield* decodeRows(
+        EntryRow,
+        yield* sql`
+          SELECT e.recorded_at AS at,
+            CASE m.role WHEN 'assistant' THEN 'agent'
+              ELSE COALESCE(json_extract(e.payload, '$.principal.kind'), 'owner') END AS by,
+            m.text AS text, json_extract(e.payload, '$.runId') AS runId, m.tool_calls AS toolCalls
+          FROM messages m JOIN events e ON e.sequence = m.sequence
+          WHERE m.thread_id = ${threadId} AND m.role IN ('user', 'assistant')
+          ORDER BY m.sequence LIMIT ${limit} OFFSET ${skip}
+        `,
+      );
+      const entries = yield* Effect.forEach(rows, (row) =>
+        Effect.map(
+          row.runId === null ? Effect.succeed([]) : toolCallsOfReply(row.runId, row.toolCalls),
+          (toolCalls): HistoryEntry => ({ at: row.at, by: row.by, text: row.text, toolCalls }),
+        ),
+      );
+      return Option.some({ threadId, ...header, entries });
+    });
+
+  /**
+   * The Agent's Threads, the latest activity first. `topic` is a Topic's
+   * name, compared as Topics are, or `Unfiled`; `settled` keeps the Threads
+   * that are, or are not, settled. None when `topic` names no Topic.
+   */
+  const listThreads = ({
+    agentName,
+    topic,
+    settled,
+    limit,
+    skip,
+  }: {
+    readonly agentName: string;
+    readonly topic?: string;
+    readonly settled?: boolean;
+    readonly limit: number;
+    readonly skip: number;
+  }): Effect.Effect<
+    Option.Option<{ rows: ReadonlyArray<ThreadListing>; more: boolean }>,
+    Failure
+  > =>
+    Effect.gen(function* () {
+      const wanted = topic?.trim().toLowerCase();
+      const topics = yield* decodeRows(
+        TopicRow,
+        yield* sql`SELECT id, name FROM topics WHERE agent_id = ${agentName}`,
+      );
+      const named = topics.find(({ name }) => name.trim().toLowerCase() === wanted);
+      const unfiled = wanted === unfiledTopic.toLowerCase() && named === undefined;
+      if (wanted !== undefined && named === undefined && !unfiled) {
+        return Option.none();
+      }
+      const found = yield* decodeRows(
+        ListingRow,
+        yield* sql`
+          SELECT t.id AS threadId, ${titleOfThread(sql, 't.id')} AS title,
+            ${titleAuthorOfThread(sql, 't.id')} AS titleBy, tp.name AS topic,
+            COALESCE(f.pinned, 0) AS pinned, f.settled_at IS NOT NULL AS settled,
+            a.recorded_at AS latestActivity,
+            (SELECT r.status FROM runs r WHERE r.thread_id = t.id ORDER BY r.rowid DESC LIMIT 1) AS latestRun
+          FROM threads t
+          LEFT JOIN thread_filing f ON f.thread_id = t.id
+          LEFT JOIN topics tp ON tp.id = f.topic_id
+          JOIN events a ON a.sequence = (
+            SELECT MAX(e.sequence) FROM events e
+            WHERE e.stream_id = 'thread:' || t.id
+              AND e.type NOT IN ('ThreadMoved', 'ThreadPinSet', 'ThreadSettled', 'ThreadReturned')
+          )
+          WHERE t.agent_name = ${agentName}
+            ${named === undefined ? sql`` : sql`AND f.topic_id = ${named.id}`}
+            ${unfiled ? sql`AND f.topic_id IS NULL` : sql``}
+            ${settled === undefined ? sql`` : sql`AND (f.settled_at IS NOT NULL) = ${Number(settled)}`}
+          ORDER BY a.sequence DESC LIMIT ${limit + 1} OFFSET ${skip}
+        `,
+      );
+      return Option.some({
+        rows: found.slice(0, limit).map((row) => ({
+          ...row,
+          pinned: row.pinned === 1,
+          settled: row.settled === 1,
+        })),
+        more: found.length > limit,
+      });
+    });
+
+  return { readThread, listThreads };
+}

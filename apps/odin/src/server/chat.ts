@@ -35,6 +35,7 @@ import type { Checked } from './chat-attachments.ts';
 import { initializeSettings, readSettings, runtimeAgent } from './settings-store.ts';
 import type { SavedSettings } from './settings-store.ts';
 import { loadConfig } from './config.ts';
+import { odinTools } from './odin-tools.ts';
 import { serverVersion } from './server-version.ts';
 
 // The Thread store stays open for the life of the server process.
@@ -74,10 +75,10 @@ const owner = { kind: 'owner' } as const;
 
 /**
  * The tools the Agent can call. Until the Policy decides each call, the
- * server registers read tools only, and it has none of its own yet; a Run
- * with no tools offers the model none.
+ * server registers read tools only: Odin's own, which read the Agent's Threads.
  */
-const serverTools = readToolsOnly(toolRegistry([]));
+const serverToolsOf = (store: typeof ThreadStore.Service, agentName: string) =>
+  readToolsOnly(toolRegistry(odinTools({ store, agentName })));
 
 /** What is in force for a Run that starts or continues under `saved` (ADR-0007). */
 function inForceOf(saved: SavedSettings): RunInForce {
@@ -289,6 +290,7 @@ function streamRun({
   readonly storeContext: Context.Context<ThreadStore>;
 }): Effect.Effect<Response, StoreError> {
   return Effect.sync(() => {
+    const serverTools = serverToolsOf(Context.get(storeContext, ThreadStore), agent.name);
     const run = recordRun({
       runId,
       threadId,

@@ -186,4 +186,28 @@ export const threadStoreMigrations = Migrator.fromRecord({
       )
     `;
   }),
+
+  // History search: a full-text table of what the owner and the Agent said,
+  // one row per message with text, its rowid the sequence of the event that
+  // recorded it. It is a projection, filled here from the messages as a
+  // rebuild would fill it from the log. A table that is already there is
+  // emptied first, so running the migration again gives the same rows.
+  '0009_history_search': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`
+      CREATE VIRTUAL TABLE IF NOT EXISTS history_search USING fts5(
+        text, thread_id UNINDEXED, author UNINDEXED,
+        tokenize = 'porter unicode61 remove_diacritics 2'
+      )
+    `;
+    yield* sql`DELETE FROM history_search`;
+    yield* sql`
+      INSERT INTO history_search (rowid, text, thread_id, author)
+      SELECT m.sequence, m.text, m.thread_id,
+        CASE m.role WHEN 'assistant' THEN 'agent' ELSE json_extract(e.payload, '$.principal.kind') END
+      FROM messages m JOIN events e ON e.sequence = m.sequence
+      WHERE m.role IN ('user', 'assistant') AND m.text <> ''
+      ORDER BY m.sequence
+    `;
+  }),
 });

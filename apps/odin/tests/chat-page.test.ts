@@ -39,6 +39,23 @@ test('a Thread URL loads the chat window without a redirect', async () => {
   expect(await response.text()).toContain('Loading Threads');
 });
 
+test('chat serves a scalable tab icon and a home screen icon for Apple devices', async () => {
+  const html = await (await fetch(pageUrl('/chat'))).text();
+  const tab = html.match(/<link[^>]+rel="icon"[^>]*>/)?.[0];
+  expect(tab).toContain('sizes="any"');
+  const touch = html.match(/<link[^>]+rel="apple-touch-icon"[^>]*>/)?.[0];
+  for (const [link, type] of [
+    [tab, 'image/svg+xml'],
+    [touch, 'image/png'],
+  ] as const) {
+    const href = link?.match(/href="([^"]+)"/)?.[1];
+    expect(href).toBeDefined();
+    const response = await fetch(pageUrl(href!));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toContain(type);
+  }
+});
+
 test('chat advertises an installable Odin app that launches at the Thread list', async () => {
   const html = await (await fetch(pageUrl('/chat?thread=one'))).text();
   expect(html).toMatch(/<link[^>]+rel="manifest"[^>]+href="\/manifest.json"/);
@@ -93,6 +110,7 @@ test('only failed chat navigations get offline Retry, without saving or replayin
   const html = await offline?.text();
   expect(html).toContain('Can’t reach Odin');
   expect(html).toContain('Retry');
+  expect(html).toMatch(/<img[^>]+src="data:image\/svg\+xml/);
   expect(html).toContain('odin.theme');
   expect(html).toContain('Iris');
   expect(html).toContain('data:font/woff2');

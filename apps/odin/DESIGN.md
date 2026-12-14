@@ -186,7 +186,7 @@ The fold's sentence names the source and when the Input arrived. Its glyph names
 | Kind              | Glyph                                   | Sentence                         | Source line                                            |
 | ----------------- | --------------------------------------- | -------------------------------- | ------------------------------------------------------ |
 | A Schedule firing | A calendar                              | "Morning brief ran at 07:00"     | "Morning brief, a Schedule for every weekday at 07:00" |
-| A Request         | An incoming arrow                       | "norn on asgard asked at 14:12"  | "norn on asgard, a Caller"                             |
+| A Request         | An incoming arrow                       | "Mimir session asked at 14:12"   | "Mimir session, a Caller"                              |
 | A Trigger event   | A bolt, drawn as one open zigzag stroke | "Heimdall alerts fired at 03:41" | "Heimdall alerts, a Trigger"                           |
 
 The source is the Schedule's name, the Caller's name, or the Trigger's name. The pill is never wider than the column. A long source name is cut at its end with an ellipsis, and the verb, the time, and the chevron are never cut.

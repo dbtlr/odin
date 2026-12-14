@@ -2,7 +2,7 @@ import { Effect } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import type { Command } from '../src/thread-store/decider.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
-import { agent, openTurn, owner, tempStoreRunner } from './fixtures.ts';
+import { agent, inForce, openTurn, owner, tempStoreRunner } from './fixtures.ts';
 
 const withStore = tempStoreRunner();
 const agentId = agent.name;
@@ -80,7 +80,10 @@ test('an Input on a settled Thread returns it in the same transaction, and a rej
   const rejected = await withStore(
     Effect.flip(
       Effect.flatMap(ThreadStore, (store) =>
-        store.executeAll([input, { _tag: 'StartRun', threadId: 't1', runId: 'r1', inputId: 'i2' }]),
+        store.executeAll([
+          input,
+          { _tag: 'StartRun', threadId: 't1', runId: 'r1', inputId: 'i2', inForce },
+        ]),
       ),
     ),
   );
@@ -88,7 +91,10 @@ test('an Input on a settled Thread returns it in the same transaction, and a rej
   expect((await withStore(read)).threads[0]?.settledAt).toEqual(expect.any(String));
   const stored = await withStore(
     Effect.flatMap(ThreadStore, (store) =>
-      store.executeAll([input, { _tag: 'StartRun', threadId: 't1', runId: 'r2', inputId: 'i2' }]),
+      store.executeAll([
+        input,
+        { _tag: 'StartRun', threadId: 't1', runId: 'r2', inputId: 'i2', inForce },
+      ]),
     ),
   );
   expect(stored.map(({ event }) => event._tag)).toEqual([

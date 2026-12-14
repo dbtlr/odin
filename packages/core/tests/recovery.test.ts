@@ -8,11 +8,11 @@ import { Effect, Option, Stream } from 'effect';
 import type { SqlClient } from 'effect/sql';
 import { afterEach, beforeEach, expect, test } from 'vite-plus/test';
 import { startRun } from '../src/run.ts';
-import { retryStoppedReason, serverStoppedReason } from '../src/thread-store/decider.ts';
+import { cutOffTwiceReason } from '../src/thread-store/decider.ts';
 import { recordRun } from '../src/thread-store/record-run.ts';
 import { recoverRuns } from '../src/thread-store/recovery.ts';
 import { ThreadStore, threadStoreLayer } from '../src/thread-store/store.ts';
-import { agent, openTurn } from './fixtures.ts';
+import { agent, inForce, modelSelection, openTurn } from './fixtures.ts';
 
 const childScript = fileURLToPath(new URL('fixtures/run-until-killed.ts', import.meta.url));
 
@@ -53,24 +53,27 @@ async function killMidRun(): Promise<void> {
   expect(await exited).toBe('SIGKILL');
 }
 
-/** Streams a finished reply for `runId` from a fake model through recordRun. */
-const answer = (runId: string) =>
-  Effect.gen(function* () {
-    const store = yield* ThreadStore;
-    const model = fakeText();
-    model.setResponses([{ text: 'Hello from Odin.' }]);
-    const history = yield* store.threadMessages('t1');
-    yield* recordRun({
-      runId,
-      chunks: startRun({
+/** Streams a finished reply for Run r1 from a fake model through recordRun, as step 1. */
+const answer = Effect.gen(function* () {
+  const store = yield* ThreadStore;
+  const model = fakeText();
+  model.setResponses([{ text: 'Hello from Odin.' }]);
+  const history = yield* store.contextMessages('t1');
+  yield* recordRun({
+    runId: 'r1',
+    threadId: 't1',
+    model: modelSelection,
+    chunks: (wrapFetch) =>
+      startRun({
         agent,
         adapter: model,
         messages: history.map(({ role, text }) => ({ role, content: text })),
         threadId: 't1',
-        runId,
+        runId: 'r1',
+        wrapFetch,
       }),
-    }).pipe(Stream.runDrain);
-  });
+  }).pipe(Stream.runDrain);
+});
 
 const conversation = Effect.gen(function* () {
   const store = yield* ThreadStore;
@@ -84,17 +87,138 @@ const runStatus = (runId: string) =>
     return Option.map(yield* store.run(runId), (run) => run.status);
   });
 
-test('a Run cut off by a killed process is failed at the next start, and its retry answers the Input', async () => {
+const recover = (liveOutputId: string, ownRuns: ReadonlySet<string> = new Set()) =>
+  recoverRuns({ agent, inForce, newLiveOutputId: () => liveOutputId, ownRuns });
+
+/** Records Run r1's reply as its first step, as a server stopped before Run completed leaves it. */
+const recordReplyStep = Effect.gen(function* () {
+  const store = yield* ThreadStore;
+  const at = '2026-12-14T10:00:00.000Z';
+  yield* store.startModelCall({
+    id: 'c1',
+    runId: 'r1',
+    threadId: 't1',
+    step: 1,
+    purpose: 'reply',
+    ...modelSelection,
+    startedAt: at,
+  });
+  yield* store.endModelCall(
+    {
+      id: 'c1',
+      endedAt: at,
+      outcome: 'finished',
+      firstChunkMs: 5,
+      usage: null,
+      finishReason: 'stop',
+      error: null,
+      response: [{ messageId: 'm1', text: 'Hello from Odin.' }],
+    },
+    [
+      {
+        _tag: 'RecordAssistantMessage',
+        runId: 'r1',
+        step: 1,
+        modelCallId: 'c1',
+        messageId: 'm1',
+        text: 'Hello from Odin.',
+      },
+    ],
+  );
+});
+
+test('a Run cut off by a killed process continues under its own id with a new live output, and answers its Input', async () => {
   await killMidRun();
 
   const result = await withStore(
     Effect.gen(function* () {
       const store = yield* ThreadStore;
-      const retries = yield* recoverRuns({ agent, newRunId: () => 'r2', ownRuns: new Set() });
+      const continued = yield* recover('o2');
       const afterRecovery = yield* conversation;
-      yield* answer('r2');
-      const afterRetry = yield* conversation;
-      // The Thread takes a new message once the retry has ended.
+      const cutOffCalls = yield* store.modelCalls('r1');
+      yield* answer;
+      const afterContinuing = yield* conversation;
+      const log = (yield* store.events).map(({ event }) => event);
+      return {
+        continued,
+        afterRecovery,
+        cutOffCalls,
+        afterContinuing,
+        log,
+        r1: yield* runStatus('r1'),
+      };
+    }),
+  );
+
+  expect(result.continued).toEqual([
+    {
+      run: {
+        id: 'r1',
+        threadId: 't1',
+        inputId: 'i1',
+        status: 'running',
+        liveOutput: 'o2',
+        lastStep: 0,
+        continuedAtStep: 0,
+      },
+      step: 0,
+    },
+  ]);
+  expect(result.log).toContainEqual({
+    _tag: 'RunContinued',
+    threadId: 't1',
+    runId: 'r1',
+    step: 0,
+    liveOutputId: 'o2',
+    inForce,
+  });
+  expect(result.log.filter(({ _tag }) => _tag === 'RunStarted')).toHaveLength(1);
+  // The cut-off Model call keeps its record, with no end; the reply in flight is not stored.
+  expect(result.cutOffCalls).toMatchObject([{ step: 1, endedAt: null, outcome: null }]);
+  expect(result.afterRecovery).toEqual([{ role: 'user', text: 'Hello?' }]);
+  expect(result.afterContinuing).toEqual([
+    { role: 'user', text: 'Hello?' },
+    { role: 'assistant', text: 'Hello from Odin.' },
+  ]);
+  expect(result.r1).toEqual(Option.some('completed'));
+});
+
+test('a Run whose reply was recorded before the server stopped completes at the next start, with nothing to continue', async () => {
+  const result = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.executeAll(openTurn);
+      yield* recordReplyStep;
+      const continued = yield* recover('o2');
+      return {
+        continued,
+        r1: yield* runStatus('r1'),
+        messages: yield* conversation,
+        calls: yield* store.modelCalls('r1'),
+      };
+    }),
+  );
+
+  expect(result.continued).toEqual([]);
+  expect(result.r1).toEqual(Option.some('completed'));
+  expect(result.messages).toEqual([
+    { role: 'user', text: 'Hello?' },
+    { role: 'assistant', text: 'Hello from Odin.' },
+  ]);
+  expect(result.calls).toHaveLength(1);
+});
+
+test('a Run cut off twice at the same step is failed, and its Thread takes the next message', async () => {
+  const result = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.executeAll(openTurn);
+      yield* recover('o2');
+      // The continuation is cut off as well, before it records a step.
+      const continued = yield* recover('o3');
+      const log = (yield* store.events).map(({ event }) => event);
       yield* store.executeAll([
         {
           _tag: 'ReceiveInput',
@@ -103,58 +227,20 @@ test('a Run cut off by a killed process is failed at the next start, and its ret
           principal: { kind: 'owner' },
           input: { kind: 'chat', text: 'And now?' },
         },
-        { _tag: 'StartRun', threadId: 't1', runId: 'r3', inputId: 'i2' },
+        { _tag: 'StartRun', threadId: 't1', runId: 'r2', inputId: 'i2', inForce },
       ]);
-      const log = (yield* store.events).map(({ event }) => event);
-      return { retries, afterRecovery, afterRetry, log, r2: yield* runStatus('r2') };
+      return { continued, log, r2: yield* runStatus('r2') };
     }),
   );
 
-  expect(result.retries).toEqual([{ id: 'r2', threadId: 't1', inputId: 'i1', status: 'running' }]);
-  expect(result.log).toContainEqual({
-    _tag: 'RunFailed',
-    threadId: 't1',
-    runId: 'r1',
-    reason: serverStoppedReason,
-  });
-  expect(result.log).toContainEqual({
-    _tag: 'RunStarted',
-    threadId: 't1',
-    runId: 'r2',
-    inputId: 'i1',
-  });
-  // The Input is kept, and the cut-off reply is not stored.
-  expect(result.afterRecovery).toEqual([{ role: 'user', text: 'Hello?' }]);
-  expect(result.afterRetry).toEqual([
-    { role: 'user', text: 'Hello?' },
-    { role: 'assistant', text: 'Hello from Odin.' },
-  ]);
-  expect(result.r2).toEqual(Option.some('completed'));
-});
-
-test('a retry that is cut off too is only failed, and its Thread takes the next message', async () => {
-  const result = await withStore(
-    Effect.gen(function* () {
-      const store = yield* ThreadStore;
-      yield* store.execute({ _tag: 'ConfigureAgent', agent });
-      yield* store.executeAll(openTurn);
-      yield* recoverRuns({ agent, newRunId: () => 'r2', ownRuns: new Set() });
-      // r2 is cut off as well: the next start recovers it.
-      const retries = yield* recoverRuns({ agent, newRunId: () => 'r3', ownRuns: new Set() });
-      const log = (yield* store.events).map(({ event }) => event);
-      return { retries, log, running: yield* store.runningRun('t1'), r3: yield* store.run('r3') };
-    }),
-  );
-
-  expect(result.retries).toEqual([]);
+  expect(result.continued).toEqual([]);
   expect(result.log.at(-1)).toEqual({
     _tag: 'RunFailed',
     threadId: 't1',
-    runId: 'r2',
-    reason: retryStoppedReason,
+    runId: 'r1',
+    reason: cutOffTwiceReason,
   });
-  expect(result.running).toEqual(Option.none());
-  expect(result.r3).toEqual(Option.none());
+  expect(result.r2).toEqual(Option.some('running'));
 });
 
 test('recovery leaves the Runs that its own process started alone', async () => {
@@ -163,28 +249,33 @@ test('recovery leaves the Runs that its own process started alone', async () => 
       const store = yield* ThreadStore;
       yield* store.execute({ _tag: 'ConfigureAgent', agent });
       yield* store.executeAll(openTurn);
-      const retries = yield* recoverRuns({ agent, newRunId: () => 'r2', ownRuns: new Set(['r1']) });
-      return { retries, r1: yield* runStatus('r1') };
+      const continued = yield* recover('o2', new Set(['r1']));
+      return { continued, r1: yield* runStatus('r1') };
     }),
   );
 
-  expect(result.retries).toEqual([]);
+  expect(result.continued).toEqual([]);
   expect(result.r1).toEqual(Option.some('running'));
 });
 
-test('recovery records the configured Agent before its retries', async () => {
+test('recovery records the configured Agent before it continues a Run', async () => {
   const changed = { ...agent, instructions: 'You are Odin. Answer in full.' };
   const log = await withStore(
     Effect.gen(function* () {
       const store = yield* ThreadStore;
       yield* store.execute({ _tag: 'ConfigureAgent', agent });
       yield* store.executeAll(openTurn);
-      yield* recoverRuns({ agent: changed, newRunId: () => 'r2', ownRuns: new Set() });
+      yield* recoverRuns({
+        agent: changed,
+        inForce,
+        newLiveOutputId: () => 'o2',
+        ownRuns: new Set(),
+      });
       return (yield* store.events).map(({ event }) => event._tag);
     }),
   );
 
-  expect(log.slice(-3)).toEqual(['AgentConfigured', 'RunFailed', 'RunStarted']);
+  expect(log.slice(-2)).toEqual(['AgentConfigured', 'RunContinued']);
 });
 
 test('opening the store does not settle a running Run', async () => {

@@ -1,6 +1,6 @@
 import { Data, Result } from 'effect';
 import type { AttachmentRef } from '../attachments.ts';
-import type { AgentSection, OdinEvent, Principal } from './events.ts';
+import type { AgentSection, OdinEvent, Principal, RunInForce } from './events.ts';
 
 // The decider turns a command and the state it needs into events, or a
 // rejection. It does no I/O and reads no clock: the store loads the state from
@@ -63,13 +63,18 @@ export interface RunRecord {
   readonly threadId: string;
   readonly inputId: string;
   readonly status: RunStatus;
+  /** The id of the live output a client follows: the Run's id until it continues after a restart. */
+  readonly liveOutput: string;
+  /** The Run's last recorded step, or 0 when it has recorded none. */
+  readonly lastStep: number;
+  /** The step the Run last continued from after a restart, or null when it never continued. */
+  readonly continuedAtStep: number | null;
 }
 
 /**
  * The records a command is decided against. The store loads the ones the
  * command names; for Start Run and Settle Thread, `runs` also holds the Thread's running Run, and
- * for Recover Run, every Run of the recovered Run's Input and any Run that
- * already has the retry's id.
+ * for Recover Run, every Run of the recovered Run's Input.
  */
 export interface DecisionState {
   readonly topics: ReadonlyArray<Topic>;
@@ -160,22 +165,37 @@ export type Command =
       readonly threadId: string;
       readonly runId: string;
       readonly inputId: string;
+      readonly inForce: RunInForce;
     }
   | {
       readonly _tag: 'RecordAssistantMessage';
       readonly runId: string;
+      /** The step of the Run that the Model call `modelCallId` records. */
+      readonly step: number;
+      readonly modelCallId: string;
       readonly messageId: string;
       readonly text: string;
     }
   | { readonly _tag: 'CompleteRun'; readonly runId: string }
   | { readonly _tag: 'StopRun'; readonly runId: string; readonly principal: Principal }
   | { readonly _tag: 'FailRun'; readonly runId: string; readonly reason: string }
-  | { readonly _tag: 'RecoverRun'; readonly runId: string; readonly retryRunId: string };
+  | {
+      readonly _tag: 'RecoverRun';
+      readonly runId: string;
+      /** The new live output the Run streams to when it continues. */
+      readonly liveOutputId: string;
+      /** What is in force when the Run continues. */
+      readonly inForce: RunInForce;
+    };
 
-/** Why Recover Run fails a Run that it retries (docs/thread-store.md, Recovery at boot). */
-export const serverStoppedReason = 'The Odin server stopped before the Run was settled.';
+/** Why Recover Run fails a Run that restarts cut off twice at the same step (docs/thread-store.md, Recovery at boot). */
+export const cutOffTwiceReason =
+  'The Odin server stopped twice at the same step of the Run, so it is not continued again.';
 
-/** Why Recover Run fails a retry, which it does not retry again. */
+/**
+ * Why recovery failed a retry before Runs continued under their own id. Kept
+ * so that a log with such a Run shows it cut off.
+ */
 export const retryStoppedReason =
   'The Odin server stopped before the Run was settled. The Run was already a retry of its Input, so it is not retried again.';
 
@@ -433,6 +453,7 @@ export function decide(state: DecisionState, command: Command): Decision {
         threadId: command.threadId,
         runId: command.runId,
         inputId: command.inputId,
+        inForce: command.inForce,
       });
     }
     case 'RecordAssistantMessage':
@@ -456,26 +477,52 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (run.status !== 'running') {
         return reject('RunEnded', `Run ${command.runId} has already ${run.status}.`);
       }
-      if (state.runs.has(command.retryRunId)) {
-        return reject('RunExists', `A Run with the id ${command.retryRunId} already exists.`);
+      const { threadId } = run;
+      if (loopEndedAt(run)) {
+        return accept({ _tag: 'RunCompleted', threadId, runId: run.id });
       }
-      const { threadId, inputId } = run;
-      const wasRetry = [...state.runs.values()].some(
-        (other) => other.inputId === inputId && other.id !== run.id,
-      );
-      if (wasRetry) {
-        return accept({ _tag: 'RunFailed', threadId, runId: run.id, reason: retryStoppedReason });
+      if (continuedAt(run, state.runs) === run.lastStep) {
+        return accept({ _tag: 'RunFailed', threadId, runId: run.id, reason: cutOffTwiceReason });
       }
-      return accept(
-        { _tag: 'RunFailed', threadId, runId: run.id, reason: serverStoppedReason },
-        { _tag: 'RunStarted', threadId, runId: command.retryRunId, inputId },
-      );
+      return accept({
+        _tag: 'RunContinued',
+        threadId,
+        runId: run.id,
+        step: run.lastStep,
+        liveOutputId: command.liveOutputId,
+        inForce: command.inForce,
+      });
     }
     default: {
       const _exhaustive: never = command;
       return _exhaustive;
     }
   }
+}
+
+/**
+ * Whether a Run's recorded steps already end its loop, so that it only needs
+ * Run completed. A Run makes one model call and calls no tool yet, so a
+ * recorded reply is its last step.
+ */
+function loopEndedAt(run: RunRecord): boolean {
+  return run.lastStep > 0;
+}
+
+/**
+ * The step a Run last continued from, or null. A Run that a server before
+ * continuation left running as the retry of its Input, the second Run of that
+ * Input, counts as continued once at step 0, so the two-attempt bound holds
+ * across the upgrade.
+ */
+function continuedAt(run: RunRecord, runs: ReadonlyMap<string, RunRecord>): number | null {
+  if (run.continuedAtStep !== null) {
+    return run.continuedAtStep;
+  }
+  const retry = [...runs.values()].some(
+    (other) => other.inputId === run.inputId && other.id !== run.id,
+  );
+  return retry ? 0 : null;
 }
 
 /** The event for a command on a running Run, on the Run's own Thread. */
@@ -493,6 +540,8 @@ function runEvent(
         _tag: 'AssistantMessageRecorded',
         threadId,
         runId: run.id,
+        step: command.step,
+        modelCallId: command.modelCallId,
         messageId: command.messageId,
         text: command.text,
       };

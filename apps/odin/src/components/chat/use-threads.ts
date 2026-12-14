@@ -16,6 +16,7 @@ const exchange = {
   text: Schema.String,
   attachments: Schema.Array(attachment),
   runId: Schema.String,
+  liveOutput: Schema.String,
   startedAt: Schema.String,
   restartedAt: Schema.optional(Schema.String),
   endedAt: Schema.optional(Schema.String),
@@ -180,12 +181,14 @@ export function useThreads(selected?: string) {
 
 const connection = fetchServerSentEvents('/api/chat');
 
-// Joining by Run id isolates late chunks from a Thread the owner just left.
-// Abort detaches this reader, never the model request.
-export function useLiveReply(runId: string | undefined, refresh: () => void) {
+// Joining by live output isolates late chunks from a Thread the owner just
+// left. A Run that continued after a restart names a new live output, so the
+// view's `liveOutput`, never the Run id, is what to follow. Abort detaches
+// this reader, never the model request.
+export function useLiveReply(liveOutput: string | undefined, refresh: () => void) {
   const [live, setLive] = useState<{ id: string; text: string }>();
   useEffect(() => {
-    if (!runId) {
+    if (!liveOutput) {
       return;
     }
     const controller = new AbortController();
@@ -204,18 +207,18 @@ export function useLiveReply(runId: string | undefined, refresh: () => void) {
           }
         }
       } catch {
-        // Re-read the durable outcome. A restart can have replaced this Run.
+        // Re-read the durable outcome. A restart can have moved this Run to a new live output.
       }
       if (!signal.aborted) {
         refresh();
         timer = window.setTimeout(() => void follow(id), 2000);
       }
     }
-    void follow(runId);
+    void follow(liveOutput);
     return () => {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [runId, refresh]);
-  return live?.id === runId ? live?.text : undefined;
+  }, [liveOutput, refresh]);
+  return live?.id === liveOutput ? live?.text : undefined;
 }

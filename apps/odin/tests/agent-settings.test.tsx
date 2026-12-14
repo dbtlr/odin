@@ -25,6 +25,7 @@ const stamp = '2026-12-12T10:30:00Z';
 const exchange = {
   status: 'stopped',
   runId: 'r1',
+  liveOutput: 'r1',
   text: 'First question',
   attachments: [],
   inputId: 'i1',
@@ -570,6 +571,7 @@ test('revisiting a thinking Run keeps its phrase across Thread switches', async 
     activityAt: stamp,
     latest: {
       runId: 'run-' + threadId,
+      liveOutput: 'run-' + threadId,
       inputId: threadId,
       text: 'Hello',
       attachments: [],

@@ -2,6 +2,9 @@ import { Effect, Exit } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import { decodeStoredEvent, encodeEventPayload } from '../src/thread-store/events.ts';
 
+const inForceJson =
+  '{"sections":{"identity":"e1","instructions":"e2","model":"e3","phrases":"e4"},"model":{"provider":"Default","model":"test-model"},"serverVersion":"0.0.0"}';
+
 // One stored sample of every event type and version the store has written.
 // These rows are literal: they stand for data already in someone's log, so a
 // schema change that stops decoding one of them breaks the log (ADR-0005).
@@ -87,12 +90,40 @@ const storedSamples: ReadonlyArray<{
     type: 'RunStarted',
     version: 1,
     payload: '{"_tag":"RunStarted","threadId":"t1","runId":"r1","inputId":"i1"}',
+    // Version 1 recorded nothing about what was in force.
+    decoded: { _tag: 'RunStarted', threadId: 't1', runId: 'r1', inputId: 'i1', inForce: null },
+  },
+  {
+    type: 'RunStarted',
+    version: 2,
+    payload: `{"_tag":"RunStarted","threadId":"t1","runId":"r1","inputId":"i1","inForce":${inForceJson}}`,
   },
   {
     type: 'AssistantMessageRecorded',
     version: 1,
     payload:
       '{"_tag":"AssistantMessageRecorded","threadId":"t1","runId":"r1","messageId":"m1","text":"Hi."}',
+    // Version 1 was recorded with Run completed, after the Run's one model call.
+    decoded: {
+      _tag: 'AssistantMessageRecorded',
+      threadId: 't1',
+      runId: 'r1',
+      step: 1,
+      modelCallId: null,
+      messageId: 'm1',
+      text: 'Hi.',
+    },
+  },
+  {
+    type: 'AssistantMessageRecorded',
+    version: 2,
+    payload:
+      '{"_tag":"AssistantMessageRecorded","threadId":"t1","runId":"r1","step":1,"modelCallId":"c1","messageId":"m1","text":"Hi."}',
+  },
+  {
+    type: 'RunContinued',
+    version: 1,
+    payload: `{"_tag":"RunContinued","threadId":"t1","runId":"r1","step":0,"liveOutputId":"o2","inForce":${inForceJson}}`,
   },
   {
     type: 'RunCompleted',

@@ -134,16 +134,66 @@ export const InputReceived = Schema.TaggedStruct('InputReceived', {
   input: InputContent,
 });
 
-export const RunStarted = Schema.TaggedStruct('RunStarted', {
+/**
+ * What was in force for a Run when it started or continued (ADR-0007): the
+ * revision of each Agent section, the model selection, and the server's
+ * version. A provider key's value is never part of it.
+ */
+export const RunInForce = Schema.Struct({
+  sections: Schema.Struct({
+    identity: Schema.String,
+    instructions: Schema.String,
+    model: Schema.String,
+    phrases: Schema.String,
+  }),
+  model: Schema.Struct({ provider: Schema.String, model: Schema.String }),
+  serverVersion: Schema.String,
+});
+export type RunInForce = typeof RunInForce.Type;
+
+const runStartedV1 = Schema.TaggedStruct('RunStarted', {
   threadId: Schema.String,
   runId: Schema.String,
   inputId: Schema.String,
 });
 
-/** A finished model message with the `assistant` role: the Agent's reply. */
+/** A Run's start. `inForce` is null only for a Run recorded before version 2. */
+export const RunStarted = Schema.TaggedStruct('RunStarted', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  inputId: Schema.String,
+  inForce: Schema.NullOr(RunInForce),
+});
+
+/**
+ * A Run that a restart cut off continues under its own id from `step`, its
+ * last recorded step (0 when it has none), with a new live output (ADR-0009).
+ */
+export const RunContinued = Schema.TaggedStruct('RunContinued', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  step: Schema.Number,
+  liveOutputId: Schema.String,
+  inForce: RunInForce,
+});
+
+const assistantMessageV1 = Schema.TaggedStruct('AssistantMessageRecorded', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  messageId: Schema.String,
+  text: Schema.String,
+});
+
+/**
+ * A model message with the `assistant` role, the Agent's reply, recorded as a
+ * step of its Run. `modelCallId` names the Model call that produced it, and is
+ * null only for a reply recorded before version 2.
+ */
 export const AssistantMessageRecorded = Schema.TaggedStruct('AssistantMessageRecorded', {
   threadId: Schema.String,
   runId: Schema.String,
+  step: Schema.Number,
+  modelCallId: Schema.NullOr(Schema.String),
   messageId: Schema.String,
   text: Schema.String,
 });
@@ -180,6 +230,7 @@ export const OdinEvent = Schema.Union([
   ThreadOpened,
   InputReceived,
   RunStarted,
+  RunContinued,
   AssistantMessageRecorded,
   RunCompleted,
   RunStopped,
@@ -201,8 +252,9 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   TopicRenamed: 1,
   ThreadOpened: 1,
   InputReceived: 2,
-  RunStarted: 1,
-  AssistantMessageRecorded: 1,
+  RunStarted: 2,
+  RunContinued: 1,
+  AssistantMessageRecorded: 2,
   RunCompleted: 1,
   RunStopped: 1,
   RunFailed: 1,
@@ -238,6 +290,10 @@ function isOdinEventType(type: string): type is OdinEventType {
 
 const decodeSectionV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(sectionV1));
 const decodeInputV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(inputReceivedV1));
+const decodeRunStartedV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(runStartedV1));
+const decodeAssistantMessageV1 = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(assistantMessageV1),
+);
 const decodeCurrent = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinEvent));
 
 /**
@@ -275,6 +331,20 @@ export function decodeStoredEvent({
     return decodeInputV1(payload).pipe(
       Effect.mapError(() => invalid),
       Effect.map((event): OdinEvent => ({ ...event, input: { ...event.input, attachments: [] } })),
+    );
+  }
+  if (type === 'RunStarted' && version === 1) {
+    return decodeRunStartedV1(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, inForce: null })),
+    );
+  }
+  if (type === 'AssistantMessageRecorded' && version === 1) {
+    // Version 1 was recorded with Run completed, after the Run's one model
+    // call, which recorded no Model call row.
+    return decodeAssistantMessageV1(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, step: 1, modelCallId: null })),
     );
   }
   if (!isOdinEventType(type) || currentEventVersion[type] !== version) {

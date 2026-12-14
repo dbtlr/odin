@@ -25,6 +25,7 @@ function exchange(id: string, status: string, text: string) {
   return {
     status,
     runId: 'r-' + id,
+    liveOutput: 'r-' + id,
     text,
     attachments: [],
     inputId: 'i-' + id,

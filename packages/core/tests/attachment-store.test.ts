@@ -5,7 +5,7 @@ import { expect, test } from 'vite-plus/test';
 import type { AttachmentInput } from '../src/thread-store/decider.ts';
 import { threadModelMessages } from '../src/thread-store/model-messages.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
-import { agent, owner, tempStoreRunner } from './fixtures.ts';
+import { agent, inForce, owner, tempStoreRunner } from './fixtures.ts';
 
 const withStore = tempStoreRunner();
 
@@ -55,7 +55,7 @@ function turn({
         input: { kind: 'chat', text },
         attachments,
       },
-      { _tag: 'StartRun', threadId, runId, inputId },
+      { _tag: 'StartRun', threadId, runId, inputId, inForce },
     ]);
   });
 }
@@ -273,7 +273,14 @@ test('the model sees each message text, then its text files as named blocks, the
       yield* configure;
       yield* turn({ inputId: 'i1', runId: 'r1', text: 'Hi.', attachments: [] });
       yield* store.executeAll([
-        { _tag: 'RecordAssistantMessage', runId: 'r1', messageId: 'm1', text: 'Hello.' },
+        {
+          _tag: 'RecordAssistantMessage',
+          runId: 'r1',
+          step: 1,
+          modelCallId: 'c1',
+          messageId: 'm1',
+          text: 'Hello.',
+        },
         { _tag: 'CompleteRun', runId: 'r1' },
       ]);
       yield* turn({ inputId: 'i2', runId: 'r2', text: 'Look.', attachments: [newImage, newLog] });

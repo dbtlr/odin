@@ -2,7 +2,7 @@ import { Effect, Exit, Option, PubSub } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { expect, test } from 'vite-plus/test';
 import { ThreadStore } from '../src/thread-store/store.ts';
-import { agent, openTurn, owner, tempStoreRunner } from './fixtures.ts';
+import { agent, inForce, openTurn, owner, tempStoreRunner } from './fixtures.ts';
 
 const withStore = tempStoreRunner();
 
@@ -13,6 +13,8 @@ const recordTurn = Effect.gen(function* () {
   yield* store.execute({
     _tag: 'RecordAssistantMessage',
     runId: 'r1',
+    step: 1,
+    modelCallId: 'c1',
     messageId: 'm1',
     text: 'Hello from Odin.',
   });
@@ -32,7 +34,15 @@ const readTurn = Effect.gen(function* () {
 const expectedTurn = {
   agent: Option.some(agent),
   thread: Option.some({ id: 't1', agentName: 'Odin' }),
-  run: Option.some({ id: 'r1', threadId: 't1', inputId: 'i1', status: 'completed' }),
+  run: Option.some({
+    id: 'r1',
+    threadId: 't1',
+    inputId: 'i1',
+    status: 'completed',
+    liveOutput: 'r1',
+    lastStep: 1,
+    continuedAtStep: null,
+  }),
   messages: [
     { sequence: 3, role: 'user', text: 'Hello?', attachments: [] },
     { sequence: 5, role: 'assistant', text: 'Hello from Odin.', attachments: [] },
@@ -83,7 +93,7 @@ test('a rejected command in a batch records none of the batch', async () => {
             principal: owner,
             input: { kind: 'chat', text: 'Again?' },
           },
-          { _tag: 'StartRun', threadId: 't1', runId: 'r1', inputId: 'i2' },
+          { _tag: 'StartRun', threadId: 't1', runId: 'r1', inputId: 'i2', inForce },
         ]),
       );
     }),
@@ -168,7 +178,7 @@ const secondTurn = [
     principal: owner,
     input: { kind: 'chat', text: 'Again?' },
   },
-  { _tag: 'StartRun', threadId: 't1', runId: 'r2', inputId: 'i2' },
+  { _tag: 'StartRun', threadId: 't1', runId: 'r2', inputId: 'i2', inForce },
 ] as const;
 
 test('a Thread with a running Run rejects the next turn and records none of it', async () => {
@@ -203,7 +213,15 @@ test("a Thread's running Run is read until it ends, and the next turn then start
   );
 
   expect(whileRunning).toEqual(
-    Option.some({ id: 'r1', threadId: 't1', inputId: 'i1', status: 'running' }),
+    Option.some({
+      id: 'r1',
+      threadId: 't1',
+      inputId: 'i1',
+      status: 'running',
+      liveOutput: 'r1',
+      lastStep: 0,
+      continuedAtStep: null,
+    }),
   );
   expect(afterEnd).toEqual(Option.none());
 });
@@ -221,14 +239,14 @@ test("a Thread's messages carry the sequence number of the event that recorded e
   ]);
 });
 
-test('the list and transcript agree on a retry cut off twice and only show this Agent', async () => {
+test('the list and transcript agree on a Run cut off twice and only show this Agent', async () => {
   const view = await withStore(
     Effect.gen(function* () {
       const store = yield* ThreadStore;
       yield* store.execute({ _tag: 'ConfigureAgent', agent });
       yield* store.executeAll(openTurn);
-      yield* store.execute({ _tag: 'RecoverRun', runId: 'r1', retryRunId: 'r2' });
-      yield* store.execute({ _tag: 'RecoverRun', runId: 'r2', retryRunId: 'r3' });
+      yield* store.execute({ _tag: 'RecoverRun', runId: 'r1', liveOutputId: 'o2', inForce });
+      yield* store.execute({ _tag: 'RecoverRun', runId: 'r1', liveOutputId: 'o3', inForce });
       yield* store.rebuildProjections;
       expect(yield* store.chatView('Mira', 't1')).toEqual({
         topics: [],
@@ -242,7 +260,8 @@ test('the list and transcript agree on a retry cut off twice and only show this 
     inputId: 'i1',
     text: 'Hello?',
     attachments: [],
-    runId: 'r2',
+    runId: 'r1',
+    liveOutput: 'o2',
     status: 'cut-off',
     startedAt: expect.any(String),
     endedAt: expect.any(String),
@@ -263,7 +282,7 @@ test('the list and transcript agree on a retry cut off twice and only show this 
   expect(view.transcript).toEqual([{ ...latest, replies: [] }]);
 });
 
-test('a list row keeps its first title and offers the latest message after a stopped retry', async () => {
+test('a list row keeps its first title and offers the latest message after a stopped continuation', async () => {
   await withStore(recordTurn);
   const view = await withStore(
     Effect.gen(function* () {
@@ -276,10 +295,17 @@ test('a list row keeps its first title and offers the latest message after a sto
           principal: owner,
           input: { kind: 'chat', text: 'Follow up' },
         },
-        { _tag: 'StartRun', runId: 'r2', threadId: 't1', inputId: 'i2' },
-        { _tag: 'RecoverRun', runId: 'r2', retryRunId: 'r3' },
-        { _tag: 'RecordAssistantMessage', messageId: 'm2', runId: 'r3', text: 'Partial.' },
-        { _tag: 'StopRun', runId: 'r3', principal: owner },
+        { _tag: 'StartRun', runId: 'r2', threadId: 't1', inputId: 'i2', inForce },
+        { _tag: 'RecoverRun', runId: 'r2', liveOutputId: 'o3', inForce },
+        {
+          _tag: 'RecordAssistantMessage',
+          messageId: 'm2',
+          runId: 'r2',
+          step: 1,
+          modelCallId: 'c2',
+          text: 'Partial.',
+        },
+        { _tag: 'StopRun', runId: 'r2', principal: owner },
       ]);
       return yield* store.chatView('Odin');
     }),
@@ -291,7 +317,8 @@ test('a list row keeps its first title and offers the latest message after a sto
       latest: {
         text: 'Follow up',
         status: 'stopped',
-        runId: 'r3',
+        runId: 'r2',
+        liveOutput: 'o3',
         restartedAt: expect.any(String),
       },
     },

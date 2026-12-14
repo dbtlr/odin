@@ -15,6 +15,7 @@ const example = {
   inputId: 'sample',
   attachments: [],
   runId: 'sample',
+  liveOutput: 'sample',
   status: 'completed' as const,
   startedAt: '2026-01-01T09:00:00Z',
   endedAt: '2026-01-01T09:00:08Z',

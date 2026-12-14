@@ -65,13 +65,16 @@ function modelMessageOf(message: ThreadMessage, files: ReadonlyArray<StoredFile>
   };
 }
 
-/** The Thread's stored messages, in log order, as the model receives them. */
+/**
+ * The Thread's stored messages from its context pointer on, in log order, as
+ * the model receives them (ADR-0009).
+ */
 export function threadModelMessages(
   threadId: string,
 ): Effect.Effect<Array<ModelMessage>, StoreError, ThreadStore> {
   return Effect.gen(function* () {
     const store = yield* ThreadStore;
-    const history = yield* store.threadMessages(threadId);
+    const history = yield* store.contextMessages(threadId);
     return yield* Effect.forEach(history, (message) =>
       Effect.forEach(message.attachments, (ref) =>
         Effect.flatMap(store.attachmentContent(ref.id), (found) =>

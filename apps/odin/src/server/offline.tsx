@@ -2,7 +2,7 @@ import { ThemeHead } from '../theme/head.tsx';
 import { Button } from '@ui-sdk/react/button';
 import { renderToStaticMarkup } from 'react-dom/server';
 import styles from '../pwa/offline.css?inline';
-import mark from '../pwa/open-loop.svg?inline';
+import mark from '../pwa/odin.svg?inline';
 import worker from '../pwa/worker.js?raw';
 
 // Keep the fallback inside the worker so it needs neither a cached chat response nor a second fetch.

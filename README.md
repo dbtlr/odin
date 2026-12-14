@@ -1,72 +1,108 @@
-# Odin
+# ![Odin — One Agent, many Threads](docs/assets/odin.svg)
 
-Odin is a self-hosted server that hosts persistent Agents. Its first Agent operates a fleet of machines and acts as chief of staff across projects. Odin is also an experiment in building an agent framework and its chat UI.
+Odin is a self-hosted server with a chat app for your desktop and phone. You work with one persistent Agent across many Threads.
 
-## Documentation
+Ask the Agent to read a build log. While it works, start another Thread to draft release notes. If Odin runs on a separate machine, both Threads keep going when you close your laptop. Pick up either reply on your phone.
 
-- [Glossary](docs/glossary.md): the domain model and its terms.
-- [Decisions](docs/decisions/README.md): the Architecture Decision Records.
-- [Configuration](docs/configuration.md): server startup, phone access, offline behavior and Agent configuration.
-- [Thread store](docs/thread-store.md): how Odin records Agents, Threads, Inputs, Runs, and their events.
+The larger idea is **a chief of staff across your projects**. Suppose Claude Code has a release ready in one repository and Codex is investigating failing tests in another. Both projects depend on the same broken test runner.
 
-## Install Odin on a phone
+Today, you can bring both reports into one Thread and ask what to fix first. The goal is for Odin to spot the connection while you’re away and follow up with both agents.
 
-After [setup](#development), stop the development server. From the repository root, build and start one Odin server with the configured model key in its environment.
+[Run Odin locally](#run-odin-locally) · [Install on your phone](#install-on-your-phone) · [How Odin works](#how-odin-works)
+
+## What you can do today
+
+Each Thread has its own history. You choose which files and messages the Agent sees together.
+
+- **Follow up on a file.** Attach a log or a screenshot. Ask “What failed first?” Come back tomorrow and ask “Which line tells you that?” Odin stores the files and sends them to your model provider with each follow-up in that Thread.
+- **Organize your Threads.** Group Threads by Topic and pin the ones you return to. If a reply stops or fails, the Thread moves to **Needs you**. Choose **Send again** to send another copy of your message.
+- **Change models mid-Thread.** The next reply uses the new model and the same history. You can also edit the Agent’s name, avatar, instructions, and status phrases in **Settings**.
+
+## Who do your agents ask?
+
+Claude Code and Codex can already build and use command-line apps with [Loom](https://dbtlr.com/projects/loomcli/). In an empty directory, `loom init` gives a coding agent a working command, a test, and a guide to writing commands for that version of Loom. The app can ship its own guide for the next agent that uses it.
+
+Take [Mimir](https://dbtlr.com/projects/mimir/), a Loom app for planning work. Run `mimir overview` in a terminal and you get a readable project summary. Pipe it into a script and you get JSON. With Mimir’s MCP server connected, Claude Code and Codex can call that same command as a tool.
+
+That gives each coding agent a way to check its own project. Who follows up on the shared problem after both coding sessions end?
+
+### Try it with two projects
+
+Run this command in each repository connected to Mimir. Use a different filename for each project.
+
+```sh
+mimir overview > project.json
+```
+
+Remove sensitive details and trim each file to 200 KiB or less. Attach both summaries and the build log to one Thread, then ask a question like this.
+
+> What could we fix this morning that would unblock the most projects? Show me the evidence in the log and tell me who’s waiting.
+
+You can try the same question with two plain text updates. Odin works without Loom or Mimir.
+
+### What Odin would do next
+
+The [planned workflow](https://dbtlr.com/projects/odin/) brings the reports to Odin automatically. It depends on shared memory across Threads, Connections to external tools, and a way for other agents to send Requests.
+
+- **In the morning**, Odin prepares a scheduled brief by matching blocked tasks in Mimir to an alert from [Heimdall](https://dbtlr.com/projects/heimdall/). Fixing the runner would unblock both projects.
+- **When a coding agent asks to deploy**, its Request opens a Thread. Odin explains the delay and brings the proposed fix to your phone for Approval.
+- **When the runner recovers**, a recovery alert prompts Odin to follow up with both agents.
+
+A [Policy](docs/decisions/0003-policy-decides-permissions.md) will decide what can proceed, what needs your Approval, and what’s off limits. The model will be able to ask for help, but it won’t be able to grant itself access.
+
+## Run Odin locally
+
+You need [mise](https://mise.jdx.dev) and a model provider with an OpenAI-compatible endpoint. From the repository root, install the pinned versions of Node and pnpm, then copy the example configuration for a new installation.
+
+```sh
+mise install
+pnpm install
+cp apps/odin/odin.config.example.json apps/odin/odin.config.json
+```
+
+Edit [the configuration](docs/configuration.md#the-file) to choose a model your provider serves. Export your model key in the environment variable named by `apiKeyEnv`. The example uses `ODIN_MODEL_API_KEY`. Keep the key out of the JSON file.
+
+```sh
+pnpm dev
+```
+
+Open `/chat` at the address the server prints. Choose a theme and send a message. On desktop, select **New Thread** to start another. On a phone, write in the field at the bottom of the Thread list.
+
+The file sets the Agent’s initial values and defines the available providers. After the first start, use the gear in the Thread list to edit the Agent in **Settings**. Odin saves those changes in the Thread store.
+
+## Install on your phone
+
+**Odin has no sign-in.** Use a [dedicated HTTPS address on your tailnet](docs/configuration.md#phone-access) with a proxy that restricts access to you. Setting `ODIN_ORIGIN` alone does not restrict access.
+
+Stop the development server first. Run one server per Thread store. Keep the model key in the environment and replace the example address with yours.
 
 ```sh
 pnpm --filter @odin/odin run build
 ODIN_ORIGIN=https://odin.example.ts.net pnpm --filter @odin/odin start
 ```
 
-Replace the example origin with your dedicated, owner-only tailnet HTTPS address. [Configure the proxy and listener](docs/configuration.md#serving-the-built-app) before connecting. For a local check, omit `ODIN_ORIGIN` and open `http://127.0.0.1:3000/chat` on the same machine.
+For a local check, omit `ODIN_ORIGIN` and open `http://127.0.0.1:3000/chat` on the host.
 
-On the phone, connect to the tailnet and open `/chat` at the HTTPS address. In Safari, choose **Share → Add to Home Screen** and open as a web app. In Chrome on Android, choose **Add to Home screen → Install**. The installed app opens chat in its own window. If Odin is unreachable, reconnect to the tailnet and tap **Retry**.
+On your phone, connect to the tailnet and open `/chat` at your HTTPS address. In Safari, choose **Share → Add to Home Screen** and open as a web app. In Chrome on Android, choose **Add to Home screen → Install**.
+
+If Odin shows its offline page, reconnect and tap **Retry**. The app never queues messages offline. Reloading discards unsent drafts.
+
+## How Odin works
+
+Odin runs its own agent loop and keeps a [Thread store](docs/thread-store.md) in SQLite. The server owns each Run, so closing a tab leaves it running. **Stop** keeps the reply so far. If the server itself restarts mid-reply, Odin discards the partial reply and retries the original message once.
+
+The [design for working with coding agents](docs/decisions/0001-odin-owns-the-agent-loop.md) goes both ways. A coding session could send Odin a Request, or Odin could delegate a specific coding task to Claude Code or Codex. Either way, Odin would keep the Thread and its history.
+
+The [glossary](docs/glossary.md) defines the terms. The [architecture decisions](docs/decisions/README.md) explain the boundaries.
 
 ## Development
 
-The repository is a pnpm workspace. [Vite+](https://viteplus.dev) (`vp`) runs formatting, linting, type checks, tests, and builds.
+`apps/odin` contains the TanStack Start web app and Node server. `packages/core` contains the Agent runtime built on Effect. The pnpm workspace pins package versions in `pnpm-workspace.yaml`.
 
-| Path            | Contents                                                     |
-| --------------- | ------------------------------------------------------------ |
-| `apps/odin`     | The Odin server and its web app, on TanStack Start and Node. |
-| `packages/core` | Odin's runtime, built on Effect.                             |
-
-[mise](https://mise.jdx.dev) pins the Node and pnpm versions in `mise.toml`. Package versions are pinned exactly in the catalog in `pnpm-workspace.yaml`.
-
-1. Install the pinned tools:
-
-   ```sh
-   mise install
-   ```
-
-2. Install the dependencies. This also installs the Git pre-commit hook, which runs `vp check --fix` on staged files.
-
-   ```sh
-   pnpm install
-   ```
-
-3. Configure the Agent. Copy the example configuration, then edit the copy as [Configuration](docs/configuration.md) describes:
-
-   ```sh
-   cp apps/odin/odin.config.example.json apps/odin/odin.config.json
-   ```
-
-4. Start the development server, with the model's API key in the variable that the configuration's `apiKeyEnv` names:
-
-   ```sh
-   ODIN_MODEL_API_KEY=<your key> pnpm dev
-   ```
-
-   Open `/chat` on the address the server prints. Send a message to start a Thread. On desktop, choose **New Thread** to start another. On a phone, return to the list and write in the field at the bottom.
-
-   Switching Threads leaves each Run going. Open a Thread again to follow its reply. **Stop** keeps the reply so far. **Send again** sends another copy of the last message in that Thread. Unsent drafts stay in the tab while switching Threads and disappear on reload.
-
-   Open the gear in the Thread list to edit Identity, Instructions, Model or Status phrases. The [configuration file](docs/configuration.md) supplies initial values and defines the providers the server offers. Subsequent edits live in the Thread store.
-
-Run the checks before you push:
+`pnpm install` installs a pre-commit hook that runs `vp check --fix` on staged files. Before pushing, run the same checks as CI.
 
 ```sh
 pnpm run ready
 ```
 
-`ready` runs `vp check` (format, lint, and type check), then each package's `test` and `build` scripts. CI runs the same checks, then fails if the build changed a tracked file. The build regenerates `apps/odin/src/routeTree.gen.ts`, so commit that file when `git status` shows it changed.
+[Vite+](https://viteplus.dev) checks formatting, lint, and types, then tests and builds each package. CI also checks for changes to tracked files. If the build updates `apps/odin/src/routeTree.gen.ts`, commit the generated file.

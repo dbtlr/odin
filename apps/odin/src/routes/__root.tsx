@@ -14,8 +14,8 @@ export const Route = createRootRoute({
     ],
     links: [
       { rel: 'manifest', href: '/manifest.json' },
-      { rel: 'apple-touch-icon', href: '/icons/apple-touch.png' },
-      { rel: 'icon', href: '/icons/tab.svg', type: 'image/svg+xml' },
+      { rel: 'apple-touch-icon', href: '/icons/odin-apple-touch.png' },
+      { rel: 'icon', href: '/icons/odin-tab.svg', type: 'image/svg+xml', sizes: 'any' },
     ],
   }),
   shellComponent: RootDocument,

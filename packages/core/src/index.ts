@@ -33,6 +33,7 @@ export {
   type ToolRegistry,
 } from './tools.ts';
 export { historyTools, type HistoryStore } from './history-tools/index.ts';
+export { filingTools, type FilingStore } from './filing-tools/index.ts';
 export {
   configuredPolicy,
   decidePolicy,

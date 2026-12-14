@@ -49,7 +49,8 @@ export interface OdinTool {
 
 /**
  * Defines a tool. `run` returns the tool's result, which must encode as JSON;
- * `approval` writes the text of the tool's Approval from the arguments.
+ * `approval` writes the text of the tool's Approval from the arguments, or
+ * from the arguments and what the tool reads to name what it acts on.
  */
 export function defineTool<I, E>(tool: {
   readonly name: string;
@@ -57,7 +58,7 @@ export function defineTool<I, E>(tool: {
   readonly toolClass: ToolClass;
   readonly input: Schema.Codec<I, E>;
   readonly run: (input: I) => Effect.Effect<unknown, ToolError>;
-  readonly approval: (input: I) => ApprovalText;
+  readonly approval: (input: I) => ApprovalText | Effect.Effect<ApprovalText>;
 }): OdinTool {
   const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(tool.input));
   return {
@@ -73,7 +74,13 @@ export function defineTool<I, E>(tool: {
               message: `The arguments do not fit the input of ${tool.name}: ${error.message}`,
             }),
         ),
-        Effect.map((input) => ({ run: tool.run(input), approval: tool.approval(input) })),
+        Effect.flatMap((input) => {
+          const approval = tool.approval(input);
+          return Effect.map(
+            Effect.isEffect(approval) ? approval : Effect.succeed(approval),
+            (text): PreparedCall => ({ run: tool.run(input), approval: text }),
+          );
+        }),
       ),
   };
 }

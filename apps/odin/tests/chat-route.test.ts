@@ -1911,3 +1911,77 @@ test('a Run in one Thread finds what was said in another with the search tool, a
     },
   ]);
 });
+
+test('asked to file and rename the current Thread, the Agent does it, and the Thread list shows the change', async () => {
+  const threadId = 'thread-filing-tools';
+  const url = appUrl('/api/threads?threadId=' + threadId);
+  const listed = async () =>
+    Schema.decodeUnknownSync(
+      Schema.Struct({
+        topics: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+        threads: Schema.Array(
+          Schema.Struct({
+            threadId: Schema.String,
+            title: Schema.String,
+            titleFromAttachment: Schema.Boolean,
+            topicId: Schema.NullOr(Schema.String),
+          }),
+        ),
+      }),
+    )(await (await fetch(url)).json());
+  scriptedToolCalls.push(
+    { id: 'call-topic', name: 'create_topic', arguments: '{"name":"Fleet"}' },
+    {
+      id: 'call-move',
+      name: 'move_thread',
+      arguments: `{"threadId":"${threadId}","topic":"fleet"}`,
+    },
+    { id: 'call-rename', name: 'rename_thread', arguments: '{"title":"Fleet restart"}' },
+    undefined,
+  );
+  const before = modelRequests.length;
+
+  const response = await postChat({
+    threadId,
+    runId: 'run-filing-tools',
+    messages: [{ role: 'user', content: 'File this under Fleet and call it Fleet restart.' }],
+  });
+  await response.text();
+
+  // Four model turns: three calls, then the answer.
+  expect(modelRequests).toHaveLength(before + 4);
+  expect(modelRequests[before]?.raw).toContain('"rename_thread"');
+  const results = conversationOf(modelRequests.at(-1))
+    .filter(({ role }) => role === 'tool')
+    .map(({ content }) => String(content));
+  expect(results).toEqual([
+    '{"topic":"Fleet"}',
+    `{"threadId":"${threadId}","topic":"Fleet","moved":true}`,
+    '{"title":"Fleet restart","renamed":true}',
+  ]);
+  const view = await listed();
+  const fleet = view.topics.find(({ name }) => name === 'Fleet');
+  expect(fleet).toBeDefined();
+  expect(view.threads.find((row) => row.threadId === threadId)).toEqual({
+    threadId,
+    title: 'Fleet restart',
+    titleFromAttachment: false,
+    topicId: fleet?.id,
+  });
+  // The Policy decided each call before it started: the owner's reversible and scoped calls run.
+  const log = await readStore(Effect.flatMap(ThreadStore, (store) => store.events));
+  const decisions = log.flatMap(({ event }) =>
+    event._tag === 'ToolCallDecided' && event.runId === 'run-filing-tools' ? [event] : [],
+  );
+  expect(decisions).toMatchObject(
+    ['call-topic', 'call-move', 'call-rename'].map(() => ({
+      toolClass: 'reversible-scoped',
+      outcome: 'allow',
+      rule: { source: 'default', row: 'owner-reversible-scoped' },
+      tableId: defaultPolicy.id,
+    })),
+  );
+  expect(log.flatMap(({ event }) => (event._tag === 'ThreadRenamed' ? [event] : []))).toEqual([
+    { _tag: 'ThreadRenamed', threadId, principal: { kind: 'owner' }, title: 'Fleet restart' },
+  ]);
+}, 30_000);

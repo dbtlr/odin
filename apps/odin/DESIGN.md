@@ -310,12 +310,12 @@ The top bar is 56px tall. It holds the Agent's avatar at 24px, with no halo, and
 
 ### Groups
 
-| Group     | Holds                                                                                                     | Surface                                                                                                                          | Heading     |
-| --------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| Needs you | Threads that have not settled with a waiting slip, or whose last Run failed, was cut off, or was stopped. | One band on `slip` across the list's full width: flat, with no radius, shadow, or edge. It is the only tinted block in the list. | "Needs you" |
-| Working   | Threads that are thinking or replying.                                                                    | `list`                                                                                                                           | "Working"   |
-| Pinned    | Pinned Threads outside Needs you and Working that have not settled.                                       | `list`                                                                                                                           | "Pinned"    |
-| Earlier   | Every other Thread that has not settled.                                                                  | `list`                                                                                                                           | "Earlier"   |
+| Group     | Holds                                                                                                               | Surface                                                                                                                          | Heading     |
+| --------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Needs you | Threads that have not settled and either have a waiting slip or whose last Run failed, was cut off, or was stopped. | One band on `slip` across the list's full width: flat, with no radius, shadow, or edge. It is the only tinted block in the list. | "Needs you" |
+| Working   | Threads that are thinking or replying.                                                                              | `list`                                                                                                                           | "Working"   |
+| Pinned    | Pinned Threads outside Needs you and Working that have not settled.                                                 | `list`                                                                                                                           | "Pinned"    |
+| Earlier   | Every other Thread that has not settled.                                                                            | `list`                                                                                                                           | "Earlier"   |
 
 Group headings are quiet: `--text-sm` at weight 500 in `ink-muted`, with no count, 26px below the group above (24px on a phone). A group with no Threads is not shown, so the Needs you band disappears with its last Thread. Within a group, Threads sort by latest activity, newest first.
 

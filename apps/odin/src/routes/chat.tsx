@@ -173,7 +173,7 @@ function Chat() {
       setChoice(id);
     },
     settled: (row: ThreadSummary) => {
-      setNote({ threadId: row.threadId, label: row.title, seen: false });
+      setNote({ threadId: row.threadId, label: row.title });
       setUndoError(undefined);
       if (phone) {
         focusUndo.current = true;
@@ -183,23 +183,28 @@ function Chat() {
       }
     },
   };
-  // The settled note belongs to this tab, and goes once its Thread returns any way.
-  const [note, setNote] = useState<{ threadId: string; label: string; seen: boolean }>();
+  // The settled note belongs to this tab and to one settling: `at` is the settled
+  // time the list first showed for it. The note goes once its Thread returns any
+  // way, which includes another tab returning it and settling it again.
+  const [note, setNote] = useState<{ threadId: string; label: string; at?: string }>();
   const [undoError, setUndoError] = useState<string>();
   const focusUndo = useRef(false);
   const focusReturned = useRef<string>(undefined);
   const undoButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLElement>(null);
-  const noteSettled = !!note && !!rows?.find((row) => row.threadId === note.threadId)?.settledAt;
+  const noteAt = note && rows?.find((row) => row.threadId === note.threadId)?.settledAt;
+  const noteSettled = !!noteAt && (note?.at === undefined || note.at === noteAt);
   useEffect(() => {
     if (note && rows) {
-      if (noteSettled && !note.seen) {
-        setNote({ ...note, seen: true });
-      } else if (!noteSettled && note.seen) {
+      if (note.at === undefined) {
+        if (noteAt) {
+          setNote({ ...note, at: noteAt });
+        }
+      } else if (note.at !== noteAt) {
         setNote(undefined);
       }
     }
-  }, [note, noteSettled, rows]);
+  }, [note, noteAt, rows]);
   useEffect(() => {
     if (noteSettled && focusUndo.current) {
       focusUndo.current = false;

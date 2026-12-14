@@ -93,7 +93,7 @@ export function ThreadList({
                 const { threadId, latest } = row;
                 const topic = !settled && topics.find((t) => t.id === row.topicId);
                 const action = !settled && needsOwner(latest);
-                const error = errors.get(threadId);
+                const error = settled ? undefined : errors.get(threadId);
                 return (
                   <div
                     key={threadId}

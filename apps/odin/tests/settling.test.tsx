@@ -70,7 +70,11 @@ const decodePost = Schema.decodeUnknownSync(
 // A loopback /api server: GET answers the current rows, POST settles or returns.
 function serve(
   rows: ReadonlyArray<Row>,
-  { refuse, onChat }: { refuse?: string; onChat?: (threadId: string) => void } = {},
+  {
+    refuse,
+    refuseChat,
+    onChat,
+  }: { refuse?: string; refuseChat?: string; onChat?: (threadId: string) => void } = {},
 ) {
   const state = new Map(rows.map((row) => [row.threadId, row]));
   const posts: Array<unknown> = [];
@@ -81,12 +85,15 @@ function serve(
       if (refuse) {
         return Response.json({ error: refuse }, { status: 409 });
       }
+      if (refuseChat && url === '/api/chat') {
+        return Response.json({ error: refuseChat }, { status: 500 });
+      }
       const row = state.get(body.threadId);
       if (row && url === '/api/chat') {
         onChat?.(body.threadId);
         state.set(body.threadId, { ...row, settledAt: undefined });
       } else if (row && body.action === 'settle') {
-        state.set(body.threadId, { ...row, settledAt: local(14, 15, 0) });
+        state.set(body.threadId, { ...row, settledAt: new Date().toISOString() });
       } else if (row && body.action === 'return') {
         state.set(body.threadId, { ...row, settledAt: undefined });
       }
@@ -322,4 +329,38 @@ test('on a phone, a settled Thread goes back to the Settled view and keeps the c
   const { user } = await openChat({ phone: true, url: '/chat?thread=three' });
   await user.click(await screen.findByRole('button', { name: 'Threads, 1 need you' }));
   expect(await screen.findByRole('navigation', { name: 'Settled' })).toBeTruthy();
+});
+
+test('the note goes when another tab returns the Thread and settles it again', async () => {
+  serve(listed);
+  const { user } = await openChat();
+  await user.click(await screen.findByRole('button', { name: 'Thread menu' }));
+  await user.click(within(await menu()).getByRole('button', { name: 'Settle Thread' }));
+  await screen.findByRole('button', { name: 'Undo' });
+  // Another tab returns the Thread and settles it a minute later.
+  vi.setSystemTime(new Date(2026, 11, 14, 15, 1));
+  for (const action of ['return', 'settle']) {
+    await fetch('/api/threads', {
+      method: 'POST',
+      body: JSON.stringify({ action, threadId: 'one' }),
+    });
+  }
+  window.dispatchEvent(new Event('focus'));
+  await screen.findAllByText('Settled at 15:01');
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+});
+
+test('a settled row shows its last state, not an earlier refused Send again', async () => {
+  const sentence = 'The saved provider Gateway is unavailable.';
+  serve(listed, { refuseChat: sentence });
+  const { user } = await openChat({ url: '/chat?thread=two' });
+  await user.click(await screen.findByRole('button', { name: 'Send again in Second question' }));
+  await within(list()).findByText(sentence);
+  await user.click(screen.getByRole('button', { name: 'Thread menu' }));
+  await user.click(within(await menu()).getByRole('button', { name: 'Settle Thread' }));
+  await user.click(await screen.findByRole('link', { name: /^Settled/ }));
+  await screen.findByRole('heading', { name: 'Today' });
+  const row = screen.getByRole('link', { name: /Second question/ });
+  expect(row.textContent).toContain('Reply stopped');
+  expect(row.textContent).not.toContain(sentence);
 });

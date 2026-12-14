@@ -34,7 +34,7 @@ Run this command in each repository connected to Mimir. Use a different filename
 mimir overview > project.json
 ```
 
-Remove sensitive details and trim each file to 200 KiB or less. Attach both summaries and the build log to one Thread, then ask a question like this.
+Remove sensitive details from both summaries and the build log. Trim each of the three files to 200 KiB or less. Attach them to one Thread, then ask a question like this.
 
 > What could we fix this morning that would unblock the most projects? Show me the evidence in the log and tell me who’s waiting.
 

@@ -32,7 +32,7 @@ _Avoid_: Conversation, chat, session
 A subject the owner uses to group one Agent's Threads. Each Thread belongs to one Topic or is **Unfiled**. The owner can pin a Thread to keep it handy across moves. Filing and pinning leave the Thread's Workspace and the Agent's access unchanged.
 
 **Settled**:
-The state of a Thread that has left the owner's list and stays reachable. The owner settles a Thread, or a Thread settles itself once the owner answers what it asked and the Run that waited finishes. A settled Thread keeps its Topic, its pin, and its history, and it returns to the list when the owner returns it or a new Input arrives.
+The state of a Thread that has left the owner's list and stays reachable. The owner settles a Thread, or a Thread settles itself once the owner answers what it asked and the Run that waited finishes, unless it is pinned. A settled Thread keeps its Topic, its pin, and its history, and it returns to the list when the owner returns it or a new Input arrives.
 _Avoid_: Archived, closed, done, resolved
 
 **Workspace**:

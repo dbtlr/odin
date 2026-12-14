@@ -310,12 +310,12 @@ The top bar is 56px tall. It holds the Agent's avatar at 24px, with no halo, and
 
 ### Groups
 
-| Group     | Holds                                                                                        | Surface                                                                                                                          | Heading     |
-| --------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| Needs you | Threads with a waiting slip, and Threads whose last Run failed, was cut off, or was stopped. | One band on `slip` across the list's full width: flat, with no radius, shadow, or edge. It is the only tinted block in the list. | "Needs you" |
-| Working   | Threads that are thinking or replying.                                                       | `list`                                                                                                                           | "Working"   |
-| Pinned    | Pinned Threads outside Needs you and Working that have not settled.                          | `list`                                                                                                                           | "Pinned"    |
-| Earlier   | Every other Thread that has not settled.                                                     | `list`                                                                                                                           | "Earlier"   |
+| Group     | Holds                                                                                                     | Surface                                                                                                                          | Heading     |
+| --------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Needs you | Threads that have not settled with a waiting slip, or whose last Run failed, was cut off, or was stopped. | One band on `slip` across the list's full width: flat, with no radius, shadow, or edge. It is the only tinted block in the list. | "Needs you" |
+| Working   | Threads that are thinking or replying.                                                                    | `list`                                                                                                                           | "Working"   |
+| Pinned    | Pinned Threads outside Needs you and Working that have not settled.                                       | `list`                                                                                                                           | "Pinned"    |
+| Earlier   | Every other Thread that has not settled.                                                                  | `list`                                                                                                                           | "Earlier"   |
 
 Group headings are quiet: `--text-sm` at weight 500 in `ink-muted`, with no count, 26px below the group above (24px on a phone). A group with no Threads is not shown, so the Needs you band disappears with its last Thread. Within a group, Threads sort by latest activity, newest first.
 
@@ -393,7 +393,7 @@ When a Thread settles, a note at the foot of the list says "{label} settled." in
 
 Below the note, the Settled entry ends the list: "Settled" in `--text-sm` at weight 500 in `ink-muted`, then the number of settled Threads at weight 400 with tabular figures, and a chevron. The entry is 44px tall and opens the Settled view. With no settled Threads, the entry is not shown. The note and the entry stay at the foot of the list's region while the rows scroll, so Undo is in view after settling from a long list. A Topic filter does not change the entry or its count.
 
-At desktop width, settling the open Thread leaves it open beside the list, with no open row. On a phone, Settle Thread returns the owner home, where the note is.
+At desktop width, settling the open Thread leaves it open beside the list, with no open row. When the Settled view is showing, the region returns to the list, so the note is in view. On a phone, Settle Thread returns the owner home, where the note is.
 
 #### The Settled view
 
@@ -408,7 +408,7 @@ The view lists every settled Thread, whatever Topic filter the list had, and "â€
 
 A settled Thread opens like any Thread, at its newest message, and its row in the Settled view becomes the open row. Its status line reads "Settled at 07:04" in the idle style, whatever its last Run's outcome; a failed, cut-off, or stopped reply keeps its fold and Send again in the transcript. On a phone, its way back returns to the Settled view and keeps the `count` disc for the Threads in Needs you.
 
-The composer of a settled Thread is the ordinary composer. While its draft holds text or an attachment, a hint above it reads "Sending returns this Thread to Threads", led by the Return to Threads glyph at 18px in `ink-muted`, in the style of the hint on phone home. When a settled Thread returns while it is open, it stays open, and the list's region shows the list with its row open.
+The composer of a settled Thread is the ordinary composer. While its draft holds text or an attachment, a hint above it reads "Sending returns this Thread to Threads", led by the Return to Threads glyph at 18px in `ink-muted`, in the style of the hint on phone home. When a settled Thread returns while it is open, it stays open, and the list's region shows the list with its row open. A Topic filter stays as the owner left it: a returned Thread outside the filter stays open with no open row.
 
 ### Starting a Thread
 
@@ -508,5 +508,5 @@ The app does not use toasts. An outcome shows in the transcript, as a fold or a 
 - Keyboard focus shows a 2px `focus` ring with a soft `focus-halo` around it.
 - Motion (the status glyphs, the halo, and the caret) stops when the user prefers reduced motion. Each state still reads in a still frame.
 - A popover or bottom sheet takes focus when it opens, closes on Escape, and returns focus to the control that opened it.
-- When a control the owner used disappears, focus moves to the nearest survivor: after answering from a row, to that Thread's row if it stays in the list, otherwise to the next row, otherwise to the list's top bar, because a group's heading goes with its last Thread. After Settle Thread or Return to Threads, focus returns to the Thread menu's button at desktop width, and on a phone to Undo in the settled note. After Undo, focus moves to the returned Thread's row.
+- When a control the owner used disappears, focus moves to the nearest survivor: after answering from a row, to that Thread's row if it stays in the list, otherwise to the next row, otherwise to the list's top bar, because a group's heading goes with its last Thread. After Settle Thread, focus returns to the Thread menu's button at desktop width, and on a phone to Undo in the settled note. After Return to Threads, focus returns to the Thread menu's button on both layouts. After Undo, focus moves to the returned Thread's row when the list shows it, otherwise to the list's top bar.
 - Meaning never rests on color alone: a slip's kind is its glyph and heading, and its state is its shape (open slip or fold) and its sentence.

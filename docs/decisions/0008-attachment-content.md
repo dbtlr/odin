@@ -11,7 +11,7 @@ modified: 2026-12-13
 
 ## Context
 
-The owner can attach images and text files to a chat Input. An image can be up to 5 MB. The model sees a Thread's attachments on every later Run of that Thread, including the retry that [recovery at boot](../thread-store.md#recovery-at-boot) starts, so the store must keep them for good.
+The owner can attach images and text files to a chat Input. An image can be up to 5 MB. The model sees a Thread's attachments on every later Run of that Thread, including a Run that [recovery at boot](../thread-store.md#recovery-at-boot) continues, so the store must keep them for good.
 
 [ADR-0005](0005-replayable-event-log.md) keeps every event and rebuilds every projection from the log. An event that carried the bytes, as base64 the way an uploaded avatar does today, would make the log self-contained. But the log is read in full on every rebuild of the projections, base64 adds a third to the size, and the projection that serves the transcript would hold a second copy.
 

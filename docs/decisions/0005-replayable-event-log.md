@@ -1,10 +1,10 @@
 ---
 type: adr
 title: ADR-0005 - The Thread store's event log is fully replayable
-description: The Thread store keeps every event it records, and every projection can be rebuilt from the log. Event schemas are versioned and never break. Model text deltas are not events.
+description: The Thread store keeps every event it records, and every projection can be rebuilt from the log. Event schemas are versioned and never break. A Run's steps are recorded as they happen, and model text deltas are not events.
 status: proposed
 created: 2026-12-10
-modified: 2026-12-13
+modified: 2026-12-14
 ---
 
 # ADR-0005 - The Thread store's event log is fully replayable
@@ -20,7 +20,8 @@ Odin has one owner and a small number of Threads. Agents act while nobody is wat
 The Thread store keeps every event it records. The log is the source of truth, and every projection can be rebuilt from it.
 
 - An event's type and its schema version are stored with it. A schema never changes in place: a change adds the next version, together with a step that upgrades the previous version when it is read. Every event in the log stays decodable.
-- Model text deltas are not events. They go only to a Run's live output in the server's memory ([ADR-0006](0006-live-output-in-memory.md)), which clients read. Each assistant message of a Run that completes is recorded as one event, in the same transaction as Run completed. A Run that the owner stops records the text of each message received before the stop took hold, in the same transaction as Run stopped, so that the reply the owner chose to end stays in the Thread. A Run that fails records none of its messages, so a message cut off by an error never enters a Thread's history.
+- Model text deltas are not events. They go only to a Run's live output in the server's memory ([ADR-0006](0006-live-output-in-memory.md)), which clients read.
+- A Run's steps are recorded as they happen ([ADR-0009](0009-run-steps-and-records.md)). A reply is recorded as one event when its model call finishes cleanly, without waiting for the Run to end. A model call that reports an error, or whose stream breaks off, records no reply, so a message cut off by an error never enters a Thread's history. A Run that the owner stops records the text so far of the reply that was in progress when the stop took hold, in the same transaction as Run stopped, so that the reply the owner chose to end stays in the Thread.
 - The store does not prune the log.
 
 ## Considered options
@@ -31,7 +32,8 @@ The Thread store keeps every event it records. The log is the source of truth, a
 ## Consequences
 
 - A change to a projection's shape is a migration that alters its tables, followed by a rebuild from the log.
-- A crash or a failure during a Run loses all of that Run's assistant messages. The events recorded before the Run ended remain. A Run now continues when its client disconnects ([ADR-0006](0006-live-output-in-memory.md)), so this holds for a crash, a restart, or a model failure. Recovery at boot answers the Input of a Run that a crash or a restart cut off with a new Run ([thread-store.md](../thread-store.md#recovery-at-boot)), so a restart loses the partial reply, and the retry answers the Input unless it is cut off too or cannot start. While a Run has no tools, nothing of it needs to be recorded before it ends. Runs that call tools will decide which parts are recorded while the Run is still going, because a retry would call those tools again.
+- A restart during a Run loses only the model call or the tool call that was in progress. The steps recorded before it remain, and the Run continues from the last of them ([ADR-0009](0009-run-steps-and-records.md)). A Run that fails keeps the steps it recorded and ends.
+- The exact request and response of a model call are not events. They are kept beside the log ([ADR-0009](0009-run-steps-and-records.md)), so the log grows with the conversation and not with each resend of it.
 - Removing an event type, or changing its schema without a new version, breaks the log. A test decodes every version that the store has written.
 
 ## Changelog
@@ -41,3 +43,4 @@ The Thread store keeps every event it records. The log is the source of truth, a
 - 2026-12-11: Recovery at boot retries a Run that a restart cut off, so recording parts of a Run while it is still going waits for Runs that call tools.
 - 2026-12-11: The owner can stop a Run. A stopped Run records its messages so far with Run stopped, so the reply the owner saw stays in the Thread.
 - 2026-12-13: Attachment bytes live in a content table beside the log, not in events ([ADR-0008](0008-attachment-content.md)). The content table is not a projection, so rebuilding the projections from the log still holds.
+- 2026-12-14: A Run's steps are recorded as they happen: each reply when its model call finishes cleanly, and each tool call, result and Approval ([ADR-0009](0009-run-steps-and-records.md)). This reverses the 2026-12-10 entry that recorded a Run's messages with Run completed. The reason for that entry still holds and is kept per model call: a reply is recorded only when its model call finished cleanly. Model call and Context records live in tables beside the log, not in events. Like the content table, they are not projections, so rebuilding the projections from the log still holds.

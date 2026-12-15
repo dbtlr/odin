@@ -46,6 +46,11 @@ const storedSamples: ReadonlyArray<{
     payload: '{"_tag":"ThreadSettled","threadId":"t1"}',
   },
   {
+    type: 'ThreadSettled',
+    version: 2,
+    payload: '{"_tag":"ThreadSettled","threadId":"t1","runId":"r1"}',
+  },
+  {
     type: 'ThreadReturned',
     version: 1,
     payload: '{"_tag":"ThreadReturned","threadId":"t1"}',

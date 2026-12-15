@@ -197,28 +197,52 @@ function Chat() {
       }
     },
   };
-  // The settled note belongs to this tab and to one settling: `at` is the settled
-  // time the list first showed for it. The note goes once its Thread returns any
-  // way, which includes another tab returning it and settling it again.
-  const [note, setNote] = useState<{ threadId: string; label: string; at?: string }>();
+  // Manual notes belong to this tab. Automatic notes follow the event order
+  // across clients, even if two Threads settle in the same millisecond.
+  const [note, setNote] = useState<{
+    threadId: string;
+    label: string;
+    at?: string;
+    sequence?: number;
+  }>();
+  const lastSequence = useRef<number>(undefined);
   const [undoError, setUndoError] = useState<string>();
   const focusUndo = useRef(false);
   const focusReturned = useRef<string>(undefined);
   const undoButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLElement>(null);
-  const noteAt = note && rows?.find((row) => row.threadId === note.threadId)?.settledAt;
-  const noteSettled = !!noteAt && (note?.at === undefined || note.at === noteAt);
+  const noted = note && rows?.find((row) => row.threadId === note.threadId);
+  const noteSettled =
+    !!noted?.settledAt &&
+    note?.sequence === noted.autoSettledSequence &&
+    (note?.at === undefined || note.at === noted.settledAt);
   useEffect(() => {
-    if (note && rows) {
-      if (note.at === undefined) {
-        if (noteAt) {
-          setNote({ ...note, at: noteAt });
-        }
-      } else if (note.at !== noteAt) {
-        setNote(undefined);
+    if (!rows) {
+      return;
+    }
+    const previous = lastSequence.current;
+    let sequence = previous ?? 0;
+    let newest: ThreadSummary | undefined;
+    for (const row of rows) {
+      if (row.autoSettledSequence !== undefined && row.autoSettledSequence > sequence) {
+        sequence = row.autoSettledSequence;
+        newest = row;
       }
     }
-  }, [note, noteAt, rows]);
+    lastSequence.current = sequence;
+    // The initial snapshot establishes a baseline, including after reload.
+    if (previous !== undefined && newest) {
+      setNote({ threadId: newest.threadId, label: newest.title, sequence });
+      setUndoError(undefined);
+    } else if (note && note.sequence === undefined && note.at === undefined) {
+      if (noted?.settledAt && noted.autoSettledSequence === undefined) {
+        setNote({ ...note, at: noted.settledAt });
+      }
+    } else if (note && !noteSettled) {
+      setNote(undefined);
+      setUndoError(undefined);
+    }
+  }, [note, noted, noteSettled, rows]);
   useEffect(() => {
     if (noteSettled && focusUndo.current) {
       focusUndo.current = false;
@@ -247,9 +271,13 @@ function Chat() {
     }
     setUndoError(undefined);
     try {
-      await editFiling({ action: 'return', threadId: note.threadId });
+      await editFiling({
+        action: 'return',
+        threadId: note.threadId,
+        autoSettledSequence: note.sequence,
+      });
       focusReturned.current = note.threadId;
-      setNote(undefined);
+      setNote((current) => (current === note ? undefined : current));
     } catch (error_) {
       setUndoError(explanation(error_));
     } finally {
@@ -395,38 +423,52 @@ function Chat() {
   const answeredFromRow = useRef<{ threadId: string; approvalId: string; next?: string }>(
     undefined,
   );
-  async function answerFromRow(row: ThreadSummary, approvalId: string, given: ApprovalAnswer) {
+  // A Run can finish after focus has already returned to its row. Remember
+  // the neighbour before the next snapshot removes the focused element.
+  const focusedRow = useRef<{ threadId: string; next?: string }>(undefined);
+  function neighbourOf(threadId: string) {
     const shown = [...(list.current?.querySelectorAll<HTMLElement>('.thread-row') ?? [])];
-    const at = shown.findIndex((el) => el.dataset.thread === row.threadId);
-    const neighbour = shown[at + 1] ?? shown[at - 1];
+    const at = shown.findIndex((el) => el.dataset.thread === threadId);
+    return (shown[at + 1] ?? shown[at - 1])?.dataset.thread;
+  }
+  async function answerFromRow(row: ThreadSummary, approvalId: string, given: ApprovalAnswer) {
+    const next = neighbourOf(row.threadId);
     await answer(row.threadId, approvalId, given);
     answeredFromRow.current = {
       threadId: row.threadId,
       approvalId,
-      next: neighbour?.dataset.thread,
+      next,
     };
   }
   useEffect(() => {
     const answered = answeredFromRow.current;
-    const row = answered && rows?.find((r) => r.threadId === answered.threadId);
-    if (
-      !answered ||
-      row?.latest.approvals?.some(
-        ({ id, state }) => id === answered.approvalId && state === 'waiting',
-      )
-    ) {
+    const target = answered ?? focusedRow.current;
+    if (!target) {
       return;
     }
-    answeredFromRow.current = undefined;
+    const row = rows?.find((r) => r.threadId === target.threadId);
+    if (answered) {
+      if (
+        row?.latest.approvals?.some(
+          ({ id, state }) => id === answered.approvalId && state === 'waiting',
+        )
+      ) {
+        return;
+      }
+      answeredFromRow.current = undefined;
+    } else if (!row?.autoSettledSequence || document.activeElement !== document.body) {
+      return;
+    }
+    focusedRow.current = undefined;
     const rowsShown = [...(list.current?.querySelectorAll<HTMLElement>('.thread-row') ?? [])];
     const rowOf = (id?: string) => rowsShown.find((el) => el.dataset.thread === id);
     const survivor =
-      rowOf(answered.threadId)?.querySelector<HTMLElement>('.row-action') ??
-      rowOf(answered.threadId)?.querySelector('a') ??
-      rowOf(answered.next)?.querySelector('a') ??
-      list.current?.querySelector<HTMLElement>('.topbar :is(a, button)');
+      rowOf(target.threadId)?.querySelector<HTMLElement>('.row-action') ??
+      rowOf(target.threadId)?.querySelector('a') ??
+      rowOf(target.next)?.querySelector('a') ??
+      list.current?.querySelector<HTMLElement>(phone ? '.topbar .gear' : '.topbar :is(a, button)');
     survivor?.focus();
-  }, [rows]);
+  }, [rows, phone]);
   const count =
     listed?.filter((row) => row.threadId !== selected && needsOwner(row.latest)).length ?? 0;
   const first = home && rows?.length === 0;
@@ -561,7 +603,17 @@ function Chat() {
       data-first={!inSettings && first}
       data-settings={inSettings ? (section ? 'section' : 'index') : undefined}
     >
-      <aside ref={list}>
+      <aside
+        ref={list}
+        onFocusCapture={(event) => {
+          const threadId = event.target.closest<HTMLElement>('.thread-row')?.dataset.thread;
+          focusedRow.current =
+            threadId && !settledView ? { threadId, next: neighbourOf(threadId) } : undefined;
+        }}
+        onBlurCapture={() => {
+          focusedRow.current = undefined;
+        }}
+      >
         {inSettings ? (
           <>
             {threadsBar}

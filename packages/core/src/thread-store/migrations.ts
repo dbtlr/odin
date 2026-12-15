@@ -293,4 +293,14 @@ export const threadStoreMigrations = Migrator.fromRecord({
       yield* sql`ALTER TABLE tool_calls ADD COLUMN ${sql(column)} TEXT`;
     }
   }),
+
+  // Earlier settlements were all manual, so a rebuild also gives NULL.
+  '0013_automatic_settling': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const columns =
+      yield* sql`SELECT name FROM pragma_table_info('thread_filing') WHERE name = 'auto_settled_sequence'`;
+    if (columns.length === 0) {
+      yield* sql`ALTER TABLE thread_filing ADD COLUMN auto_settled_sequence INTEGER`;
+    }
+  }),
 });

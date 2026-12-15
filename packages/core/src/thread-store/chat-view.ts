@@ -287,9 +287,7 @@ export function chatViewOf(
     exchanges.set(latest.inputId, latest);
     rows.delete(threadId);
     rows.set(threadId, {
-      topicId: filings.get(threadId)?.topicId ?? null,
-      pinned: filings.get(threadId)?.pinned ?? false,
-      settledAt: filings.get(threadId)?.settledAt ?? null,
+      ...(filings.get(threadId) ?? { topicId: null, pinned: false, settledAt: null }),
       threadId,
       ...shownTitleOf(givenTitles.get(threadId), titles.get(threadId)!),
       activityAt: recordedAt,

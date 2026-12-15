@@ -101,7 +101,11 @@ const ThreadPinSet = Schema.TaggedStruct('ThreadPinSet', {
   pinned: Schema.Boolean,
 });
 
-const ThreadSettled = Schema.TaggedStruct('ThreadSettled', { threadId: Schema.String });
+const threadSettledV1 = Schema.TaggedStruct('ThreadSettled', { threadId: Schema.String });
+const ThreadSettled = Schema.TaggedStruct('ThreadSettled', {
+  threadId: Schema.String,
+  runId: Schema.optionalKey(Schema.String),
+});
 const ThreadReturned = Schema.TaggedStruct('ThreadReturned', { threadId: Schema.String });
 
 /** A Thread given a title, which shows in place of the one from its first Input. `principal` is the Principal of the Run that made the change. */
@@ -549,7 +553,7 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   TopicCreated: 1,
   ThreadMoved: 1,
   ThreadPinSet: 1,
-  ThreadSettled: 1,
+  ThreadSettled: 2,
   ThreadReturned: 1,
   TopicRemoved: 1,
   TopicRenamed: 1,
@@ -606,6 +610,7 @@ function isOdinEventType(type: string): type is OdinEventType {
   return Object.hasOwn(currentEventVersion, type);
 }
 
+const decodeSettledV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(threadSettledV1));
 const decodeSectionV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(sectionV1));
 const decodeInputV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(inputReceivedV1));
 const decodeRunStartedV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(runStartedV1));
@@ -638,6 +643,10 @@ export function decodeStoredEvent({
     sequence,
     message: `Event ${sequence} is not a valid ${type} version ${version}`,
   });
+  if (type === 'ThreadSettled' && version === 1) {
+    // Only the owner could settle a Thread at version 1.
+    return decodeSettledV1(payload).pipe(Effect.mapError(() => invalid));
+  }
   if (type === 'AgentSectionSaved' && version === 1) {
     return decodeSectionV1(payload).pipe(
       Effect.mapError(() => invalid),

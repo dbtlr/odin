@@ -370,3 +370,37 @@ test('Stop ends a waiting Run and retires its Approval, and a late answer is ref
   const loaded = await (await fetch(appUrl('/api/chat?threadId=thread-stop'))).json();
   expect(loaded.interrupts).toBeNull();
 });
+
+test('Undo returns only the automatic settling the client saw', async () => {
+  const threadId = 'thread-undo';
+  const { approvalId } = await park(threadId, 'run-undo');
+  const response = await post('/api/chat/approval', { threadId, approvalId, answer: 'declined' });
+  await follow((await response.json()).activeRun.runId);
+  const decodeRows = Schema.decodeUnknownSync(
+    Schema.Struct({
+      threads: Schema.Array(
+        Schema.Struct({
+          threadId: Schema.String,
+          settledAt: Schema.NullOr(Schema.String),
+          autoSettledSequence: Schema.optionalKey(Schema.Number),
+        }),
+      ),
+    }),
+  );
+  const getRow = async () => {
+    const view = decodeRows(await (await fetch(appUrl('/api/threads'))).json());
+    return view.threads.find((row) => row.threadId === threadId)!;
+  };
+  const row = await getRow();
+  expect(row).toMatchObject({
+    settledAt: expect.any(String),
+    autoSettledSequence: expect.any(Number),
+  });
+  const undo = (autoSettledSequence: number) =>
+    post('/api/threads', { action: 'return', threadId, autoSettledSequence });
+  expect((await undo(row.autoSettledSequence! - 1)).status).toBe(200);
+  expect(await getRow()).toEqual(row);
+  expect((await undo(0)).status).toBe(400);
+  expect((await undo(row.autoSettledSequence!)).status).toBe(200);
+  expect((await getRow()).settledAt).toBeNull();
+});

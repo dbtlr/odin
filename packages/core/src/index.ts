@@ -111,6 +111,17 @@ export { runWaitingNotice } from './thread-store/record-run.ts';
 export { runInProgress, type ApprovalState } from './thread-store/decider.ts';
 export type { ApprovalAnswer, ApprovalReason } from './thread-store/events.ts';
 export type { Approval } from './thread-store/store.ts';
+// The owner's choices: a Thread's title and Topic that the owner set, which
+// the Agent's filing tools ask before changing (docs/thread-store.md).
+export type {
+  MoveSource,
+  OwnerChoice,
+  OwnerChoiceCheck,
+  OwnerChoiceReason,
+  RenameSource,
+} from './thread-store/events.ts';
+export type { ThreadFiling } from './thread-store/store.ts';
+export { changedWhileWaiting } from './filing-tools/index.ts';
 export type { ExchangeApproval } from './thread-store/chat-view.ts';
 // The Judge, which reviews the calls the Policy marks review (ADR-0003).
 export { configuredJudge, judgeInstructions, type Judge } from './judge.ts';

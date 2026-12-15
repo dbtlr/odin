@@ -1,4 +1,4 @@
-import { Effect } from 'effect';
+import { Effect, Option } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { agent, openTurn, tempStoreRunner } from './fixtures.ts';
@@ -7,7 +7,14 @@ const withStore = tempStoreRunner();
 const agentId = agent.name;
 const create = { _tag: 'CreateTopic', agentId, topicId: 'fleet', name: ' Fleet ' } as const;
 const pin = { _tag: 'SetThreadPin', agentId, threadId: 't1', pinned: true } as const;
-const move = { _tag: 'MoveThread', agentId, threadId: 't1', from: null, topicId: 'fleet' } as const;
+const move = {
+  _tag: 'MoveThread',
+  agentId,
+  threadId: 't1',
+  from: null,
+  topicId: 'fleet',
+  source: 'owner',
+} as const;
 const read = Effect.flatMap(ThreadStore, (store) => store.chatView(agentId, 't1'));
 const start = Effect.flatMap(ThreadStore, (store) =>
   store.executeAll([{ _tag: 'ConfigureAgent', agent }, ...openTurn]),
@@ -131,4 +138,87 @@ test('the Topic directory sorts accented names alphabetically', async () => {
     'Éclair',
     'Zebra',
   ]);
+});
+
+// ---- The owner's Topic (docs/thread-store.md, "The owner's choices")
+
+const topicByOwner = Effect.flatMap(ThreadStore, (store) =>
+  Effect.map(
+    store.threadFiling({ agentName: agentId, threadId: 't1' }),
+    (filing) => Option.getOrThrow(filing).topicByOwner,
+  ),
+);
+const rebuild = Effect.flatMap(ThreadStore, (store) => store.rebuildProjections);
+
+test('the owner’s move records the owner as its source and makes the Topic the owner’s, through a rebuild', async () => {
+  await withStore(start);
+  expect(await withStore(topicByOwner)).toBe(false);
+
+  const stored = await withStore(
+    Effect.flatMap(ThreadStore, (store) => store.executeAll([create, move])),
+  );
+
+  expect(stored.at(-1)?.event).toEqual({
+    _tag: 'ThreadMoved',
+    threadId: 't1',
+    topicId: 'fleet',
+    source: 'owner',
+  });
+  expect(await withStore(topicByOwner)).toBe(true);
+  await withStore(rebuild);
+  expect(await withStore(topicByOwner)).toBe(true);
+});
+
+test('the owner’s move to Unfiled counts as the owner’s choice', async () => {
+  await withStore(start);
+  await withStore(
+    Effect.flatMap(ThreadStore, (store) =>
+      store.executeAll([
+        create,
+        { ...move, source: 'agent' },
+        { ...move, from: 'fleet', topicId: null },
+      ]),
+    ),
+  );
+
+  expect(await withStore(topicByOwner)).toBe(true);
+});
+
+test('a new Thread’s Topic and the Agent’s move are not the owner’s choice', async () => {
+  await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.executeAll([
+        { _tag: 'ConfigureAgent', agent },
+        create,
+        { _tag: 'OpenThread', agentName: agentId, threadId: 't1', topicId: 'fleet' },
+        ...openTurn.slice(1),
+      ]);
+      const opened = (yield* store.events).find(({ event }) => event._tag === 'ThreadMoved');
+      expect(opened?.event).toMatchObject({ source: 'new-thread' });
+      expect(yield* topicByOwner).toBe(false);
+
+      yield* store.execute({ ...move, from: 'fleet', topicId: null });
+      yield* store.execute({ ...move, source: 'agent' });
+      expect(yield* topicByOwner).toBe(false);
+    }),
+  );
+});
+
+test('removing a Topic leaves a Thread the owner filed there the owner’s, now Unfiled', async () => {
+  await withStore(start);
+  await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.executeAll([create, move]);
+      const revision = (yield* read).topics[0].revision;
+      yield* store.execute({ _tag: 'RemoveTopic', agentId, topicId: 'fleet', revision });
+      const filing = Option.getOrThrow(
+        yield* store.threadFiling({ agentName: agentId, threadId: 't1' }),
+      );
+      expect(filing).toMatchObject({ topicId: null, topicByOwner: true });
+      yield* rebuild;
+      expect(yield* topicByOwner).toBe(true);
+    }),
+  );
 });

@@ -92,7 +92,8 @@ function readThread(store: HistoryStore, agentName: string) {
     name: 'read_thread',
     description:
       'Read one of your Threads from its start, a page at a time: the owner’s messages and your replies in order, ' +
-      'with the tools each reply called and how they ended. It includes what is no longer in your context.',
+      'with the tools each reply called and how they ended. It includes what is no longer in your context. ' +
+      'It says whether the owner chose the Thread’s title (ownerTitled) and its Topic (ownerFiled).',
     toolClass: 'read',
     input: Schema.Struct({
       threadId: Schema.String.annotate({ description: 'The id of the Thread.' }),
@@ -111,6 +112,8 @@ function readThread(store: HistoryStore, agentName: string) {
               Effect.succeed({
                 threadId: history.threadId,
                 title: shownTitle(history.title, history.titleBy),
+                ownerTitled: history.ownerTitled,
+                ownerFiled: history.ownerFiled,
                 total: history.total,
                 entries: history.entries.map((entry) => ({
                   at: entry.at,
@@ -135,8 +138,10 @@ function listThreads(store: HistoryStore, agentName: string) {
   return defineTool({
     name: 'list_threads',
     description:
-      'List your Threads, the latest activity first: each one’s id, title, Topic, whether it is pinned or settled, ' +
-      'when it was last active and how its latest Run ended. A Thread the owner is done with is settled.',
+      'List your Threads, the latest activity first: each one’s id, title, Topic, whether the owner chose its ' +
+      'title (ownerTitled) and its Topic (ownerFiled), whether it is pinned or settled, when it was last active ' +
+      'and how its latest Run ended. A Thread the owner is done with is settled. Changing a title or a Topic the ' +
+      'owner chose asks the owner first.',
     toolClass: 'read',
     input: Schema.Struct({
       topic: Schema.optionalKey(
@@ -167,9 +172,11 @@ function listThreads(store: HistoryStore, agentName: string) {
               ),
             onSome: ({ rows, more }) =>
               Effect.succeed({
-                threads: rows.map(({ titleBy, title, ...thread }) => ({
-                  ...thread,
+                threads: rows.map(({ titleBy, title, threadId, topic, ...thread }) => ({
+                  threadId,
                   title: shownTitle(title, titleBy),
+                  topic,
+                  ...thread,
                 })),
                 nextSkip: more ? from + page : undefined,
               }),

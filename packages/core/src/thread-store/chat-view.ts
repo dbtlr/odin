@@ -1,5 +1,7 @@
+import { Option, Schema } from 'effect';
 import { attachmentUrl } from '../attachments.ts';
 import type { AttachmentRef } from '../attachments.ts';
+import { approvalArgument } from '../tools.ts';
 import { cutOffTwiceReason, retryStoppedReason } from './decider.ts';
 import type { Filing, Topic } from './decider.ts';
 import type { ApprovalReason, InputContent, StoredEvent, ToolCallOutcome } from './events.ts';
@@ -81,6 +83,12 @@ export interface ToolCallLine {
    * Approval's `why` instead.
    */
   readonly judgedToRun?: string;
+  /**
+   * What a returned filing tool changed, as the byline fold says it, such as
+   * "Renamed this Thread to “Fleet restart plan”". Absent for any other call
+   * and for one that changed nothing.
+   */
+  readonly change?: string;
 }
 export interface TranscriptEntry extends Exchange {
   /** The texts of the Run's replies, in order; a reply that only called tools has none. */
@@ -91,6 +99,64 @@ export interface ChatView {
   readonly topics: ReadonlyArray<Topic>;
   readonly threads: ReadonlyArray<ThreadSummary>;
   readonly transcript: ReadonlyArray<TranscriptEntry>;
+}
+
+const renamed = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ title: Schema.String, renamed: Schema.Boolean })),
+);
+const moveArguments = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ threadId: Schema.String })),
+);
+const moved = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ title: Schema.String, topic: Schema.String, moved: Schema.Boolean }),
+  ),
+);
+const created = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ topic: Schema.String })),
+);
+
+/**
+ * What a filing tool's call changed, from its arguments and its result, in
+ * `threadId`'s transcript: none for another tool, or a call that changed
+ * nothing. Text from the call is cleaned and cut as an Approval's is, so a
+ * later rename leaves the sentence as it was.
+ */
+export function filingChange(
+  name: string,
+  argumentsText: string,
+  result: string,
+  threadId: string,
+): string | undefined {
+  switch (name) {
+    case 'rename_thread':
+      return Option.getOrUndefined(
+        Option.flatMap(renamed(result), ({ title, renamed: changed }) =>
+          changed
+            ? Option.some(`Renamed this Thread to “${approvalArgument(title)}”`)
+            : Option.none(),
+        ),
+      );
+    case 'move_thread': {
+      const own = Option.exists(moveArguments(argumentsText), (call) => call.threadId === threadId);
+      return Option.getOrUndefined(
+        Option.flatMap(moved(result), ({ title, topic, moved: changed }) => {
+          const thread = own ? 'this Thread' : `“${approvalArgument(title)}”`;
+          const destination = topic === 'Unfiled' ? topic : approvalArgument(topic);
+          return changed ? Option.some(`Moved ${thread} to ${destination}`) : Option.none();
+        }),
+      );
+    }
+    case 'create_topic':
+      return Option.getOrUndefined(
+        Option.map(
+          created(result),
+          ({ topic }) => `Created the Topic “${approvalArgument(topic)}”`,
+        ),
+      );
+    default:
+      return undefined;
+  }
 }
 
 /** A Thread's title from its first Input. */
@@ -123,6 +189,8 @@ export function chatViewOf(
   const byRun = new Map<string, string>();
   const replies = new Map<string, Array<string>>();
   const toolCalls = new Map<string, Map<string, ToolCallLine>>();
+  /** Each tool call's arguments, by its Run and its id, for what a filing tool changed. */
+  const callArguments = new Map<string, string>();
   /** Updates the line of a Run's tool call, adding it when it is new. */
   const toolCallLine = (runId: string, id: string, update: Partial<ToolCallLine>) => {
     const lines = toolCalls.get(runId) ?? new Map<string, ToolCallLine>();
@@ -182,6 +250,7 @@ export function chatViewOf(
       replies.set(runId, texts);
       for (const call of event.toolCalls) {
         toolCallLine(runId, call.id, { name: call.name });
+        callArguments.set(`${runId} ${call.id}`, call.arguments);
       }
       continue;
     }
@@ -228,10 +297,21 @@ export function chatViewOf(
       updateApprovals(runId, ({ state }) => state === 'waiting', { state: 'retired' });
     }
     if (event._tag === 'ToolCallEnded') {
+      const name = toolCalls.get(runId)?.get(event.toolCallId)?.name ?? '';
+      const change =
+        event.outcome === 'returned'
+          ? filingChange(
+              name,
+              callArguments.get(`${runId} ${event.toolCallId}`) ?? '',
+              event.content,
+              threadId,
+            )
+          : undefined;
       toolCallLine(runId, event.toolCallId, {
         endedAt: recordedAt,
         outcome: event.outcome === 'refused' ? 'not-run' : event.outcome,
         durationMs: event.durationMs,
+        ...(change !== undefined && { change }),
       });
       continue;
     }

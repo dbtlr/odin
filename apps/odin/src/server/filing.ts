@@ -28,6 +28,7 @@ function commandFor(edit: FilingEdit, agentId: string): Command {
         threadId: edit.threadId,
         from: edit.from,
         topicId: edit.topicId,
+        source: 'owner',
       };
     case 'pin':
       return { _tag: 'SetThreadPin', agentId, threadId: edit.threadId, pinned: edit.pinned };

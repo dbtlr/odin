@@ -2,11 +2,13 @@ import type { StreamChunk } from '@tanstack/ai';
 import { Effect, Option, Schema, Stream } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { expect, test } from 'vite-plus/test';
-import { policyInForce, readPolicy } from '../src/policy.ts';
+import { filingTools } from '../src/filing-tools/index.ts';
+import { defaultPolicy, policyInForce, readPolicy } from '../src/policy.ts';
 import type { PolicyInForce } from '../src/policy.ts';
 import { startRun } from '../src/run.ts';
 import { answerApproval } from '../src/thread-store/approvals.ts';
 import { toolCallRetired } from '../src/thread-store/decider.ts';
+import type { Command } from '../src/thread-store/decider.ts';
 import { threadModelMessages } from '../src/thread-store/model-messages.ts';
 import { recordRun, runWaitingNotice } from '../src/thread-store/record-run.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
@@ -809,4 +811,162 @@ test('a denial settles on completion, survives replay and cannot settle a later 
       expect(yield* store.execute(undo)).toEqual([]);
     }),
   );
+});
+
+// ---- The owner's choices (docs/thread-store.md, "The owner's choices")
+
+/** The filing tools of Run r1 in Thread t1. */
+const filing = Effect.map(ThreadStore, (store) =>
+  toolRegistry(filingTools({ store, agentName: 'Odin', threadId: 't1', runId: 'r1' })),
+);
+const ownerRename = (title: string): Command => ({
+  _tag: 'RenameThread',
+  agentId: 'Odin',
+  threadId: 't1',
+  principal: owner,
+  title,
+  source: 'owner',
+});
+const renameCall = (title: string) => ({
+  id: 'call-1',
+  name: 'rename_thread',
+  arguments: JSON.stringify({ title }),
+});
+/** Thread t1's title, Topic, and whether each is the owner's. */
+const filed = Effect.flatMap(ThreadStore, (store) =>
+  Effect.map(store.threadFiling({ agentName: 'Odin', threadId: 't1' }), (found) => {
+    const { title, titleByOwner, topicId, topicByOwner } = Option.getOrThrow(found);
+    return { title, titleByOwner, topicId, topicByOwner };
+  }),
+);
+
+/** Parks Run r1 on the Agent's rename of Thread t1, which the owner titled, under the default Policy. */
+const parkOnOwnersTitle = Effect.gen(function* () {
+  yield* openTurn;
+  yield* (yield* ThreadStore).execute(ownerRename('Restart valhalla Saturday'));
+  const tools = yield* filing;
+  yield* runLoop({
+    responses: [{ toolCalls: [renameCall('Fleet restart plan')] }],
+    tools,
+    policy: defaultPolicy,
+  });
+  return tools;
+});
+
+test('the Agent’s rename of a title the owner gave waits for the owner, and declined leaves the Thread unchanged', async () => {
+  const result = await withStore(
+    Effect.gen(function* () {
+      const tools = yield* parkOnOwnersTitle;
+      const waiting = { status: yield* runStatus, log: yield* log };
+      yield* answer({ approvalId: 'approval-1', answer: 'declined', tools, policy: defaultPolicy });
+      return { waiting, after: yield* filed };
+    }),
+  );
+
+  expect(result.waiting.status).toEqual(Option.some('waiting'));
+  expect(result.waiting.log.find(({ _tag }) => _tag === 'ApprovalRequested')).toMatchObject({
+    why: { source: 'owner-choice', choice: 'title' },
+    text: {
+      request:
+        'Rename this Thread to “\u2068Fleet restart plan\u2069”? You titled it “\u2068Restart valhalla Saturday\u2069”.',
+    },
+  });
+  expect(result.after).toMatchObject({ title: 'Restart valhalla Saturday', titleByOwner: true });
+});
+
+test('the Agent’s rename the owner approved runs, and the title is no longer the owner’s', async () => {
+  const [after, renamed] = await withStore(
+    Effect.gen(function* () {
+      const tools = yield* parkOnOwnersTitle;
+      yield* answer({ approvalId: 'approval-1', answer: 'approved', tools, policy: defaultPolicy });
+      return [yield* filed, (yield* log).filter(({ _tag }) => _tag === 'ThreadRenamed')] as const;
+    }),
+  );
+
+  expect(after).toMatchObject({ title: 'Fleet restart plan', titleByOwner: false });
+  expect(renamed.at(-1)).toMatchObject({ title: 'Fleet restart plan', source: 'agent' });
+});
+
+test('a title the owner changes while the call waits makes the approved call fail and change nothing', async () => {
+  const [after, ended] = await withStore(
+    Effect.gen(function* () {
+      const tools = yield* parkOnOwnersTitle;
+      yield* (yield* ThreadStore).execute(ownerRename('Valhalla on Sunday'));
+      yield* answer({ approvalId: 'approval-1', answer: 'approved', tools, policy: defaultPolicy });
+      return [yield* filed, (yield* log).find(({ _tag }) => _tag === 'ToolCallEnded')] as const;
+    }),
+  );
+
+  expect(after).toMatchObject({ title: 'Valhalla on Sunday', titleByOwner: true });
+  expect(ended).toMatchObject({ outcome: 'failed' });
+  expect(ended?._tag === 'ToolCallEnded' && ended.content).toMatch(
+    /\nThis Thread’s title changed while the call waited, so Odin did not rename it\.$/,
+  );
+});
+
+test('the Agent’s move of a Thread the owner filed waits for the owner', async () => {
+  const result = await withStore(
+    Effect.gen(function* () {
+      yield* openTurn;
+      yield* (yield* ThreadStore).executeAll([
+        { _tag: 'CreateTopic', agentId: 'Odin', topicId: 'fleet', name: 'Fleet' },
+        { _tag: 'CreateTopic', agentId: 'Odin', topicId: 'infra', name: 'Infrastructure' },
+        {
+          _tag: 'MoveThread',
+          agentId: 'Odin',
+          threadId: 't1',
+          from: null,
+          topicId: 'fleet',
+          source: 'owner',
+        },
+      ]);
+      yield* runLoop({
+        responses: [
+          {
+            toolCalls: [
+              {
+                id: 'call-1',
+                name: 'move_thread',
+                arguments: JSON.stringify({ threadId: 't1', topic: 'Infrastructure' }),
+              },
+            ],
+          },
+        ],
+        tools: yield* filing,
+        policy: defaultPolicy,
+      });
+      return { status: yield* runStatus, log: yield* log, after: yield* filed };
+    }),
+  );
+
+  expect(result.status).toEqual(Option.some('waiting'));
+  expect(result.log.find(({ _tag }) => _tag === 'ApprovalRequested')).toMatchObject({
+    why: { source: 'owner-choice', choice: 'topic' },
+    text: {
+      request:
+        'Move this Thread to \u2068Infrastructure\u2069? You filed it under \u2068Fleet\u2069.',
+    },
+  });
+  expect(result.after).toMatchObject({ topicId: 'fleet', topicByOwner: true });
+});
+
+test('the Agent renames a Thread the owner has not titled under the Policy as before, without asking', async () => {
+  const [after, events] = await withStore(
+    Effect.gen(function* () {
+      yield* openTurn;
+      yield* runLoop({
+        responses: [{ toolCalls: [renameCall('Fleet restart plan')] }, { text: 'Renamed.' }],
+        tools: yield* filing,
+        policy: defaultPolicy,
+      });
+      return [yield* filed, yield* log] as const;
+    }),
+  );
+
+  expect(after).toMatchObject({ title: 'Fleet restart plan', titleByOwner: false });
+  expect(events.some(({ _tag }) => _tag === 'ApprovalRequested')).toBe(false);
+  expect(events.find(({ _tag }) => _tag === 'ToolCallDecided')).toMatchObject({
+    outcome: 'allow',
+    ownerChoice: { choice: 'title', value: 'Send my notes.', byOwner: false, raised: false },
+  });
 });

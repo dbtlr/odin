@@ -9,7 +9,8 @@ import { putPolicyInForce } from '../src/thread-store/policy-in-force.ts';
 import { recordRun, toolCallRefused } from '../src/thread-store/record-run.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { defineTool, toolRegistry } from '../src/tools.ts';
-import type { ToolClass } from '../src/tools.ts';
+import type { OdinTool, ToolClass } from '../src/tools.ts';
+import type { OdinEvent, OwnerChoiceCheck } from '../src/thread-store/events.ts';
 import { agent, inForce, modelSelection, owner, tempStoreRunner, toolCallIds } from './fixtures.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
 import type { ScriptedReply } from './fixtures/chat-completions.ts';
@@ -141,6 +142,7 @@ test('a call the Policy denies never reaches its implementation, and the model i
       rule: { source: 'file', rule: 1 },
       tableId: policy.id,
       raisedForUnreadableRule: false,
+      ownerChoice: null,
     },
     {
       _tag: 'ToolCallEnded',
@@ -461,3 +463,148 @@ test('upgrading a store from before the Policy gives what a rebuild gives', asyn
 function configuredPolicyOf(section: Schema.Json): PolicyInForce {
   return policyInForce(readPolicy(section));
 }
+
+// ---- A tool's check of the owner's choices (docs/thread-store.md, "The tool loop")
+
+/** A reversible, scoped tool whose check reads `reading`, and records each call it runs. */
+function checkedTool(reading: OwnerChoiceCheck) {
+  const ran: Array<string> = [];
+  const tool = defineTool({
+    name: 'retitle',
+    description: 'Give something a title.',
+    toolClass: 'reversible-scoped',
+    input: Schema.Struct({ note: Schema.String }),
+    check: () => Effect.succeed(reading),
+    run: ({ note }) =>
+      Effect.sync(() => {
+        ran.push(note);
+        return { done: note };
+      }),
+    approval: ({ note }) => ({ request: `Retitle “${note}”?`, approve: 'Do it', deny: 'Don’t' }),
+  });
+  return { tool, ran };
+}
+
+const ownersTitle = { choice: 'title', value: 'Mine', byOwner: true, raised: true } as const;
+
+/** Runs one call of the checked tool under `policy` and answers the log. */
+const checkedTurn = (tool: OdinTool, policy: PolicyInForce, args = '{"note":"hi"}') =>
+  Effect.gen(function* () {
+    yield* turn({
+      runId: 'r1',
+      inputId: 'i1',
+      responses: [
+        { toolCalls: [{ id: 'call-1', name: 'retitle', arguments: args }] },
+        { text: 'Ok.' },
+      ],
+      tools: toolRegistry([tool]),
+      policy,
+    });
+    return yield* log;
+  });
+
+const decisionIn = (events: ReadonlyArray<OdinEvent>) =>
+  events.find((event) => event._tag === 'ToolCallDecided');
+const approvalIn = (events: ReadonlyArray<OdinEvent>) =>
+  events.find((event) => event._tag === 'ApprovalRequested');
+
+test('a check that finds the call would change the owner’s choice raises the Policy’s allow to an ask, and the decision records what it read', async () => {
+  const { tool, ran } = checkedTool(ownersTitle);
+
+  const events = await withStore(checkedTurn(tool, defaultPolicy));
+
+  expect(ran).toEqual([]);
+  expect(decisionIn(events)).toMatchObject({
+    outcome: 'ask',
+    rule: { source: 'default', row: 'owner-reversible-scoped' },
+    raisedForUnreadableRule: false,
+    ownerChoice: ownersTitle,
+  });
+  expect(approvalIn(events)).toMatchObject({ why: { source: 'owner-choice', choice: 'title' } });
+});
+
+test('a check never lowers an outcome: a deny stays a deny, and the decision says the check raised nothing', async () => {
+  const { tool, ran } = checkedTool(ownersTitle);
+  const policy = configuredPolicyOf({ rules: [{ tool: 'retitle', outcome: 'deny' }] });
+
+  const events = await withStore(checkedTurn(tool, policy));
+
+  expect(ran).toEqual([]);
+  expect(decisionIn(events)).toMatchObject({
+    outcome: 'deny',
+    ownerChoice: { ...ownersTitle, raised: false },
+  });
+  expect(events.find((event) => event._tag === 'ToolCallEnded')).toMatchObject({
+    outcome: 'refused',
+  });
+});
+
+test('the Policy’s own ask keeps the Policy’s rule as the reason', async () => {
+  const { tool } = checkedTool(ownersTitle);
+  const policy = configuredPolicyOf({ rules: [{ tool: 'retitle', outcome: 'ask' }] });
+
+  const events = await withStore(checkedTurn(tool, policy));
+
+  expect(decisionIn(events)).toMatchObject({
+    outcome: 'ask',
+    ownerChoice: { ...ownersTitle, raised: false },
+  });
+  expect(approvalIn(events)).toMatchObject({
+    why: { source: 'policy', rule: { source: 'file', rule: 1 }, raisedForUnreadableRule: false },
+  });
+});
+
+test('a call that changes no choice of the owner follows the Policy as before', async () => {
+  const { tool, ran } = checkedTool({ ...ownersTitle, byOwner: false, raised: false });
+
+  const events = await withStore(checkedTurn(tool, defaultPolicy));
+
+  expect(ran).toEqual(['hi']);
+  expect(decisionIn(events)).toMatchObject({
+    outcome: 'allow',
+    ownerChoice: { ...ownersTitle, byOwner: false, raised: false },
+  });
+  expect(approvalIn(events)).toBeUndefined();
+});
+
+test('a decision records no check for a tool that has none', async () => {
+  const { tool } = countedTool('retitle', 'reversible-scoped');
+
+  const events = await withStore(checkedTurn(tool, defaultPolicy));
+
+  expect(decisionIn(events)).toMatchObject({ outcome: 'allow', ownerChoice: null });
+});
+
+test('a decision records no check when the arguments do not fit, and the call fails unraised', async () => {
+  const { tool, ran } = checkedTool(ownersTitle);
+
+  const events = await withStore(checkedTurn(tool, defaultPolicy, '{"title":1}'));
+
+  expect(ran).toEqual([]);
+  expect(decisionIn(events)).toMatchObject({ outcome: 'allow', ownerChoice: null });
+  expect(events.find((event) => event._tag === 'ToolCallEnded')).toMatchObject({
+    outcome: 'failed',
+  });
+});
+
+test('rebuilding the projections keeps what each decision’s check read', async () => {
+  const { tool } = checkedTool(ownersTitle);
+  const rows = Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`SELECT id, policy_outcome, owner_choice FROM tool_calls ORDER BY id`,
+  );
+
+  const [live, rebuilt] = await withStore(
+    Effect.gen(function* () {
+      yield* checkedTurn(tool, defaultPolicy);
+      const live = yield* rows;
+      yield* (yield* ThreadStore).rebuildProjections;
+      return [live, yield* rows] as const;
+    }),
+  );
+
+  expect(live).toEqual([
+    { id: 'odin-call-1', policy_outcome: 'ask', owner_choice: JSON.stringify(ownersTitle) },
+  ]);
+  expect(rebuilt).toEqual(live);
+});

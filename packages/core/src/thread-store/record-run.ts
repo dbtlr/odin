@@ -18,7 +18,7 @@ import type {
   RunStatus,
   ToolCallRecord,
 } from './decider.ts';
-import type { ApprovalReason, Principal } from './events.ts';
+import type { ApprovalReason, OwnerChoiceCheck, Principal } from './events.ts';
 import type { ModelCallEnd, ModelCallOutcome, ResponseMessage } from './model-calls.ts';
 import { StoreError, ThreadStore } from './store.ts';
 
@@ -131,11 +131,30 @@ type PolicyAction =
   | { readonly kind: 'ask'; readonly why: ApprovalReason };
 
 /**
+ * What a tool's check read, as its call's decision records it: the check
+ * raises the Policy's allow or review to ask when the call would change a
+ * choice the owner made, and lowers nothing, so a deny stays a deny and the
+ * Policy's own ask stays the Policy's.
+ */
+function checkRecord(
+  read: OwnerChoiceCheck | null,
+  outcome: PolicyDecision['outcome'],
+): OwnerChoiceCheck | null {
+  return read === null
+    ? null
+    : { ...read, raised: read.raised && (outcome === 'allow' || outcome === 'review') };
+}
+
+/**
  * The loop's action for each outcome, kept apart from the decision. Only a
  * review reaches the Judge, which runs the call or raises it to an ask
- * through the same path as the Policy's ask.
+ * through the same path as the Policy's ask. A call its tool's check raised
+ * asks with the owner's choice as the reason, and never reaches the Judge.
  */
-function actionFor(decision: PolicyDecision): PolicyAction {
+function actionFor(decision: PolicyDecision, checked: OwnerChoiceCheck | null): PolicyAction {
+  if (checked?.raised === true) {
+    return { kind: 'ask', why: { source: 'owner-choice', choice: checked.choice } };
+  }
   const { outcome } = decision;
   switch (outcome) {
     case 'allow':
@@ -682,7 +701,8 @@ export function recordRun({
       /**
        * Runs a call the Policy or the owner allowed, after recording
        * `commands` with its start when `start` is true. A call whose arguments
-       * do not fit never starts. `note`, when given, leads the content the
+       * do not fit never starts. `recorded` is what its decision's check read,
+       * which the tool runs against. `note`, when given, leads the content the
        * model is sent as the result.
        */
       const runAllowed = (
@@ -690,11 +710,18 @@ export function recordRun({
         tool: OdinTool,
         principal: Principal,
         commands: ReadonlyArray<Command>,
-        start: boolean,
-        note?: string,
+        {
+          start,
+          recorded,
+          note,
+        }: {
+          readonly start: boolean;
+          readonly recorded: OwnerChoiceCheck | null;
+          readonly note?: string;
+        },
       ) =>
         Effect.gen(function* () {
-          const prepared = yield* Effect.exit(tool.prepare(call.arguments));
+          const prepared = yield* Effect.exit(tool.prepare(call.arguments, recorded));
           if (Exit.isFailure(prepared)) {
             return yield* endWith(
               commands,
@@ -752,9 +779,10 @@ export function recordRun({
         tool: OdinTool,
         commands: ReadonlyArray<Command>,
         why: ApprovalReason,
+        recorded: OwnerChoiceCheck | null,
       ) =>
         Effect.gen(function* () {
-          const prepared = yield* Effect.exit(tool.prepare(call.arguments));
+          const prepared = yield* Effect.exit(tool.prepare(call.arguments, recorded));
           if (Exit.isFailure(prepared)) {
             return Option.some(
               yield* endWith(commands, notStarted(call, failureReason(prepared.cause))),
@@ -791,9 +819,10 @@ export function recordRun({
         tool: OdinTool,
         principal: Principal,
         decided: ReadonlyArray<Command>,
+        recorded: OwnerChoiceCheck | null,
       ) =>
         Effect.gen(function* () {
-          const prepared = yield* Effect.exit(tool.prepare(call.arguments));
+          const prepared = yield* Effect.exit(tool.prepare(call.arguments, recorded));
           if (Exit.isFailure(prepared)) {
             return Option.some(
               yield* endWith(decided, notStarted(call, failureReason(prepared.cause))),
@@ -909,7 +938,7 @@ export function recordRun({
             ),
           );
           return verdict === 'run'
-            ? Option.some(yield* runAllowed(call, tool, principal, [], false))
+            ? Option.some(yield* runAllowed(call, tool, principal, [], { start: false, recorded }))
             : Option.none<ToolCallEnd>();
         });
 
@@ -964,7 +993,11 @@ export function recordRun({
             );
           }
           return Option.some(
-            yield* runAllowed(call, tool, principal, [], true, approvalAnswered.approved(state)),
+            yield* runAllowed(call, tool, principal, [], {
+              start: true,
+              recorded: call.ownerChoice,
+              note: approvalAnswered.approved(state),
+            }),
           );
         });
 
@@ -996,7 +1029,11 @@ export function recordRun({
                 : undefined;
             return Option.some(
               call.toolClass === 'read'
-                ? yield* runAllowed(call, tool, principal, [], false, note)
+                ? yield* runAllowed(call, tool, principal, [], {
+                    start: false,
+                    recorded: call.ownerChoice,
+                    note,
+                  })
                 : yield* endWith([], {
                     toolCallId: call.id,
                     outcome: 'cut-off',
@@ -1008,7 +1045,10 @@ export function recordRun({
           if (approval !== null) {
             return yield* afterAnswer(call, tool, principal, approval.state);
           }
+          // The tool's check reads the store beside the Policy, which reads no
+          // arguments, and can only raise the Policy's outcome (ADR-0003).
           const decision = decidePolicy({ table: policy.table, principal, tool });
+          const checked = checkRecord(yield* tool.check(call.arguments), decision.outcome);
           const decided: ReadonlyArray<Command> = [
             { _tag: 'RecordPolicyTable', tableId: policy.id, table: policy.table },
             {
@@ -1019,12 +1059,19 @@ export function recordRun({
               principal,
               tableId: policy.id,
               ...decision,
+              outcome: checked?.raised === true ? 'ask' : decision.outcome,
+              ownerChoice: checked,
             },
           ];
-          const action = actionFor(decision);
+          const action = actionFor(decision, checked);
           switch (action.kind) {
             case 'run':
-              return Option.some(yield* runAllowed(call, tool, principal, decided, true));
+              return Option.some(
+                yield* runAllowed(call, tool, principal, decided, {
+                  start: true,
+                  recorded: checked,
+                }),
+              );
             case 'refuse':
               return Option.some(
                 yield* endWith(decided, {
@@ -1035,9 +1082,9 @@ export function recordRun({
                 }),
               );
             case 'review':
-              return yield* review(call, tool, principal, decided);
+              return yield* review(call, tool, principal, decided, checked);
             case 'ask':
-              return yield* askOwner(call, tool, decided, action.why);
+              return yield* askOwner(call, tool, decided, action.why, checked);
             default: {
               const _exhaustive: never = action;
               return _exhaustive;

@@ -145,6 +145,8 @@ export const Passages = Schema.Struct({
 export const ThreadPage = Schema.Struct({
   threadId: Schema.String,
   title: Schema.String,
+  ownerTitled: Schema.Boolean,
+  ownerFiled: Schema.Boolean,
   total: Schema.Number,
   entries: Schema.Array(
     Schema.Struct({
@@ -166,6 +168,8 @@ export const ThreadList = Schema.Struct({
       threadId: Schema.String,
       title: Schema.String,
       topic: Schema.NullOr(Schema.String),
+      ownerTitled: Schema.Boolean,
+      ownerFiled: Schema.Boolean,
       pinned: Schema.Boolean,
       settled: Schema.Boolean,
       latestActivity: Schema.String,

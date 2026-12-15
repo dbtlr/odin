@@ -889,3 +889,48 @@ test('an approved call the Judge raised to an ask is refused when the Policy in 
     outcome: 'refused',
   });
 });
+
+test('a reviewed call that its tool’s check raised to an ask asks the owner without reaching the Judge', async () => {
+  const sent: Array<string> = [];
+  const tool = defineTool({
+    name: 'send_note',
+    description: 'Send a note to someone.',
+    toolClass: 'consequential',
+    input: Schema.Struct({ note: Schema.String }),
+    check: () => Effect.succeed({ choice: 'topic', value: 'fleet', byOwner: true, raised: true }),
+    run: ({ note }) => Effect.sync(() => sent.push(note)),
+    approval: ({ note }) => ({ request: `Send “${note}”?`, approve: 'Send it', deny: 'Don’t' }),
+  });
+  const { judge, state } = standInJudge([answer('run', 'Fine.')]);
+
+  const result = await withStore(
+    Effect.gen(function* () {
+      yield* openTurn();
+      yield* runLoop({
+        responses: [{ toolCalls: [noteCall('call-1', 'hi')] }],
+        tools: toolRegistry([tool]),
+        judge,
+      });
+      const store = yield* ThreadStore;
+      return {
+        log: yield* log,
+        status: yield* runStatus,
+        purposes: (yield* store.modelCalls('r1')).map(({ purpose }) => purpose),
+      };
+    }),
+  );
+
+  expect(state.requests).toBe(0);
+  expect(sent).toEqual([]);
+  expect(result.purposes).toEqual(['reply']);
+  expect(Option.getOrThrow(result.status)).toBe('waiting');
+  expect(result.log.find(({ _tag }) => _tag === 'ToolCallDecided')).toMatchObject({
+    outcome: 'ask',
+    rule: { source: 'default', row: 'owner-consequential' },
+    ownerChoice: { choice: 'topic', value: 'fleet', byOwner: true, raised: true },
+  });
+  expect(result.log.some(({ _tag }) => _tag === 'JudgeVerdictRecorded')).toBe(false);
+  expect(result.log.find(({ _tag }) => _tag === 'ApprovalRequested')).toMatchObject({
+    why: { source: 'owner-choice', choice: 'topic' },
+  });
+});

@@ -303,4 +303,48 @@ export const threadStoreMigrations = Migrator.fromRecord({
       yield* sql`ALTER TABLE thread_filing ADD COLUMN auto_settled_sequence INTEGER`;
     }
   }),
+
+  // The owner's choices (docs/thread-store.md, "The owner's choices"): whether
+  // the owner made the latest change to a Thread's title and to its Topic,
+  // and what a tool's check of them read when its call was decided. Each is
+  // filled from the log as a rebuild would fill it: the source of the
+  // Thread's last Thread renamed and Thread moved, and the check of each
+  // call's last decision. A version 1 event has no source and is not the
+  // owner's, as its upgrade reads. A column that is already there is kept, so
+  // running the migration again gives the same rows.
+  '0014_owner_choices': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const added = [
+      ['threads', 'title_by_owner', sql`INTEGER NOT NULL DEFAULT 0`],
+      ['thread_filing', 'topic_by_owner', sql`INTEGER NOT NULL DEFAULT 0`],
+      ['tool_calls', 'owner_choice', sql`TEXT`],
+    ] as const;
+    for (const [table, column, type] of added) {
+      const present =
+        yield* sql`SELECT name FROM pragma_table_info(${table}) WHERE name = ${column}`;
+      if (present.length === 0) {
+        yield* sql`ALTER TABLE ${sql(table)} ADD COLUMN ${sql(column)} ${type}`;
+      }
+    }
+    const byOwner = (type: string, stream: string) => sql`COALESCE((
+      SELECT e.version >= 2 AND json_extract(e.payload, '$.source') = 'owner' FROM events e
+      WHERE e.type = ${type} AND e.stream_id = 'thread:' || ${sql.literal(stream)}
+      ORDER BY e.sequence DESC LIMIT 1
+    ), 0)`;
+    yield* sql`UPDATE threads SET title_by_owner = ${byOwner('ThreadRenamed', 'threads.id')}`;
+    yield* sql`
+      UPDATE thread_filing SET topic_by_owner = ${byOwner('ThreadMoved', 'thread_filing.thread_id')}
+    `;
+    yield* sql`
+      UPDATE tool_calls SET owner_choice = (
+        SELECT json_extract(e.payload, '$.ownerChoice') FROM events e
+        WHERE e.type = 'ToolCallDecided' AND e.version >= 2
+          AND e.stream_id = 'thread:' || tool_calls.thread_id
+          AND json_extract(e.payload, '$.runId') = tool_calls.run_id
+          AND json_extract(e.payload, '$.toolCallId') = tool_calls.id
+          AND json_extract(e.payload, '$.ownerChoice') IS NOT NULL
+        ORDER BY e.sequence DESC LIMIT 1
+      )
+    `;
+  }),
 });

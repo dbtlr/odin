@@ -50,7 +50,7 @@ export function whyItAsked(why: ApprovalReason) {
   if (why.source === 'judge') {
     return why.reason;
   }
-  return why.raisedForUnreadableRule
+  return why.source === 'policy' && why.raisedForUnreadableRule
     ? 'A Policy rule the server can’t read asks you before this tool runs.'
     : 'Your Policy asks you before this tool runs.';
 }

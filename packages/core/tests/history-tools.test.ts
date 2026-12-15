@@ -12,7 +12,7 @@ import {
 } from '../src/history-tools/index.ts';
 import type { Command } from '../src/thread-store/decider.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
-import { agent, tempStoreRunner } from './fixtures.ts';
+import { agent, owner, tempStoreRunner } from './fixtures.ts';
 import {
   call,
   otherAgent,
@@ -322,7 +322,14 @@ const arrange = Effect.gen(function* () {
   const store = yield* ThreadStore;
   yield* store.executeAll([
     { _tag: 'CreateTopic', agentId: agent.name, topicId: 'fleet', name: 'Fleet' },
-    { _tag: 'MoveThread', agentId: agent.name, threadId: 't1', from: null, topicId: 'fleet' },
+    {
+      _tag: 'MoveThread',
+      agentId: agent.name,
+      threadId: 't1',
+      from: null,
+      topicId: 'fleet',
+      source: 'owner',
+    },
     { _tag: 'SetThreadPin', agentId: agent.name, threadId: 't1', pinned: true },
     { _tag: 'SettleThread', agentId: agent.name, threadId: 't3' },
   ]);
@@ -339,6 +346,8 @@ test('list shows each Thread’s title, Topic, pin, settled state, latest activi
     threadId: 't1',
     title: 'Fleet plan',
     topic: 'Fleet',
+    ownerTitled: false,
+    ownerFiled: true,
     pinned: true,
     settled: false,
     latestActivity: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
@@ -405,6 +414,64 @@ test('list shows the Agent’s Threads only, the latest activity first, a page a
   expect(first.threads[0]?.threadId).toBe(`m${maxThreads + 1}`);
   expect(first.nextSkip).toBe(maxThreads);
   expect(second.threads.map(({ threadId }) => threadId)).toEqual(['m1', 'm0']);
+});
+
+const renameBy = (threadId: string, source: 'owner' | 'agent'): Command => ({
+  _tag: 'RenameThread',
+  agentId: agent.name,
+  threadId,
+  principal: owner,
+  title: `Renamed by the ${source}`,
+  source,
+});
+
+test('read and list say whether the owner chose the Thread’s title and its Topic', async () => {
+  const [listed, read] = await withHistory(filed, (tools) =>
+    Effect.gen(function* () {
+      yield* arrange;
+      yield* (yield* ThreadStore).executeAll([renameBy('t1', 'agent'), renameBy('t2', 'owner')]);
+      return [
+        yield* call(tools, 'list_threads', {}, ThreadList),
+        yield* call(tools, 'read_thread', { threadId: 't2' }, ThreadPage),
+      ] as const;
+    }),
+  );
+
+  const choices = Object.fromEntries(
+    listed.threads.map(({ threadId, ownerTitled, ownerFiled }) => [
+      threadId,
+      { ownerTitled, ownerFiled },
+    ]),
+  );
+  expect(choices).toEqual({
+    t1: { ownerTitled: false, ownerFiled: true },
+    t2: { ownerTitled: true, ownerFiled: false },
+    t3: { ownerTitled: false, ownerFiled: false },
+  });
+  expect(read).toMatchObject({ threadId: 't2', ownerTitled: true, ownerFiled: false });
+});
+
+test('a rename does not move a Thread up the list: it is no activity', async () => {
+  const listed = await withHistory(
+    [
+      turn({ thread: 't1', n: 1, said: 'Older', replied: 'Okay.' }),
+      turn({ thread: 't2', n: 1, said: 'Newer', replied: 'Okay.' }),
+    ],
+    (tools) =>
+      Effect.gen(function* () {
+        yield* (yield* ThreadStore).execute({
+          _tag: 'RenameThread',
+          agentId: agent.name,
+          threadId: 't1',
+          principal: owner,
+          title: 'Older, renamed',
+          source: 'agent',
+        });
+        return yield* call(tools, 'list_threads', {}, ThreadList);
+      }),
+  );
+
+  expect(listed.threads.map(({ threadId }) => threadId)).toEqual(['t2', 't1']);
 });
 
 // ---- Outside text

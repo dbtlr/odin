@@ -1956,7 +1956,7 @@ test('asked to file and rename the current Thread, the Agent does it, and the Th
     .map(({ content }) => String(content));
   expect(results).toEqual([
     '{"topic":"Fleet"}',
-    `{"threadId":"${threadId}","topic":"Fleet","moved":true}`,
+    `{"threadId":"${threadId}","title":"File this under Fleet and call it Fleet restart.","topic":"Fleet","moved":true}`,
     '{"title":"Fleet restart","renamed":true}',
   ]);
   const view = await listed();
@@ -1982,6 +1982,12 @@ test('asked to file and rename the current Thread, the Agent does it, and the Th
     })),
   );
   expect(log.flatMap(({ event }) => (event._tag === 'ThreadRenamed' ? [event] : []))).toEqual([
-    { _tag: 'ThreadRenamed', threadId, principal: { kind: 'owner' }, title: 'Fleet restart' },
+    {
+      _tag: 'ThreadRenamed',
+      threadId,
+      principal: { kind: 'owner' },
+      title: 'Fleet restart',
+      source: 'agent',
+    },
   ]);
 }, 30_000);

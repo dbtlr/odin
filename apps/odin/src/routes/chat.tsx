@@ -251,11 +251,15 @@ function Chat() {
   }, [noteSettled]);
   useEffect(() => {
     const id = focusReturned.current;
-    const row = id === undefined ? undefined : rows?.find((r) => r.threadId === id);
-    if (!row || row.settledAt) {
+    if (id === undefined || !rows) {
       return;
     }
+    // A stale Undo succeeds without returning the Thread. Use the top bar
+    // now instead of moving focus when another client returns it later.
     focusReturned.current = undefined;
+    if (document.activeElement !== document.body && document.activeElement !== undoButton.current) {
+      return;
+    }
     const aside = list.current;
     const link = [...(aside?.querySelectorAll<HTMLElement>('.thread-row') ?? [])]
       .find((el) => el.dataset.thread === id)

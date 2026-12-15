@@ -100,7 +100,12 @@ function serve(
         state.set(body.threadId, { ...row, settledAt: undefined, autoSettledSequence: undefined });
       } else if (row && body.action === 'settle') {
         state.set(body.threadId, { ...row, settledAt: new Date().toISOString() });
-      } else if (row && body.action === 'return') {
+      } else if (
+        row &&
+        body.action === 'return' &&
+        (body.autoSettledSequence === undefined ||
+          body.autoSettledSequence === row.autoSettledSequence)
+      ) {
         state.set(body.threadId, { ...row, settledAt: undefined, autoSettledSequence: undefined });
       }
       return Response.json({});
@@ -443,3 +448,26 @@ test('the newest automatic settling wins a poll, without stealing focus or reviv
   await screen.findByRole('link', { name: /First question/ });
   expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
 });
+
+test.each([undefined, 50])(
+  'an ignored Undo leaves focus alone on a later return (new sequence %s)',
+  async (autoSettledSequence) => {
+    const { state } = serve(listed);
+    const { user } = await openChat({ url: '/chat?thread=two' });
+    await screen.findByText('An answer');
+    state.set('one', { ...listed[0], settledAt: local(14, 15, 0), autoSettledSequence: 41 });
+    window.dispatchEvent(new Event('focus'));
+    const undo = await screen.findByRole('button', { name: 'Undo' });
+    // Another client returned and settled the Thread again between polls.
+    state.set('one', { ...listed[0], settledAt: local(14, 15, 1), autoSettledSequence });
+    await user.click(undo);
+    await waitFor(() => expect(document.activeElement?.closest('.topbar')).toBeTruthy());
+    expect(state.get('one')?.settledAt).toBe(local(14, 15, 1));
+    const composer = screen.getByRole('textbox');
+    composer.focus();
+    state.set('one', listed[0]);
+    window.dispatchEvent(new Event('focus'));
+    await screen.findByRole('link', { name: /First question/ });
+    expect(document.activeElement).toBe(composer);
+  },
+);

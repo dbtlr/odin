@@ -128,10 +128,13 @@ export function filingChange(
   result: string,
   threadId: string,
 ): string | undefined {
+  // A call the owner approved leads its result with a line about the answer;
+  // the tool's own result is its last line, as JSON has no raw line break.
+  const returned = result.slice(result.lastIndexOf('\n') + 1);
   switch (name) {
     case 'rename_thread':
       return Option.getOrUndefined(
-        Option.flatMap(renamed(result), ({ title, renamed: changed }) =>
+        Option.flatMap(renamed(returned), ({ title, renamed: changed }) =>
           changed
             ? Option.some(`Renamed this Thread to “${approvalArgument(title)}”`)
             : Option.none(),
@@ -140,7 +143,7 @@ export function filingChange(
     case 'move_thread': {
       const own = Option.exists(moveArguments(argumentsText), (call) => call.threadId === threadId);
       return Option.getOrUndefined(
-        Option.flatMap(moved(result), ({ title, topic, moved: changed }) => {
+        Option.flatMap(moved(returned), ({ title, topic, moved: changed }) => {
           const thread = own ? 'this Thread' : `“${approvalArgument(title)}”`;
           const destination = topic === 'Unfiled' ? topic : approvalArgument(topic);
           return changed ? Option.some(`Moved ${thread} to ${destination}`) : Option.none();
@@ -150,7 +153,7 @@ export function filingChange(
     case 'create_topic':
       return Option.getOrUndefined(
         Option.map(
-          created(result),
+          created(returned),
           ({ topic }) => `Created the Topic “${approvalArgument(topic)}”`,
         ),
       );

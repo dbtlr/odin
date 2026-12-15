@@ -1,5 +1,6 @@
 import { expect, test } from 'vite-plus/test';
-import { chatViewOf } from '../src/thread-store/chat-view.ts';
+import { chatViewOf, filingChange } from '../src/thread-store/chat-view.ts';
+import { approvalAnswered } from '../src/thread-store/record-run.ts';
 import type { OdinEvent, StoredEvent } from '../src/thread-store/events.ts';
 
 const inForce = {
@@ -439,6 +440,20 @@ test('a returned filing tool that changed something says what changed, from its 
     'Created the Topic “\u2068Fleet\u2069”',
     undefined,
   ]);
+});
+
+test('a filing tool the owner approved says what it changed, after the note on the answer', () => {
+  const note = approvalAnswered.approved({
+    kind: 'answered',
+    answer: 'approved',
+    answeredAt: '2026-12-12T11:00:05.000Z',
+    waitedMs: 15_000,
+  });
+  const result = JSON.stringify({ title: 'Fleet restart plan', renamed: true });
+
+  expect(
+    filingChange('rename_thread', '{"title":"Fleet restart plan"}', `${note}\n${result}`, 't1'),
+  ).toBe('Renamed this Thread to “\u2068Fleet restart plan\u2069”');
 });
 
 test('a filing tool that failed says nothing changed', () => {

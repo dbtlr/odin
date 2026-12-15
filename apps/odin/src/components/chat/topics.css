@@ -177,7 +177,7 @@
   cursor: default;
 }
 .topic-popup button:focus-visible,
-.topic-popup input:focus-visible {
+.topic-popup :is(input, textarea):focus-visible {
   outline: 2px solid var(--color-focus);
   outline-offset: -2px;
 }
@@ -247,12 +247,16 @@
 .topic-popup .notice {
   margin: 8px 0;
 }
-.topic-popup .setting input[aria-invalid='true'] {
+.topic-popup .setting :is(input, textarea)[aria-invalid='true'] {
   border: 2px solid var(--color-ink);
+}
+/* Rename Thread's title wraps and grows to three lines, then scrolls. */
+.topic-popup .setting textarea {
+  max-height: calc(3lh + 29px);
 }
 .topic-sheet .topic-title,
 .topic-sheet .topic-choice,
-.topic-sheet .setting input {
+.topic-sheet .setting :is(input, textarea) {
   font-size: var(--text-lg);
 }
 .topic-sheet .topic-choice,

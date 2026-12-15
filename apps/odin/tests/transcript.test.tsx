@@ -152,3 +152,58 @@ test('the status line says a waiting Run waits for the owner, and a list row nam
   expect(screen.getByText('Waiting for you')).toBeTruthy();
   expect(outcome(waiting)).toBe('Needs your approval');
 });
+
+test('a returned filing tool’s line says what it changed after a colon, keeping the server’s isolated title', async () => {
+  const title = '\u2068Fleet restart plan\u2069';
+  render(
+    <Reply
+      identity={identity}
+      entry={{
+        ...entry,
+        status: 'completed',
+        toolCalls: [
+          {
+            id: 'c1',
+            name: 'rename_thread',
+            startedAt: '2026-12-12T11:00:02Z',
+            endedAt: '2026-12-12T11:00:03Z',
+            outcome: 'returned',
+            durationMs: 1000,
+            change: `Renamed this Thread to “${title}”`,
+          },
+        ],
+      }}
+    />,
+  );
+  await userEvent.setup().click(screen.getByRole('button', { name: /Replied in/ }));
+  const line = screen.getAllByRole('listitem')[1];
+  expect(line?.textContent).toBe(
+    `Ran rename_thread at ${clockOf('2026-12-12T11:00:02Z')} in 1s: Renamed this Thread to “${title}”`,
+  );
+});
+
+test('a tool line with no change has no colon', async () => {
+  render(
+    <Reply
+      identity={identity}
+      entry={{
+        ...entry,
+        status: 'completed',
+        toolCalls: [
+          {
+            id: 'c1',
+            name: 'rename_thread',
+            startedAt: '2026-12-12T11:00:02Z',
+            endedAt: '2026-12-12T11:00:03Z',
+            outcome: 'returned',
+            durationMs: 1000,
+          },
+        ],
+      }}
+    />,
+  );
+  await userEvent.setup().click(screen.getByRole('button', { name: /Replied in/ }));
+  expect(screen.getAllByRole('listitem')[1]?.textContent).toBe(
+    `Ran rename_thread at ${clockOf('2026-12-12T11:00:02Z')} in 1s`,
+  );
+});

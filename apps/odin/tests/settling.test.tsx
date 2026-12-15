@@ -175,7 +175,7 @@ test('Settle Thread settles the open Thread, the note names it, and Undo returns
   const items = within(await menu())
     .getAllByRole('button')
     .map((item) => item.textContent);
-  expect(items).toEqual(['Pin Thread', 'Move to Topic', 'Settle Thread']);
+  expect(items).toEqual(['Pin Thread', 'Rename Thread', 'Move to Topic', 'Settle Thread']);
   await user.click(within(await menu()).getByRole('button', { name: 'Settle Thread' }));
   expect(posts).toEqual([{ action: 'settle', threadId: 'one' }]);
   const note = await screen.findByText(/settled\.$/);
@@ -206,7 +206,7 @@ test('a settled Thread has Return to Threads and no Pin, and says when it settle
     within(await menu())
       .getAllByRole('button')
       .map((item) => item.textContent),
-  ).toEqual(['Move to Topic', 'Return to Threads']);
+  ).toEqual(['Rename Thread', 'Move to Topic', 'Return to Threads']);
   await user.click(within(await menu()).getByRole('button', { name: 'Return to Threads' }));
   expect(posts).toEqual([{ action: 'return', threadId: 'three' }]);
   await within(list()).findByRole('link', { name: /Third question/ });
@@ -248,6 +248,15 @@ test('Settle Thread is off with its reason while a Run runs, and posts nothing',
   await user.click(settle);
   expect(posts).toEqual([]);
   expect(screen.getByRole('dialog')).toBeTruthy();
+});
+
+test('Rename Thread stays on while a Run runs', async () => {
+  serve([{ threadId: 'one', title: 'First question', status: 'thinking' }]);
+  const { user } = await openChat();
+  await user.click(await screen.findByRole('button', { name: 'Thread menu' }));
+  const rename = within(await menu()).getByRole('button', { name: 'Rename Thread' });
+  expect(rename.hasAttribute('disabled')).toBe(false);
+  expect(rename.getAttribute('aria-disabled')).toBeNull();
 });
 
 test('Settle Thread is off with its reason while a Run waits for the owner, and posts nothing', async () => {

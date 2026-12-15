@@ -28,6 +28,10 @@ const approval = Schema.Struct({
       raisedForUnreadableRule: Schema.Boolean,
     }),
     Schema.Struct({ source: Schema.Literal('judge'), reason: Schema.String }),
+    Schema.Struct({
+      source: Schema.Literal('owner-choice'),
+      choice: Schema.Literals(['title', 'topic']),
+    }),
   ]),
   requestedAt: Schema.String,
   afterReplies: Schema.Number,
@@ -87,6 +91,7 @@ const decodeView = Schema.decodeUnknownSync(
             endedAt: Schema.optional(Schema.String),
             outcome: Schema.optional(Schema.Literals(['returned', 'failed', 'cut-off', 'not-run'])),
             durationMs: Schema.optional(Schema.NullOr(Schema.Number)),
+            change: Schema.optional(Schema.String),
           }),
         ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
       }),

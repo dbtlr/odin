@@ -68,7 +68,7 @@ function deferred() {
 }
 
 test('the slip names its kind, asks the request, says why it asked, and has a button named for each action', () => {
-  render(<ApprovalSlip approval={move} onAnswer={vi.fn()} />);
+  render(<ApprovalSlip name="Mira" approval={move} onAnswer={vi.fn()} />);
 
   const slip = screen.getByRole('region', { name: /Needs your approval/ });
   expect(slip.getAttribute('aria-labelledby')).toBeTruthy();
@@ -83,6 +83,7 @@ test('the slip names its kind, asks the request, says why it asked, and has a bu
 test('the detail line gives a Judge’s reason as it wrote it, and says when an unreadable rule asked', () => {
   const view = render(
     <ApprovalSlip
+      name="Mira"
       approval={{ ...move, why: { source: 'judge', reason: 'The Topic is new to this Thread.' } }}
       onAnswer={vi.fn()}
     />,
@@ -91,6 +92,7 @@ test('the detail line gives a Judge’s reason as it wrote it, and says when an 
 
   view.rerender(
     <ApprovalSlip
+      name="Mira"
       approval={{
         ...move,
         why: { source: 'policy', rule: { source: 'file', rule: 2 }, raisedForUnreadableRule: true },
@@ -103,10 +105,33 @@ test('the detail line gives a Judge’s reason as it wrote it, and says when an 
   ).toBeTruthy();
 });
 
+test('when the owner titled the Thread, the detail says the Agent asks before renaming it', () => {
+  render(
+    <ApprovalSlip
+      name="Mira"
+      approval={{ ...rename, why: { source: 'owner-choice', choice: 'title' } }}
+      onAnswer={vi.fn()}
+    />,
+  );
+  expect(screen.getByText('You titled it yourself, so Mira asks before renaming it.')).toBeTruthy();
+});
+
+test('when the owner filed the Thread, the detail says the Agent asks before moving it', () => {
+  render(
+    <ApprovalSlip
+      name="Mira"
+      approval={{ ...move, why: { source: 'owner-choice', choice: 'topic' } }}
+      onAnswer={vi.fn()}
+    />,
+  );
+  expect(screen.getByText('You filed it yourself, so Mira asks before moving it.')).toBeTruthy();
+});
+
 test('text a tool or a model wrote is set as plain text: no markup and no link', () => {
   const request = 'Search your Threads for “**[mail](https://example.com)** <b>now</b>”?';
   render(
     <ApprovalSlip
+      name="Mira"
       approval={{
         ...move,
         request,
@@ -127,7 +152,7 @@ test('text a tool or a model wrote is set as plain text: no markup and no link',
 test('answering disables both buttons while the answer is in flight', async () => {
   const answered = deferred();
   const onAnswer = vi.fn(() => answered.promise);
-  render(<ApprovalSlip approval={move} onAnswer={onAnswer} />);
+  render(<ApprovalSlip name="Mira" approval={move} onAnswer={onAnswer} />);
 
   await userEvent.setup().click(screen.getByRole('button', { name: 'Leave it' }));
 
@@ -142,7 +167,13 @@ test('answering disables both buttons while the answer is in flight', async () =
 
 test('a refused answer keeps the slip and shows the server’s sentence as the page shows other refusals', async () => {
   const sentence = 'Run r1 is no longer waiting for this Approval: it stopped.';
-  render(<ApprovalSlip approval={move} onAnswer={() => Promise.reject(new Error(sentence))} />);
+  render(
+    <ApprovalSlip
+      name="Mira"
+      approval={move}
+      onAnswer={() => Promise.reject(new Error(sentence))}
+    />,
+  );
 
   await userEvent.setup().click(screen.getByRole('button', { name: 'Move it' }));
 
@@ -154,7 +185,7 @@ test('a refused answer keeps the slip and shows the server’s sentence as the p
 
 test('an answered slip folds to a sentence with the outcome and the time, and opens to what was asked', async () => {
   const view = render(
-    <ApprovalFold approval={{ ...move, state: 'approved', answeredAt: local(7, 3) }} />,
+    <ApprovalFold name="Mira" approval={{ ...move, state: 'approved', answeredAt: local(7, 3) }} />,
   );
   const fold = screen.getByRole('button', { name: 'You approved move_thread at 07:03' });
   expect(fold.getAttribute('aria-expanded')).toBe('false');
@@ -167,10 +198,13 @@ test('an answered slip folds to a sentence with the outcome and the time, and op
   expect(screen.getByText('Your Policy asks you before this tool runs.')).toBeTruthy();
 
   view.rerender(
-    <ApprovalFold approval={{ ...rename, state: 'declined', answeredAt: local(7, 3) }} />,
+    <ApprovalFold
+      name="Mira"
+      approval={{ ...rename, state: 'declined', answeredAt: local(7, 3) }}
+    />,
   );
   expect(screen.getByRole('button', { name: 'You declined rename_thread at 07:03' })).toBeTruthy();
-  view.rerender(<ApprovalFold approval={{ ...rename, state: 'retired' }} />);
+  view.rerender(<ApprovalFold name="Mira" approval={{ ...rename, state: 'retired' }} />);
   expect(screen.getByRole('button', { name: 'You stopped before answering' })).toBeTruthy();
 });
 

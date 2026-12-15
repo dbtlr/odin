@@ -41,6 +41,15 @@ function commandFor(edit: FilingEdit, agentId: string): Command {
         threadId: edit.threadId,
         autoSettledSequence: edit.autoSettledSequence,
       };
+    case 'renameThread':
+      return {
+        _tag: 'RenameThread',
+        agentId,
+        threadId: edit.threadId,
+        principal: { kind: 'owner' },
+        title: edit.title,
+        source: 'owner',
+      };
   }
 }
 export function respondToFiling(request: Request) {

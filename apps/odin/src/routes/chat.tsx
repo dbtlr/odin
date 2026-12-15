@@ -697,6 +697,7 @@ function Chat() {
                 errors={rowErrors}
                 retry={(row) => void act('again', row)}
                 answer={answerFromRow}
+                name={identity?.name}
                 phone={phone}
               />
             ) : (

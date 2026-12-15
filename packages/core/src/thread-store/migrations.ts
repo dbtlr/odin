@@ -309,7 +309,7 @@ export const threadStoreMigrations = Migrator.fromRecord({
   // and what a tool's check of them read when its call was decided. Each is
   // filled from the log as a rebuild would fill it: the source of the
   // Thread's last Thread renamed and Thread moved, and the check of each
-  // call's last decision. A version 1 event has no source and is not the
+  // call's last decision that recorded one. A version 1 event has no source and is not the
   // owner's, as its upgrade reads. A column that is already there is kept, so
   // running the migration again gives the same rows.
   '0014_owner_choices': Effect.gen(function* () {

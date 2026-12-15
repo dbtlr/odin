@@ -67,6 +67,7 @@ const decodeView = Schema.decodeUnknownSync(
         topicId: Schema.NullOr(Schema.String),
         pinned: Schema.Boolean,
         settledAt: Schema.NullOr(Schema.String),
+        autoSettledSequence: Schema.optionalKey(Schema.Number),
         title: Schema.String,
         titleFromAttachment: Schema.Boolean,
         activityAt: Schema.String,

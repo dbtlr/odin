@@ -624,8 +624,35 @@ test('an approved call whose result was recorded before a restart is not run aga
 
   expect(result.ran).toEqual([]);
   expect(noteCall(result.log)).toMatchObject({ starts: 1, ended: { outcome: 'returned' } });
-  expect(result.log.at(-2)).toMatchObject({ _tag: 'AssistantMessageRecorded', text: 'Done.' });
+  expect(result.log.slice(-3)).toMatchObject([
+    { _tag: 'AssistantMessageRecorded', text: 'Done.' },
+    { _tag: 'RunCompleted' },
+    { _tag: 'ThreadSettled', runId: 'r1' },
+  ]);
   expect(result.r1).toEqual(Option.some('completed'));
+});
+
+test('recovery completing an answered Run after its final reply also settles its Thread', async () => {
+  await killMidRun('approved-result');
+  await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({
+        _tag: 'RecordAssistantMessage',
+        runId: 'r1',
+        step: 5,
+        modelCallId: 'final',
+        messageId: 'final',
+        text: 'Done.',
+      });
+    }),
+  );
+  const result = await withStore(recoverAndAnswer);
+  expect(result.recovered).toEqual([]);
+  expect(result.log.slice(-2)).toEqual([
+    { _tag: 'RunCompleted', threadId: 't1', runId: 'r1' },
+    { _tag: 'ThreadSettled', threadId: 't1', runId: 'r1' },
+  ]);
 });
 
 // A reviewed call across a restart (docs/thread-store.md, "The Judge"). A

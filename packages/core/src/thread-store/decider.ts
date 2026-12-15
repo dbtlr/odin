@@ -44,6 +44,8 @@ export interface Filing {
   readonly pinned: boolean;
   /** The ISO time the Thread settled, or null for a Thread in the list. */
   readonly settledAt: string | null;
+  /** The settling event Undo can reverse, only while automatically settled. */
+  readonly autoSettledSequence?: number;
 }
 
 export interface ThreadRecord {
@@ -224,7 +226,12 @@ export type Command =
       readonly title: string;
     }
   | { readonly _tag: 'SettleThread'; readonly agentId: string; readonly threadId: string }
-  | { readonly _tag: 'ReturnThread'; readonly agentId: string; readonly threadId: string }
+  | {
+      readonly _tag: 'ReturnThread';
+      readonly agentId: string;
+      readonly threadId: string;
+      readonly autoSettledSequence?: number;
+    }
   | {
       readonly _tag: 'SaveAgentSection';
       readonly agentId: string;
@@ -542,7 +549,9 @@ export function decide(state: DecisionState, command: Command): Decision {
         return reject('ThreadNotFound', 'This Thread is unavailable.');
       }
       if (command._tag === 'ReturnThread') {
-        return state.filing.settledAt === null
+        return state.filing.settledAt === null ||
+          (command.autoSettledSequence !== undefined &&
+            command.autoSettledSequence !== state.filing.autoSettledSequence)
           ? accept()
           : accept({ _tag: 'ThreadReturned', threadId });
       }
@@ -713,6 +722,9 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (!runInProgress(run.status)) {
         return reject('RunEnded', `Run ${command.runId} has already ${run.status}.`);
       }
+      if (command._tag === 'CompleteRun') {
+        return completeRun(run, state);
+      }
       // A Run that ends early leaves no tool call without a result, so its
       // Thread's next Context has a result for every call (ADR-0009).
       const closed =
@@ -818,7 +830,7 @@ export function decide(state: DecisionState, command: Command): Decision {
       }
       const { threadId } = run;
       if (loopEnded(run, state.toolCalls)) {
-        return accept({ _tag: 'RunCompleted', threadId, runId: run.id });
+        return completeRun(run, state);
       }
       if (continuedAt(run, state.runs) === run.lastStep) {
         return accept(...closeOpenToolCalls(run, state.toolCalls, 'restart'), {
@@ -1106,13 +1118,19 @@ function continuedAt(run: RunRecord, runs: ReadonlyMap<string, RunRecord>): numb
   return retry ? 0 : null;
 }
 
+function completeRun(run: RunRecord, state: DecisionState) {
+  const { threadId, id: runId } = run;
+  const completed = { _tag: 'RunCompleted', threadId, runId } as const;
+  const answered = state.toolCalls.some((call) => call.approval?.state.kind === 'answered');
+  return answered && !state.filing.pinned
+    ? accept(completed, { _tag: 'ThreadSettled', threadId, runId })
+    : accept(completed);
+}
+
 /** The event for a command on a running Run, on the Run's own Thread. */
 function runEvent(
   run: RunRecord,
-  command: Extract<
-    Command,
-    { _tag: 'RecordAssistantMessage' | 'CompleteRun' | 'StopRun' | 'FailRun' }
-  >,
+  command: Extract<Command, { _tag: 'RecordAssistantMessage' | 'StopRun' | 'FailRun' }>,
 ): OdinEvent {
   const { threadId } = run;
   switch (command._tag) {
@@ -1127,8 +1145,6 @@ function runEvent(
         text: command.text,
         toolCalls: command.toolCalls ?? [],
       };
-    case 'CompleteRun':
-      return { _tag: 'RunCompleted', threadId, runId: run.id };
     case 'StopRun':
       return { _tag: 'RunStopped', threadId, runId: run.id, principal: command.principal };
     case 'FailRun':

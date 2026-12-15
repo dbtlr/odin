@@ -275,12 +275,15 @@ const FilingRow = Schema.Struct({
   topicId: Schema.NullOr(Schema.String),
   pinned: Schema.Number,
   settledAt: Schema.NullOr(Schema.String),
+  autoSettledSequence: Schema.NullOr(Schema.Number),
 });
 function filingOf(row: typeof FilingRow.Type | undefined) {
   return {
     topicId: row?.topicId ?? null,
     pinned: row?.pinned === 1,
     settledAt: row?.settledAt ?? null,
+    ...(row &&
+      row.autoSettledSequence !== null && { autoSettledSequence: row.autoSettledSequence }),
   };
 }
 const TitleRow = Schema.Struct({ title: Schema.String });
@@ -571,6 +574,15 @@ export const makeThreadStore = Effect.gen(function* () {
     Option.getOrNull,
   );
 
+  const filing = (threadId: string) =>
+    Effect.map(
+      rows(
+        FilingRow,
+        sql`SELECT thread_id AS threadId, topic_id AS topicId, pinned, settled_at AS settledAt, auto_settled_sequence AS autoSettledSequence FROM thread_filing WHERE thread_id=${threadId}`,
+      ),
+      ([row]) => filingOf(row),
+    );
+
   /** Loads the records a command names into a decision state. */
   const loadState = (command: Command): Effect.Effect<DecisionState, StoreError> =>
     Effect.gen(function* () {
@@ -616,6 +628,18 @@ export const makeThreadStore = Effect.gen(function* () {
           runs.set(record.id, record);
         }
       }
+      // Completion, including during recovery, checks the pin in this transaction.
+      const filingId =
+        command._tag === 'CompleteRun' || command._tag === 'RecoverRun'
+          ? runs.get(command.runId)?.threadId
+          : command._tag === 'MoveThread' ||
+              command._tag === 'SetThreadPin' ||
+              command._tag === 'SettleThread' ||
+              command._tag === 'ReturnThread' ||
+              command._tag === 'ReceiveInput' ||
+              command._tag === 'StartRun'
+            ? command.threadId
+            : undefined;
       // Receive Input is rejected when it reuses content the store does not hold.
       const reused =
         command._tag === 'ReceiveInput'
@@ -642,19 +666,7 @@ export const makeThreadStore = Effect.gen(function* () {
           'topicId' in command && agentName !== undefined
             ? yield* topics(agentName, command._tag === 'CreateTopic' ? command.topicId : undefined)
             : [],
-        filing: filingOf(
-          command._tag === 'MoveThread' ||
-            command._tag === 'SetThreadPin' ||
-            command._tag === 'SettleThread' ||
-            command._tag === 'ReturnThread' ||
-            command._tag === 'ReceiveInput' ||
-            command._tag === 'StartRun'
-            ? (yield* rows(
-                FilingRow,
-                sql`SELECT thread_id AS threadId, topic_id AS topicId, pinned, settled_at AS settledAt FROM thread_filing WHERE thread_id=${command.threadId}`,
-              ))[0]
-            : undefined,
-        ),
+        filing: filingId === undefined ? filingOf(undefined) : yield* filing(filingId),
         threadTitle:
           command._tag === 'RenameThread'
             ? ((yield* rows(
@@ -725,11 +737,14 @@ export const makeThreadStore = Effect.gen(function* () {
           Effect.asVoid,
         );
       case 'ThreadSettled':
-        return sql`INSERT INTO thread_filing(thread_id,settled_at) VALUES (${event.threadId},${recordedAt}) ON CONFLICT(thread_id) DO UPDATE SET settled_at=excluded.settled_at`.pipe(
-          Effect.asVoid,
-        );
+        return sql`
+          INSERT INTO thread_filing(thread_id,settled_at,auto_settled_sequence)
+          VALUES (${event.threadId},${recordedAt},${event.runId === undefined ? null : sequence})
+          ON CONFLICT(thread_id) DO UPDATE SET
+            settled_at=excluded.settled_at, auto_settled_sequence=excluded.auto_settled_sequence
+        `.pipe(Effect.asVoid);
       case 'ThreadReturned':
-        return sql`UPDATE thread_filing SET settled_at=NULL WHERE thread_id=${event.threadId}`.pipe(
+        return sql`UPDATE thread_filing SET settled_at=NULL,auto_settled_sequence=NULL WHERE thread_id=${event.threadId}`.pipe(
           Effect.asVoid,
         );
       case 'ThreadRenamed':
@@ -1063,7 +1078,7 @@ export const makeThreadStore = Effect.gen(function* () {
           );
           const filings = yield* rows(
             FilingRow,
-            sql`SELECT f.thread_id AS threadId,f.topic_id AS topicId,f.pinned,f.settled_at AS settledAt FROM thread_filing f JOIN threads t ON t.id=f.thread_id WHERE t.agent_name=${name}`,
+            sql`SELECT f.thread_id AS threadId,f.topic_id AS topicId,f.pinned,f.settled_at AS settledAt,f.auto_settled_sequence AS autoSettledSequence FROM thread_filing f JOIN threads t ON t.id=f.thread_id WHERE t.agent_name=${name}`,
           );
           const given = yield* rows(
             GivenTitleRow,
@@ -1166,13 +1181,9 @@ export const makeThreadStore = Effect.gen(function* () {
             if (shown === undefined) {
               return Option.none();
             }
-            const [row] = yield* rows(
-              FilingRow,
-              sql`SELECT thread_id AS threadId, topic_id AS topicId, pinned, settled_at AS settledAt FROM thread_filing WHERE thread_id=${threadId}`,
-            );
             return Option.some({
               title: shown.title,
-              topicId: filingOf(row).topicId,
+              topicId: (yield* filing(threadId)).topicId,
               topics: yield* topics(agentName),
             });
           }),

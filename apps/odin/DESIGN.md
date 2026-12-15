@@ -414,15 +414,17 @@ On a phone, the slip rises from the bottom of home in a bottom sheet on `slip`, 
 A settled Thread has left the list and stays reachable under Settled. It keeps its Topic and its pin. A Thread settles in two ways:
 
 - **The owner settles it** with Settle Thread in the Thread menu. Settle actions live only in that menu: a row, a reply, and the header carry none. A Thread with a running Run cannot be settled: the item stays in the menu, off, with its reason under it (see [The Thread menu](#the-thread-menu)).
-- **A Thread settles itself** once the owner answers a slip in it and the Run that waited finishes. Any answer counts, a denial included. A pinned Thread never settles itself, and neither does a Thread with no answered slip, so a long-running Thread stays in the list. This rule takes effect when slips are built.
+- **A Thread settles itself** when the Run that waited for the owner’s answer to an Approval completes successfully. Any answer counts, a denial included. A pinned Thread never settles itself, and neither does a Thread with no answered slip, so a long-running Thread stays in the list. A failed, cut-off or stopped Run stays in Needs you. Undo keeps the Thread in the list until the owner settles it or a later Run qualifies on its own.
 
 A settled Thread returns to its group in three ways: Undo on the settled note, Return to Threads in its Thread menu, and any new Input in it, Send again and Run again included.
 
-When a Thread settles, a note at the foot of the list says "{label} settled." in `--text-sm` `ink`, followed by an "Undo" text action in `action` at weight 600 with a 44px hit area. A long label is cut with an ellipsis, and " settled." and Undo stay whole. Undo puts the Thread back in its group. A newer note replaces an older one. The note belongs to the tab that settled the Thread: it goes when the owner undoes it, when the Thread returns another way, and on reload.
+When a Thread settles, a note at the foot of the list says "{label} settled." in `--text-sm` `ink`, followed by an "Undo" text action in `action` at weight 600 with a 44px hit area. A long label is cut with an ellipsis, and " settled." and Undo stay whole. Undo puts the Thread back in its group. A newer note replaces an older one. The note goes when the owner undoes it, when the Thread returns another way, and on reload. When a Thread settles itself, Undo applies only to that settling.
+
+For Settle Thread, only the tab that settled the Thread shows the note. When a Thread settles itself, every open client shows the note at the foot of its list. Each client starts with its first list as a baseline and shows the newest automatic settling it sees after that, in event order. A background change leaves the current view open and keeps focus in place unless the focused control disappears. Then focus moves to the nearest survivor as described under [Accessibility](#accessibility). If the list is hidden, the note waits there until the owner comes back or the note goes away.
 
 Below the note, the Settled entry ends the list: "Settled" in `--text-sm` at weight 500 in `ink-muted`, then the number of settled Threads at weight 400 with tabular figures, and a chevron. The entry is 44px tall and opens the Settled view. With no settled Threads, the entry is not shown. The note and the entry stay at the foot of the list's region while the rows scroll, so Undo is in view after settling from a long list. A Topic filter does not change the entry or its count.
 
-At desktop width, settling the open Thread leaves it open beside the list, with no open row. When the Settled view is showing, the region returns to the list, so the note is in view. On a phone, Settle Thread returns the owner home, where the note is.
+At desktop width, settling the open Thread leaves it open beside the list, with no open row. When the owner uses Settle Thread while the Settled view is showing, the region returns to the list, so the note is in view. On a phone, Settle Thread returns the owner home, where the note is.
 
 #### The Settled view
 

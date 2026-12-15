@@ -40,6 +40,7 @@ interface Row {
   readonly topicId?: string;
   readonly pinned?: boolean;
   readonly settledAt?: string;
+  readonly autoSettledSequence?: number;
 }
 const listed: ReadonlyArray<Row> = [
   { threadId: 'one', title: 'First question', status: 'completed', topicId: 'fleet' },
@@ -65,7 +66,11 @@ const settled: ReadonlyArray<Row> = [
 ];
 
 const decodePost = Schema.decodeUnknownSync(
-  Schema.Struct({ action: Schema.optional(Schema.String), threadId: Schema.String }),
+  Schema.Struct({
+    action: Schema.optional(Schema.String),
+    threadId: Schema.String,
+    autoSettledSequence: Schema.optional(Schema.Number),
+  }),
 );
 
 // A loopback /api server: GET answers the current rows, POST settles or returns.
@@ -92,11 +97,16 @@ function serve(
       const row = state.get(body.threadId);
       if (row && url === '/api/chat') {
         onChat?.(body.threadId);
-        state.set(body.threadId, { ...row, settledAt: undefined });
+        state.set(body.threadId, { ...row, settledAt: undefined, autoSettledSequence: undefined });
       } else if (row && body.action === 'settle') {
         state.set(body.threadId, { ...row, settledAt: new Date().toISOString() });
-      } else if (row && body.action === 'return') {
-        state.set(body.threadId, { ...row, settledAt: undefined });
+      } else if (
+        row &&
+        body.action === 'return' &&
+        (body.autoSettledSequence === undefined ||
+          body.autoSettledSequence === row.autoSettledSequence)
+      ) {
+        state.set(body.threadId, { ...row, settledAt: undefined, autoSettledSequence: undefined });
       }
       return Response.json({});
     }
@@ -109,6 +119,7 @@ function serve(
         topicId: row.topicId ?? null,
         pinned: row.pinned ?? false,
         settledAt: row.settledAt ?? null,
+        autoSettledSequence: row.autoSettledSequence,
         title: row.title,
         titleFromAttachment: false,
         activityAt: local(14, 9, 1),
@@ -119,7 +130,7 @@ function serve(
         : [],
     });
   });
-  return posts;
+  return { posts, state };
 }
 const list = () => screen.getByRole('navigation', { name: 'Threads' });
 const menu = () => screen.findByRole('dialog');
@@ -158,7 +169,7 @@ test('the Settled entry is hidden while nothing is settled', async () => {
 });
 
 test('Settle Thread settles the open Thread, the note names it, and Undo returns it to its row', async () => {
-  const posts = serve(listed);
+  const { posts } = serve(listed);
   const { user } = await openChat();
   await user.click(await screen.findByRole('button', { name: 'Thread menu' }));
   const items = within(await menu())
@@ -184,7 +195,7 @@ test('Settle Thread settles the open Thread, the note names it, and Undo returns
 });
 
 test('a settled Thread has Return to Threads and no Pin, and says when it settled', async () => {
-  const posts = serve([...listed, ...settled]);
+  const { posts } = serve([...listed, ...settled]);
   const { user } = await openChat({ url: '/chat?thread=three' });
   await screen.findByText('An answer');
   expect(screen.getAllByText('Settled at 07:16').length).toBeGreaterThan(0);
@@ -225,7 +236,7 @@ test('a draft in a settled Thread says sending returns it', async () => {
 });
 
 test('Settle Thread is off with its reason while a Run runs, and posts nothing', async () => {
-  const posts = serve([{ threadId: 'one', title: 'First question', status: 'thinking' }]);
+  const { posts } = serve([{ threadId: 'one', title: 'First question', status: 'thinking' }]);
   const { user } = await openChat();
   await user.click(await screen.findByRole('button', { name: 'Thread menu' }));
   const settle = within(await menu()).getByRole('button', { name: 'Settle Thread' });
@@ -240,7 +251,7 @@ test('Settle Thread is off with its reason while a Run runs, and posts nothing',
 });
 
 test('Settle Thread is off with its reason while a Run waits for the owner, and posts nothing', async () => {
-  const posts = serve([{ threadId: 'one', title: 'First question', status: 'waiting' }]);
+  const { posts } = serve([{ threadId: 'one', title: 'First question', status: 'waiting' }]);
   const { user } = await openChat();
   await user.click(await screen.findByRole('button', { name: 'Thread menu' }));
   const settle = within(await menu()).getByRole('button', { name: 'Settle Thread' });
@@ -376,4 +387,121 @@ test('a settled row shows its last state, not an earlier refused Send again', as
   const row = screen.getByRole('link', { name: /Second question/ });
   expect(row.textContent).toContain('Reply stopped');
   expect(row.textContent).not.toContain(sentence);
+});
+
+const undoButtons = () => screen.queryAllByRole('button', { name: 'Undo' });
+
+test('each open client gets Undo for a new automatic settling, and a reload skips it', async () => {
+  const { state, posts } = serve(listed);
+  const { user, router } = await openChat();
+  await screen.findByText('An answer');
+  await openChat({ url: '/chat?thread=two' });
+  await waitFor(() => expect(screen.getAllByText('An answer')).toHaveLength(2));
+  state.set('one', { ...listed[0], settledAt: local(14, 15, 0), autoSettledSequence: 41 });
+  window.dispatchEvent(new Event('focus'));
+  await waitFor(() => expect(undoButtons()).toHaveLength(2));
+  expect(router.state.location.search).toEqual({ thread: 'one' });
+  await openChat({ url: '/chat' });
+  await waitFor(() => expect(screen.getAllByRole('link', { name: /^Settled/ })).toHaveLength(3));
+  expect(undoButtons()).toHaveLength(2);
+  await user.click(undoButtons()[0]);
+  expect(posts).toEqual([{ action: 'return', threadId: 'one', autoSettledSequence: 41 }]);
+  window.dispatchEvent(new Event('focus'));
+  await waitFor(() => expect(undoButtons()).toHaveLength(0));
+});
+
+test('a focused row that settles itself hands focus to the next row without opening it', async () => {
+  const { state } = serve(listed);
+  const { router } = await openChat();
+  const focused = await screen.findByRole('link', { name: /Second question/ });
+  focused.focus();
+  state.set('two', {
+    ...listed[1],
+    status: 'completed',
+    settledAt: local(14, 15, 0),
+    autoSettledSequence: 42,
+  });
+  window.dispatchEvent(new Event('focus'));
+  await screen.findByRole('button', { name: 'Undo' });
+  expect(document.activeElement).toBe(screen.getByRole('link', { name: /First question/ }));
+  expect(router.state.location.search).toEqual({ thread: 'one' });
+});
+
+test('the newest automatic settling wins a poll, without stealing focus or reviving older notes', async () => {
+  const { state } = serve(listed);
+  await openChat();
+  const menuButton = await screen.findByRole('button', { name: 'Thread menu' });
+  menuButton.focus();
+  state.set('one', { ...listed[0], settledAt: local(14, 15, 0), autoSettledSequence: 43 });
+  state.set('two', {
+    ...listed[1],
+    status: 'completed',
+    settledAt: local(14, 15, 0),
+    autoSettledSequence: 42,
+  });
+  window.dispatchEvent(new Event('focus'));
+  const note = await screen.findByText(/settled\.$/);
+  expect(note.closest('p')?.textContent).toContain('First question settled.');
+  expect(document.activeElement).toBe(menuButton);
+  state.set('one', listed[0]);
+  window.dispatchEvent(new Event('focus'));
+  await screen.findByRole('link', { name: /First question/ });
+  expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull();
+});
+
+test.each([undefined, 50])(
+  'an ignored Undo leaves focus alone on a later return (new sequence %s)',
+  async (autoSettledSequence) => {
+    const { state } = serve(listed);
+    const { user } = await openChat({ url: '/chat?thread=two' });
+    await screen.findByText('An answer');
+    state.set('one', { ...listed[0], settledAt: local(14, 15, 0), autoSettledSequence: 41 });
+    window.dispatchEvent(new Event('focus'));
+    const undo = await screen.findByRole('button', { name: 'Undo' });
+    // Another client returned and settled the Thread again between polls.
+    state.set('one', { ...listed[0], settledAt: local(14, 15, 1), autoSettledSequence });
+    await user.click(undo);
+    await waitFor(() => expect(document.activeElement?.closest('.topbar')).toBeTruthy());
+    expect(state.get('one')?.settledAt).toBe(local(14, 15, 1));
+    const composer = screen.getByRole('textbox');
+    composer.focus();
+    state.set('one', listed[0]);
+    window.dispatchEvent(new Event('focus'));
+    await screen.findByRole('link', { name: /First question/ });
+    expect(document.activeElement).toBe(composer);
+  },
+);
+
+test('when another client returns the Thread, focus moves from Undo to the returned row', async () => {
+  const { state } = serve(listed);
+  await openChat();
+  await screen.findByText('An answer');
+  state.set('one', { ...listed[0], settledAt: local(14, 15, 0), autoSettledSequence: 41 });
+  window.dispatchEvent(new Event('focus'));
+  (await screen.findByRole('button', { name: 'Undo' })).focus();
+  state.set('one', listed[0]);
+  window.dispatchEvent(new Event('focus'));
+  const row = await screen.findByRole('link', { name: /First question/ });
+  expect(document.activeElement).toBe(row);
+});
+
+test('Back to Settled forgets focus on Undo before another client returns the Thread', async () => {
+  const { state } = serve([...listed, ...settled]);
+  const { user, router } = await openChat({ url: '/chat?settled=true' });
+  await screen.findByRole('navigation', { name: 'Settled' });
+  await user.click(await screen.findByRole('link', { name: /^Threads/ }));
+  await screen.findByRole('navigation', { name: 'Threads' });
+  state.set('one', { ...listed[0], settledAt: local(14, 15, 0), autoSettledSequence: 41 });
+  window.dispatchEvent(new Event('focus'));
+  (await screen.findByRole('button', { name: 'Undo' })).focus();
+  router.history.back();
+  const view = await screen.findByRole('navigation', { name: 'Settled' });
+  await within(view).findByRole('link', { name: /First question/ });
+  const before = document.activeElement;
+  state.set('one', listed[0]);
+  window.dispatchEvent(new Event('focus'));
+  await waitFor(() =>
+    expect(within(view).queryByRole('link', { name: /First question/ })).toBeNull(),
+  );
+  expect(document.activeElement).toBe(before);
 });

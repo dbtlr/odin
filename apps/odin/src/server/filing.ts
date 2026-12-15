@@ -34,7 +34,12 @@ function commandFor(edit: FilingEdit, agentId: string): Command {
     case 'settle':
       return { _tag: 'SettleThread', agentId, threadId: edit.threadId };
     case 'return':
-      return { _tag: 'ReturnThread', agentId, threadId: edit.threadId };
+      return {
+        _tag: 'ReturnThread',
+        agentId,
+        threadId: edit.threadId,
+        autoSettledSequence: edit.autoSettledSequence,
+      };
   }
 }
 export function respondToFiling(request: Request) {

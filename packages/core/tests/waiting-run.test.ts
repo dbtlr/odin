@@ -232,6 +232,25 @@ const lastRequest = Effect.gen(function* () {
 const parkOnNote = (tools: ToolRegistry, policy: PolicyInForce = asksForNotes) =>
   runLoop({ responses: [{ toolCalls: [noteCall('call-1', 'hi')] }], tools, policy });
 
+test('pinning while the Run waits keeps its Thread in the list after the answer', async () => {
+  const { tools } = noteTool();
+  const view = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* openTurn;
+      yield* parkOnNote(tools);
+      yield* store.execute({ _tag: 'SetThreadPin', agentId: 'Odin', threadId: 't1', pinned: true });
+      yield* answer({ approvalId: 'approval-1', answer: 'approved', tools, policy: asksForNotes });
+      return yield* store.chatView('Odin');
+    }),
+  );
+  expect(view.threads[0]).toMatchObject({
+    pinned: true,
+    settledAt: null,
+    latest: { status: 'completed' },
+  });
+});
+
 test('an approved call runs exactly as approved, once, the Run continues under its own id, and the model is told when the answer came', async () => {
   const { tools, sent } = noteTool();
 
@@ -297,7 +316,10 @@ test('an approved call runs exactly as approved, once, the Run continues under i
     tool_call_id: 'odin-call-1',
     content,
   });
-  expect(result.log.at(-1)).toMatchObject({ _tag: 'RunCompleted' });
+  expect(result.log.slice(-2)).toEqual([
+    { _tag: 'RunCompleted', threadId: 't1', runId: 'r1' },
+    { _tag: 'ThreadSettled', threadId: 't1', runId: 'r1' },
+  ]);
 });
 
 test('a declined call never reaches its implementation, and the model is told the owner declined it', async () => {
@@ -743,4 +765,48 @@ test('upgrading a store from before waiting Runs gives what a rebuild gives', as
 
   expect(upgraded).toEqual(rebuilt);
   expect(upgraded.approvals).toEqual([]);
+});
+
+test('a denial settles on completion, survives replay and cannot settle a later Run after Undo', async () => {
+  const { tools } = noteTool();
+  await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* openTurn;
+      yield* parkOnNote(tools);
+      yield* answer({ approvalId: 'approval-1', answer: 'declined', tools, policy: asksForNotes });
+      const { sequence, recordedAt } = (yield* store.events).at(-1)!;
+      const before = yield* store.chatView('Odin');
+      expect(before.threads[0]).toMatchObject({
+        settledAt: recordedAt,
+        autoSettledSequence: sequence,
+      });
+      yield* store.rebuildProjections;
+      expect(yield* store.chatView('Odin')).toEqual(before);
+      const undo = {
+        _tag: 'ReturnThread',
+        agentId: 'Odin',
+        threadId: 't1',
+        autoSettledSequence: sequence,
+      } as const;
+      expect(yield* store.execute({ ...undo, autoSettledSequence: sequence - 1 })).toEqual([]);
+      expect(yield* store.execute(undo)).toHaveLength(1);
+      yield* store.executeAll([
+        {
+          _tag: 'ReceiveInput',
+          threadId: 't1',
+          inputId: 'i2',
+          principal: owner,
+          input: { kind: 'chat', text: 'Thanks' },
+        },
+        { _tag: 'StartRun', threadId: 't1', runId: 'r2', inputId: 'i2', inForce },
+        { _tag: 'CompleteRun', runId: 'r2' },
+      ]);
+      const [row] = (yield* store.chatView('Odin')).threads;
+      expect(row?.settledAt).toBeNull();
+      expect(row?.autoSettledSequence).toBeUndefined();
+      yield* store.execute({ _tag: 'SettleThread', agentId: 'Odin', threadId: 't1' });
+      expect(yield* store.execute(undo)).toEqual([]);
+    }),
+  );
 });

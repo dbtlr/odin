@@ -471,3 +471,16 @@ test.each([undefined, 50])(
     expect(document.activeElement).toBe(composer);
   },
 );
+
+test('when another client returns the Thread, focus moves from Undo to the returned row', async () => {
+  const { state } = serve(listed);
+  await openChat();
+  await screen.findByText('An answer');
+  state.set('one', { ...listed[0], settledAt: local(14, 15, 0), autoSettledSequence: 41 });
+  window.dispatchEvent(new Event('focus'));
+  (await screen.findByRole('button', { name: 'Undo' })).focus();
+  state.set('one', listed[0]);
+  window.dispatchEvent(new Event('focus'));
+  const row = await screen.findByRole('link', { name: /First question/ });
+  expect(document.activeElement).toBe(row);
+});

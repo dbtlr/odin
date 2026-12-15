@@ -210,6 +210,7 @@ function Chat() {
   const focusUndo = useRef(false);
   const focusReturned = useRef<string>(undefined);
   const undoButton = useRef<HTMLButtonElement>(null);
+  const undoHasFocus = useRef(false);
   const list = useRef<HTMLElement>(null);
   const noted = note && rows?.find((row) => row.threadId === note.threadId);
   const noteSettled =
@@ -219,6 +220,12 @@ function Chat() {
   useEffect(() => {
     if (!rows) {
       return;
+    }
+    // Another client can return the Thread while Undo has focus. By this
+    // effect the button is gone, so use the focus recorded before removal.
+    if (note && !noted?.settledAt && undoHasFocus.current) {
+      focusReturned.current = note.threadId;
+      undoHasFocus.current = false;
     }
     const previous = lastSequence.current;
     let sequence = previous ?? 0;
@@ -610,11 +617,13 @@ function Chat() {
       <aside
         ref={list}
         onFocusCapture={(event) => {
+          undoHasFocus.current = event.target === undoButton.current;
           const threadId = event.target.closest<HTMLElement>('.thread-row')?.dataset.thread;
           focusedRow.current =
             threadId && !settledView ? { threadId, next: neighbourOf(threadId) } : undefined;
         }}
         onBlurCapture={() => {
+          undoHasFocus.current = false;
           focusedRow.current = undefined;
         }}
       >

@@ -8,11 +8,14 @@ import type {
   ApprovalText,
   JudgeFailure,
   JudgeVerdict,
+  MoveSource,
   OdinEvent,
+  OwnerChoiceCheck,
   PolicyOutcome,
   PolicyRuleRef,
   PolicyTable,
   Principal,
+  RenameSource,
   RequestedToolCall,
   RunInForce,
   ToolClass,
@@ -140,6 +143,8 @@ export interface ToolCallRecord {
   readonly approval: ApprovalRecord | null;
   /** The Judge's verdict on a call the Policy decided review, once it is recorded. */
   readonly verdict: JudgeVerdict | null;
+  /** What the tool's check of the owner's choice read when the call was decided, if it ran. */
+  readonly ownerChoice: OwnerChoiceCheck | null;
 }
 
 /**
@@ -208,8 +213,11 @@ export type Command =
       readonly _tag: 'MoveThread';
       readonly agentId: string;
       readonly threadId: string;
+      /** The Topic the mover expects the Thread to be in, null for Unfiled. */
       readonly from: string | null;
       readonly topicId: string | null;
+      /** The owner's own move, or the Agent's `move_thread`. */
+      readonly source: Exclude<MoveSource, 'new-thread' | 'earlier'>;
     }
   | {
       readonly _tag: 'SetThreadPin';
@@ -221,9 +229,13 @@ export type Command =
       readonly _tag: 'RenameThread';
       readonly agentId: string;
       readonly threadId: string;
-      /** The Principal of the Run that renames the Thread. */
+      /** The owner for the owner's own rename, else the Principal of the Run's Input. */
       readonly principal: Principal;
       readonly title: string;
+      /** The owner's own rename, or the Agent's `rename_thread`. */
+      readonly source: RenameSource;
+      /** The title the renamer expects the Thread to show. Any title when omitted. */
+      readonly expectedTitle?: string;
     }
   | { readonly _tag: 'SettleThread'; readonly agentId: string; readonly threadId: string }
   | {
@@ -290,6 +302,8 @@ export type Command =
       /** The table the outcome came from, which must be the last one recorded. */
       readonly tableId: string;
       readonly raisedForUnreadableRule: boolean;
+      /** What the tool's check of the owner's choice read. None for a tool with no check, or a check that did not run. */
+      readonly ownerChoice?: OwnerChoiceCheck | null;
     }
   | {
       readonly _tag: 'RecordJudgeVerdict';
@@ -402,6 +416,7 @@ export type RejectionRule =
   | 'InvalidTopic'
   | 'StaleTopic'
   | 'StaleFiling'
+  | 'StaleTitle'
   | 'InvalidTitle'
   | 'StaleSection'
   | 'AgentNotFound'
@@ -459,7 +474,7 @@ const lineBreak = /[\r\n\v\f\u0085\p{Zl}\p{Zp}]/u;
  * with something to see in it: the rule for a Topic's name and for a Thread's
  * given title.
  */
-function isSingleLineName(name: string): boolean {
+export function isSingleLineName(name: string): boolean {
   return (
     Array.from(name).length <= 80 &&
     !lineBreak.test(name) &&
@@ -525,12 +540,13 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (command.topicId !== null && !state.topics.some((t) => t.id === command.topicId)) {
         return reject('StaleTopic', 'Choose an available Topic.');
       }
-      return command.topicId === command.from
+      const { topicId, source } = command;
+      return topicId === command.from
         ? accept()
-        : accept({ _tag: 'ThreadMoved', threadId, topicId: command.topicId });
+        : accept({ _tag: 'ThreadMoved', threadId, topicId, source });
     }
     case 'RenameThread': {
-      const { threadId, agentId, principal } = command;
+      const { threadId, agentId, principal, source, expectedTitle } = command;
       if (state.threads.get(threadId)?.agentName !== agentId) {
         return reject('ThreadNotFound', 'This Thread is unavailable.');
       }
@@ -538,9 +554,12 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (!isSingleLineName(title)) {
         return reject('InvalidTitle', 'Choose a single-line title of 1 to 80 characters.');
       }
+      if (expectedTitle !== undefined && expectedTitle !== state.threadTitle) {
+        return reject('StaleTitle', 'This Thread was renamed. Open it again to rename it.');
+      }
       return title === state.threadTitle
         ? accept()
-        : accept({ _tag: 'ThreadRenamed', threadId, principal, title });
+        : accept({ _tag: 'ThreadRenamed', threadId, principal, title, source });
     }
     case 'SettleThread':
     case 'ReturnThread': {
@@ -607,7 +626,7 @@ export function decide(state: DecisionState, command: Command): Decision {
             'This Topic is unavailable. Choose a destination and send again.',
           );
         }
-        return accept(opened, { _tag: 'ThreadMoved', threadId, topicId });
+        return accept(opened, { _tag: 'ThreadMoved', threadId, topicId, source: 'new-thread' });
       }
       if (topicId !== undefined) {
         return reject('StaleFiling', 'Only a new Thread can set its initial Topic.');
@@ -890,8 +909,8 @@ function decideToolCall(
       `Tool call ${call.id} was decided from a Policy table that is not the last one recorded.`,
     );
   }
-  const { _tag, ...decision } = command;
-  return accept({ _tag: 'ToolCallDecided', threadId, ...decision });
+  const { _tag, ownerChoice = null, ...decision } = command;
+  return accept({ _tag: 'ToolCallDecided', threadId, ...decision, ownerChoice });
 }
 
 /**
@@ -990,11 +1009,13 @@ function requestApproval(
       `Tool call ${command.toolCallId} has already ${call.ended ? 'ended' : 'started'}.`,
     );
   }
-  // The Policy's ask asks; a reviewed call asks only on the Judge's ask.
+  // The Policy's ask asks, and so does a call a tool's check raised to ask;
+  // a reviewed call asks only on the Judge's ask.
   const asks =
-    command.why.source === 'policy'
-      ? call.decision === 'ask'
-      : call.decision === 'review' && call.verdict === 'ask';
+    command.why.source === 'judge'
+      ? call.decision === 'review' && call.verdict === 'ask'
+      : call.decision === 'ask' &&
+        (command.why.source === 'policy' || call.ownerChoice?.raised === true);
   if (!asks || call.approval !== null) {
     return reject(
       'ToolCallNotAsked',

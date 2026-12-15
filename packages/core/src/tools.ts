@@ -2,7 +2,8 @@ import { toolDefinition } from '@tanstack/ai';
 import { toolSchema } from '@tanstack/ai-effect';
 import { Data, Effect, Schema } from 'effect';
 import { invisible } from './invisible.ts';
-import type { ApprovalText, ToolClass } from './thread-store/events.ts';
+import type { ApprovalText, OwnerChoiceCheck, ToolClass } from './thread-store/events.ts';
+import type { StoreError } from './thread-store/store.ts';
 
 // The tools an Agent can call (docs/glossary.md, Tool class). A tool is
 // defined once: a name, a description, an input schema, a Tool class, an
@@ -80,45 +81,82 @@ export interface OdinTool {
   /**
    * Reads a call's arguments, the JSON text the model wrote (empty for none),
    * and prepares the call, or fails with why the arguments do not fit.
+   * `recorded` is what the tool's check read when the call was decided: the
+   * call runs against it and its Approval names it. None when the check did
+   * not run. `approved` is true for a call the owner approved.
    */
-  readonly prepare: (argumentsText: string) => Effect.Effect<PreparedCall, ToolError>;
+  readonly prepare: (
+    argumentsText: string,
+    recorded?: OwnerChoiceCheck | null,
+    approved?: boolean,
+  ) => Effect.Effect<PreparedCall, ToolError>;
+  /**
+   * The tool's check of the owner's choice (ADR-0003), run when the call is
+   * decided: what it reads in the store, with `raised` true when the call
+   * would change a choice the owner made. Null for a tool with no check,
+   * arguments that do not fit, or a check that cannot read what it needs.
+   */
+  readonly check: (argumentsText: string) => Effect.Effect<OwnerChoiceCheck | null, StoreError>;
 }
 
 /**
  * Defines a tool. `run` returns the tool's result, which must encode as JSON;
  * `approval` writes the text of the tool's Approval from the arguments, or
- * from the arguments and what the tool reads to name what it acts on.
+ * from the arguments and what the tool reads to name what it acts on. A tool
+ * may carry a `check` of the owner's choice, deterministic code that reads
+ * the store when the call is decided and can only raise the call to an ask;
+ * `run` and `approval` then receive what it read as `recorded`, and `run`
+ * whether the owner approved the call.
  */
 export function defineTool<I, E>(tool: {
   readonly name: string;
   readonly description: string;
   readonly toolClass: ToolClass;
   readonly input: Schema.Codec<I, E>;
-  readonly run: (input: I) => Effect.Effect<unknown, ToolError>;
-  readonly approval: (input: I) => ApprovalText | Effect.Effect<ApprovalText>;
+  readonly run: (
+    input: I,
+    recorded: OwnerChoiceCheck | null,
+    approved: boolean,
+  ) => Effect.Effect<unknown, ToolError>;
+  readonly approval: (
+    input: I,
+    recorded: OwnerChoiceCheck | null,
+  ) => ApprovalText | Effect.Effect<ApprovalText>;
+  readonly check?: (input: I) => Effect.Effect<OwnerChoiceCheck | null, StoreError>;
 }): OdinTool {
   const decode = Schema.decodeUnknownEffect(Schema.fromJsonString(tool.input));
+  const decodeArguments = (argumentsText: string) =>
+    decode(argumentsText.trim() === '' ? '{}' : argumentsText).pipe(
+      Effect.mapError(
+        (error) =>
+          new ToolError({
+            message: `The arguments do not fit the input of ${tool.name}: ${error.message}`,
+          }),
+      ),
+    );
+  const { check } = tool;
   return {
     name: tool.name,
     description: tool.description,
     toolClass: tool.toolClass,
     input: tool.input,
-    prepare: (argumentsText) =>
-      decode(argumentsText.trim() === '' ? '{}' : argumentsText).pipe(
-        Effect.mapError(
-          (error) =>
-            new ToolError({
-              message: `The arguments do not fit the input of ${tool.name}: ${error.message}`,
-            }),
-        ),
-        Effect.flatMap((input) => {
-          const approval = tool.approval(input);
-          return Effect.map(
-            Effect.isEffect(approval) ? approval : Effect.succeed(approval),
-            (text): PreparedCall => ({ run: tool.run(input), approval: text }),
-          );
-        }),
-      ),
+    prepare: (argumentsText, recorded = null, approved = false) =>
+      Effect.flatMap(decodeArguments(argumentsText), (input) => {
+        const approval = tool.approval(input, recorded);
+        return Effect.map(
+          Effect.isEffect(approval) ? approval : Effect.succeed(approval),
+          (text): PreparedCall => ({
+            run: tool.run(input, recorded, approved),
+            approval: text,
+          }),
+        );
+      }),
+    check: (argumentsText) =>
+      check === undefined
+        ? Effect.succeed(null)
+        : decodeArguments(argumentsText).pipe(
+            Effect.matchEffect({ onFailure: () => Effect.succeed(null), onSuccess: check }),
+          ),
   };
 }
 

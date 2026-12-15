@@ -55,8 +55,14 @@ export interface HistoryEntry {
   readonly toolCalls: ReadonlyArray<HistoryToolCall>;
 }
 
+/** Whether the owner chose a Thread's title and its Topic (docs/thread-store.md, "The owner's choices"). */
+export interface OwnerChoices {
+  readonly ownerTitled: boolean;
+  readonly ownerFiled: boolean;
+}
+
 /** A page of a Thread's history, from the start of the Thread. */
-export interface ThreadHistory {
+export interface ThreadHistory extends OwnerChoices {
   readonly threadId: string;
   readonly title: string;
   readonly titleBy: string;
@@ -66,7 +72,7 @@ export interface ThreadHistory {
 }
 
 /** One row of the Agent's list of Threads. */
-export interface ThreadListing {
+export interface ThreadListing extends OwnerChoices {
   readonly threadId: string;
   readonly title: string;
   readonly titleBy: string;
@@ -81,6 +87,8 @@ export interface ThreadListing {
 const HeaderRow = Schema.Struct({
   title: Schema.String,
   titleBy: Schema.String,
+  ownerTitled: Schema.Number,
+  ownerFiled: Schema.Number,
   total: Schema.Number,
 });
 const EntryRow = Schema.Struct({
@@ -96,6 +104,8 @@ const ListingRow = Schema.Struct({
   title: Schema.String,
   titleBy: Schema.String,
   topic: Schema.NullOr(Schema.String),
+  ownerTitled: Schema.Number,
+  ownerFiled: Schema.Number,
   pinned: Schema.Number,
   settled: Schema.Number,
   latestActivity: Schema.String,
@@ -146,6 +156,8 @@ export function makeHistoryPages(sql: SqlClient.SqlClient) {
         HeaderRow,
         yield* sql`
           SELECT ${titleOfThread(sql, 't.id')} AS title, ${titleAuthorOfThread(sql, 't.id')} AS titleBy,
+            t.title_by_owner AS ownerTitled,
+            COALESCE((SELECT f.topic_by_owner FROM thread_filing f WHERE f.thread_id = t.id), 0) AS ownerFiled,
             (SELECT COUNT(*) FROM messages WHERE thread_id = t.id AND role IN ('user', 'assistant')) AS total
           FROM threads t WHERE t.id = ${threadId} AND t.agent_name = ${agentName}
         `,
@@ -171,7 +183,14 @@ export function makeHistoryPages(sql: SqlClient.SqlClient) {
           (toolCalls): HistoryEntry => ({ at: row.at, by: row.by, text: row.text, toolCalls }),
         ),
       );
-      return Option.some({ threadId, ...header, entries });
+      const { ownerTitled, ownerFiled, ...shown } = header;
+      return Option.some({
+        threadId,
+        ...shown,
+        ownerTitled: ownerTitled === 1,
+        ownerFiled: ownerFiled === 1,
+        entries,
+      });
     });
 
   /**
@@ -211,6 +230,7 @@ export function makeHistoryPages(sql: SqlClient.SqlClient) {
         yield* sql`
           SELECT t.id AS threadId, ${titleOfThread(sql, 't.id')} AS title,
             ${titleAuthorOfThread(sql, 't.id')} AS titleBy, tp.name AS topic,
+            t.title_by_owner AS ownerTitled, COALESCE(f.topic_by_owner, 0) AS ownerFiled,
             COALESCE(f.pinned, 0) AS pinned, f.settled_at IS NOT NULL AS settled,
             a.recorded_at AS latestActivity,
             (SELECT r.status FROM runs r WHERE r.thread_id = t.id ORDER BY r.rowid DESC LIMIT 1) AS latestRun
@@ -220,7 +240,9 @@ export function makeHistoryPages(sql: SqlClient.SqlClient) {
           JOIN events a ON a.sequence = (
             SELECT MAX(e.sequence) FROM events e
             WHERE e.stream_id = 'thread:' || t.id
-              AND e.type NOT IN ('ThreadMoved', 'ThreadPinSet', 'ThreadSettled', 'ThreadReturned')
+              AND e.type NOT IN (
+                'ThreadMoved', 'ThreadPinSet', 'ThreadSettled', 'ThreadReturned', 'ThreadRenamed'
+              )
           )
           WHERE t.agent_name = ${agentName}
             ${named === undefined ? sql`` : sql`AND f.topic_id = ${named.id}`}
@@ -232,6 +254,8 @@ export function makeHistoryPages(sql: SqlClient.SqlClient) {
       return Option.some({
         rows: found.slice(0, limit).map((row) => ({
           ...row,
+          ownerTitled: row.ownerTitled === 1,
+          ownerFiled: row.ownerFiled === 1,
           pinned: row.pinned === 1,
           settled: row.settled === 1,
         })),

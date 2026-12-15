@@ -86,14 +86,14 @@ The Odin server rejects a field that is not in this reference, so a misspelled f
 
 The Policy decides every tool call before it starts ([ADR-0003](decisions/0003-policy-decides-permissions.md)). It gives each call one of four outcomes:
 
-| Outcome  | What happens                                                                                                                                          |
-| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `allow`  | The call runs.                                                                                                                                        |
-| `review` | A [Judge](#the-judge) reads the call, and lets it run or raises it to an ask, which waits for the owner's Approval as `ask` does.                     |
-| `ask`    | The Run waits for the owner's Approval. An approved call runs as approved; a declined call does not run, and the model is told the owner declined it. |
-| `deny`   | The call does not run, and the model is told that the Policy denies it.                                                                               |
+| Outcome  | What happens                                                                                                                                                                                 |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allow`  | The call runs, unless the tool's own check raises it to an ask (below).                                                                                                                      |
+| `review` | A [Judge](#the-judge) reads the call, and lets it run or raises it to an ask, which waits for the owner's Approval as `ask` does. A call the tool's own check raises asks without the Judge. |
+| `ask`    | The Run waits for the owner's Approval. An approved call runs as approved; a declined call does not run, and the model is told the owner declined it.                                        |
+| `deny`   | The call does not run, and the model is told that the Policy denies it.                                                                                                                      |
 
-The Policy reads only who is behind the Run (its Principal), the tool and its Tool class, and the Workspace. It never reads a request, a tool call's arguments or a reply, so nothing the model writes can change an outcome.
+The Policy reads only who is behind the Run (its Principal), the tool and its Tool class, and the Workspace. It never reads a request, a tool call's arguments or a reply, so nothing the model writes can lower an outcome. A tool Odin defines may also carry its own check, which can only raise a call to an ask, and a review it raises skips the Judge: `rename_thread` and `move_thread` ask before they change a title or a Topic the owner set ([thread-store.md](thread-store.md#the-owners-choices)).
 
 ### The table
 
@@ -154,7 +154,7 @@ The server reads the table when it starts and keeps it until it restarts. It rec
 
 ## The Judge
 
-The Judge reads each call the Policy marks `review`, and lets it run or raises it to an ask ([thread-store.md](thread-store.md#the-judge)). It is one small Model call per reviewed call. The optional top-level `judge` object selects the model it calls and how long one call may take:
+The Judge reads each call the Policy marks `review`, unless the tool's own check raised it to an ask, and lets it run or raises it to an ask ([thread-store.md](thread-store.md#the-judge)). It is one small Model call per reviewed call. The optional top-level `judge` object selects the model it calls and how long one call may take:
 
 ```json
 {

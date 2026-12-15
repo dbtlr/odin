@@ -23,5 +23,10 @@ export const FilingEdit = Schema.Union([
     from: destination,
     topicId: destination,
   }),
+  Schema.Struct({
+    action: Schema.Literal('renameThread'),
+    threadId: Schema.NonEmptyString,
+    title: Schema.String,
+  }),
 ]);
 export type FilingEdit = typeof FilingEdit.Type;

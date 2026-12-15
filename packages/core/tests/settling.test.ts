@@ -47,7 +47,14 @@ test('settling and returning leave filing, activity, messages and revisions alon
       store.executeAll([
         create,
         { _tag: 'SetThreadPin', agentId, threadId: 't1', pinned: true },
-        { _tag: 'MoveThread', agentId, threadId: 't1', from: null, topicId: 'fleet' },
+        {
+          _tag: 'MoveThread',
+          agentId,
+          threadId: 't1',
+          from: null,
+          topicId: 'fleet',
+          source: 'owner',
+        },
       ]),
     ),
   );

@@ -28,6 +28,7 @@ import {
   encodeEventPayload,
   InputContent,
   JudgeVerdict,
+  OwnerChoiceCheck,
   PolicyOutcome,
   PolicyRuleRef,
   PolicyTable,
@@ -91,11 +92,18 @@ export interface Approval {
   readonly state: ApprovalState;
 }
 
-/** What filing a Thread takes: the title it shows, its Topic, and the Agent's Topics. */
+/**
+ * What filing a Thread takes: the title it shows, its Topic, whether each is
+ * the owner's choice, and the Agent's Topics.
+ */
 export interface ThreadFiling {
   readonly title: string;
+  /** Whether the owner made the latest change to the title (docs/thread-store.md, "The owner's choices"). */
+  readonly titleByOwner: boolean;
   /** The id of the Thread's Topic, or null for Unfiled. */
   readonly topicId: string | null;
+  /** Whether the owner made the latest move of the Thread. */
+  readonly topicByOwner: boolean;
   readonly topics: ReadonlyArray<Topic>;
 }
 
@@ -287,6 +295,11 @@ function filingOf(row: typeof FilingRow.Type | undefined) {
   };
 }
 const TitleRow = Schema.Struct({ title: Schema.String });
+const ShownTitleRow = Schema.Struct({
+  title: Schema.String,
+  titleByOwner: Schema.Number,
+  topicByOwner: Schema.Number,
+});
 const GivenTitleRow = Schema.Struct({ threadId: Schema.String, title: Schema.String });
 const ThreadRow = Schema.Struct({ id: Schema.String, agent_name: Schema.String });
 const InputRow = Schema.Struct({
@@ -327,6 +340,7 @@ const ToolCallRow = Schema.Struct({
   toolClass: Schema.NullOr(ToolClass),
   decision: Schema.NullOr(PolicyOutcome),
   verdict: Schema.NullOr(JudgeVerdict),
+  ownerChoice: Schema.NullOr(Schema.fromJsonString(OwnerChoiceCheck)),
   started: Schema.Number,
   ended: Schema.Number,
   approvalId: Schema.NullOr(Schema.String),
@@ -450,6 +464,7 @@ const encodePrincipal = Schema.encodeSync(Schema.fromJsonString(Principal));
 const encodePolicyRule = Schema.encodeSync(Schema.fromJsonString(PolicyRuleRef));
 const encodePolicyTable = Schema.encodeSync(Schema.fromJsonString(PolicyTable));
 const encodeApprovalReason = Schema.encodeSync(Schema.fromJsonString(ApprovalReason));
+const encodeOwnerChoice = Schema.encodeSync(Schema.fromJsonString(OwnerChoiceCheck));
 const PolicyTableIdRow = Schema.Struct({ id: Schema.String });
 const encodeInputContent = Schema.encodeSync(Schema.fromJsonString(InputContent));
 const encodeModel = Schema.encodeSync(AgentRow.fields.model);
@@ -556,6 +571,7 @@ export const makeThreadStore = Effect.gen(function* () {
         sql`
           SELECT c.id, c.run_id AS runId, c.name, c.arguments, c.reply_step AS replyStep,
             c.tool_class AS toolClass, c.policy_outcome AS decision, c.judge_verdict AS verdict,
+            c.owner_choice AS ownerChoice,
             c.started_step IS NOT NULL AS started, c.ended_step IS NOT NULL AS ended,
             a.id AS approvalId, a.state AS approvalState, a.requested_at AS requestedAt,
             a.answered_at AS answeredAt, a.waited_ms AS waitedMs
@@ -727,11 +743,13 @@ export const makeThreadStore = Effect.gen(function* () {
         return sql`INSERT INTO topics(id,agent_id,name,revision) VALUES(${event.topicId},${event.agentId},${event.name},${eventId})`.pipe(
           Effect.asVoid,
         );
-      case 'ThreadMoved':
+      case 'ThreadMoved': {
+        const byOwner = Number(event.source === 'owner');
         return Effect.gen(function* () {
           yield* sql`UPDATE topics SET revision=${eventId} WHERE id=${event.topicId} OR id=(SELECT topic_id FROM thread_filing WHERE thread_id=${event.threadId})`;
-          yield* sql`INSERT INTO thread_filing(thread_id,topic_id) VALUES (${event.threadId},${event.topicId}) ON CONFLICT(thread_id) DO UPDATE SET topic_id=excluded.topic_id`;
+          yield* sql`INSERT INTO thread_filing(thread_id,topic_id,topic_by_owner) VALUES (${event.threadId},${event.topicId},${byOwner}) ON CONFLICT(thread_id) DO UPDATE SET topic_id=excluded.topic_id, topic_by_owner=excluded.topic_by_owner`;
         });
+      }
       case 'ThreadPinSet':
         return sql`INSERT INTO thread_filing(thread_id,pinned) VALUES (${event.threadId},${Number(event.pinned)}) ON CONFLICT(thread_id) DO UPDATE SET pinned=excluded.pinned`.pipe(
           Effect.asVoid,
@@ -748,7 +766,7 @@ export const makeThreadStore = Effect.gen(function* () {
           Effect.asVoid,
         );
       case 'ThreadRenamed':
-        return sql`UPDATE threads SET title=${event.title} WHERE id=${event.threadId}`.pipe(
+        return sql`UPDATE threads SET title=${event.title}, title_by_owner=${Number(event.source === 'owner')} WHERE id=${event.threadId}`.pipe(
           Effect.asVoid,
         );
       case 'ThreadOpened':
@@ -835,7 +853,8 @@ export const makeThreadStore = Effect.gen(function* () {
           UPDATE tool_calls SET tool_class = ${event.toolClass},
             principal = ${encodePrincipal(event.principal)}, policy_outcome = ${event.outcome},
             policy_rule = ${encodePolicyRule(event.rule)}, policy_table = ${event.tableId},
-            policy_raised = ${Number(event.raisedForUnreadableRule)}
+            policy_raised = ${Number(event.raisedForUnreadableRule)},
+            owner_choice = COALESCE(${event.ownerChoice === null ? null : encodeOwnerChoice(event.ownerChoice)}, owner_choice)
           WHERE run_id = ${event.runId} AND id = ${event.toolCallId}
         `.pipe(Effect.asVoid);
       case 'JudgeVerdictRecorded':
@@ -1175,15 +1194,21 @@ export const makeThreadStore = Effect.gen(function* () {
         .withTransaction(
           Effect.gen(function* () {
             const [shown] = yield* rows(
-              TitleRow,
-              sql`SELECT ${titleOfThread(sql, 't.id')} AS title FROM threads t WHERE t.id=${threadId} AND t.agent_name=${agentName}`,
+              ShownTitleRow,
+              sql`
+                SELECT ${titleOfThread(sql, 't.id')} AS title, t.title_by_owner AS titleByOwner,
+                  COALESCE((SELECT f.topic_by_owner FROM thread_filing f WHERE f.thread_id = t.id), 0) AS topicByOwner
+                FROM threads t WHERE t.id=${threadId} AND t.agent_name=${agentName}
+              `,
             );
             if (shown === undefined) {
               return Option.none();
             }
             return Option.some({
               title: shown.title,
+              titleByOwner: shown.titleByOwner === 1,
               topicId: (yield* filing(threadId)).topicId,
+              topicByOwner: shown.topicByOwner === 1,
               topics: yield* topics(agentName),
             });
           }),

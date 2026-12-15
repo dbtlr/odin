@@ -1,5 +1,6 @@
 import { Field, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
+import { Textarea } from '@ui-sdk/react/textarea';
 import type { ThreadSummary, Topic } from '@odin/core';
 import { Button } from '@ui-sdk/react/button';
 import {
@@ -40,8 +41,9 @@ type Panel =
   | { kind: 'filter' }
   | { kind: 'draft'; id: Destination }
   | { kind: 'manage' | 'remove'; topic: Topic; count: number }
-  | { kind: 'thread'; row: ThreadSummary }
+  | { kind: 'thread'; row: ThreadSummary; focus?: 'rename' }
   | { kind: 'move'; row: ThreadSummary }
+  | { kind: 'renameThread'; row: ThreadSummary }
   | { kind: 'rename'; topic: Topic }
   | { kind: 'create'; forDraft?: boolean; row?: ThreadSummary };
 
@@ -61,6 +63,8 @@ function heading(panel: Panel) {
       return 'New Topic';
     case 'rename':
       return 'Rename Topic';
+    case 'renameThread':
+      return 'Rename Thread';
     case 'remove':
       return 'Remove ' + panel.topic.name + '?';
   }
@@ -73,6 +77,9 @@ interface MenuProps {
   readonly disabled?: boolean;
   readonly className?: string;
 }
+
+// A title is one line: each break Unicode makes mandatory, as a paste brings, becomes a space.
+const lineBreaks = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/g;
 
 type Picker = Extract<Panel, { kind: 'draft' | 'filter' | 'move' }>;
 interface ChoiceProps {
@@ -227,22 +234,36 @@ function Menu({ controls, initial, label, children, disabled, className }: MenuP
     if (next?.kind === 'rename' || next?.kind === 'create') {
       setName(next.kind === 'rename' ? next.topic.name : '');
     }
+    if (next?.kind === 'renameThread') {
+      setName(next.row.title);
+    }
     setPanel(next);
   }
   useEffect(() => {
     if (panel) {
       const el = body.current;
+      if (panel.kind === 'renameThread') {
+        const field = el?.querySelector('textarea');
+        field?.focus();
+        field?.select();
+        return;
+      }
       el?.querySelector<HTMLElement>(
-        panel.kind === 'remove' ? '.topic-dismiss' : 'input,button:not(:disabled)',
+        panel.kind === 'remove'
+          ? '.topic-dismiss'
+          : panel.kind === 'thread' && panel.focus
+            ? '.rename-thread'
+            : 'input,button:not(:disabled)',
       )?.focus();
     }
   }, [panel]);
-  async function save(apply: () => Promise<void | string>) {
+  /** Applies an edit, then shows `next`, or closes the menu when there is none. */
+  async function save(apply: () => Promise<void | string>, next?: Panel) {
     setPending(true);
     setError(undefined);
     try {
       await apply();
-      show();
+      show(next);
     } catch (error_) {
       setError(explanation(error_));
     } finally {
@@ -268,20 +289,30 @@ function Menu({ controls, initial, label, children, disabled, className }: MenuP
       case 'thread': {
         const row = controls.rows.find((r) => r.threadId === current.row.threadId) ?? current.row;
         const { threadId, pinned } = row;
-        const move = (
-          <Button
-            disabled={pending}
-            className="topic-choice"
-            onClick={() => show({ kind: 'move', row })}
-          >
-            <TopicIcon name="folder" />
-            Move to Topic
-          </Button>
+        const filing = (
+          <>
+            <Button
+              disabled={pending}
+              className="topic-choice rename-thread"
+              onClick={() => show({ kind: 'renameThread', row })}
+            >
+              <TopicIcon name="rename" />
+              Rename Thread
+            </Button>
+            <Button
+              disabled={pending}
+              className="topic-choice"
+              onClick={() => show({ kind: 'move', row })}
+            >
+              <TopicIcon name="folder" />
+              Move to Topic
+            </Button>
+          </>
         );
         if (row.settledAt) {
           return (
             <>
-              {move}
+              {filing}
               <Button
                 disabled={pending}
                 className="topic-choice"
@@ -305,7 +336,7 @@ function Menu({ controls, initial, label, children, disabled, className }: MenuP
               <TopicIcon name="pin" />
               {pinned ? 'Unpin Thread' : 'Pin Thread'}
             </Button>
-            {move}
+            {filing}
             <SettleItem
               running={!!activeState(row.latest) || row.latest.status === 'waiting'}
               pending={pending}
@@ -359,6 +390,69 @@ function Menu({ controls, initial, label, children, disabled, className }: MenuP
               Keep {topic.name}
             </Button>
           </>
+        );
+      }
+      case 'renameThread': {
+        const row = controls.rows.find((r) => r.threadId === current.row.threadId) ?? current.row;
+        const title = name.trim();
+        const back = (saved: string) =>
+          ({ kind: 'thread', row: { ...row, title: saved }, focus: 'rename' }) as const;
+        const submit = () => {
+          if (!title || pending) {
+            return;
+          }
+          if (title === row.title) {
+            show(back(row.title));
+            return;
+          }
+          void save(
+            () => editFiling({ action: 'renameThread', threadId: row.threadId, title }),
+            back(title),
+          );
+        };
+        return (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit();
+            }}
+          >
+            <Field className="setting" invalid={error ? true : undefined}>
+              <FieldLabel>Thread title</FieldLabel>
+              <Textarea
+                autoResize
+                rows={1}
+                value={name}
+                readOnly={pending}
+                onValueChange={(value) => {
+                  setName(value.replaceAll(lineBreaks, ' '));
+                  setError(undefined);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                    event.preventDefault();
+                    submit();
+                  }
+                }}
+              />
+            </Field>
+            <Button
+              type="submit"
+              className="solid"
+              disabled={!title || pending}
+              focusableWhenDisabled={pending}
+            >
+              Save title
+            </Button>
+            <Button
+              type="button"
+              className="topic-dismiss"
+              disabled={pending}
+              onClick={() => show(back(row.title))}
+            >
+              Discard
+            </Button>
+          </form>
         );
       }
       case 'rename':

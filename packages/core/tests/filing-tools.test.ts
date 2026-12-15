@@ -28,6 +28,7 @@ const toolsOf = (wrap: (store: FilingStore) => FilingStore = (store) => store) =
 const Created = Schema.Struct({ topic: Schema.String });
 const Moved = Schema.Struct({
   threadId: Schema.String,
+  title: Schema.String,
   topic: Schema.String,
   moved: Schema.Boolean,
 });
@@ -268,10 +269,10 @@ test('Move a Thread files a Thread of the Agent by Topic name, and back to Unfil
   );
 
   expect(result).toEqual({
-    into: { threadId: 't2', topic: 'Fleet', moved: true },
+    into: { threadId: 't2', title: 'Plan the picnic', topic: 'Fleet', moved: true },
     filed: 'fleet',
-    twice: { threadId: 't2', topic: 'Fleet', moved: false },
-    out: { threadId: 't2', topic: 'Unfiled', moved: true },
+    twice: { threadId: 't2', title: 'Plan the picnic', topic: 'Fleet', moved: false },
+    out: { threadId: 't2', title: 'Plan the picnic', topic: 'Unfiled', moved: true },
     unfiled: null,
   });
 });
@@ -376,7 +377,13 @@ test('Rename the Thread gives the Run’s own Thread a title, recording the Prin
     ['t2', 'Plan the picnic'],
   ]);
   expect(events).toEqual([
-    { _tag: 'ThreadRenamed', threadId: 't1', principal: owner, title: 'Fleet restart' },
+    {
+      _tag: 'ThreadRenamed',
+      threadId: 't1',
+      principal: owner,
+      title: 'Fleet restart',
+      source: 'agent',
+    },
   ]);
 });
 
@@ -445,4 +452,211 @@ test('a Run of a Thread of another Agent cannot rename it, and a Run with no Pri
 
   expect(sentences[0]).toBe('This Thread is unavailable.');
   expect(sentences[1]).toContain('no Principal');
+});
+
+// ---- The owner's choices (docs/thread-store.md, "The owner's choices")
+
+const ownerRename = (title: string, threadId = 't1'): Command => ({
+  _tag: 'RenameThread',
+  agentId: agent.name,
+  threadId,
+  principal: owner,
+  title,
+  source: 'owner',
+});
+const ownerMove = (threadId: string, from: string | null, topicId: string | null): Command => ({
+  _tag: 'MoveThread',
+  agentId: agent.name,
+  threadId,
+  from,
+  topicId,
+  source: 'owner',
+});
+const createInfrastructure: Command = {
+  _tag: 'CreateTopic',
+  agentId: agent.name,
+  topicId: 'infra',
+  name: 'Infrastructure',
+};
+
+const toolNamed = (tools: ReturnType<typeof filingTools>, name: string) =>
+  tools.find((tool) => tool.name === name)!;
+
+/** What the tool's check reads for a call with `args`. */
+const checkOf = (name: string, args: unknown) =>
+  Effect.flatMap(toolsOf(), (tools) => toolNamed(tools, name).check(JSON.stringify(args)));
+
+/** The Approval request of a call with `args`, written once its check has read the store. */
+const requestOf = (name: string, args: unknown) =>
+  Effect.gen(function* () {
+    const tool = toolNamed(yield* toolsOf(), name);
+    const recorded = yield* tool.check(JSON.stringify(args));
+    return (yield* tool.prepare(JSON.stringify(args), recorded)).approval.request;
+  });
+
+test('the check of rename_thread raises a change to a title the owner gave, and nothing else', async () => {
+  const checks = await withStore(
+    Effect.gen(function* () {
+      yield* setup();
+      const untouched = yield* checkOf('rename_thread', { title: 'Fleet restart plan' });
+      yield* (yield* ThreadStore).execute(ownerRename('Restart valhalla Saturday'));
+      return {
+        untouched,
+        change: yield* checkOf('rename_thread', { title: 'Fleet restart plan' }),
+        same: yield* checkOf('rename_thread', { title: ' Restart valhalla Saturday ' }),
+        unfit: yield* checkOf('rename_thread', { name: 'Fleet restart plan' }),
+      };
+    }),
+  );
+
+  expect(checks).toEqual({
+    untouched: { choice: 'title', value: 'Restart the fleet', byOwner: false, raised: false },
+    change: { choice: 'title', value: 'Restart valhalla Saturday', byOwner: true, raised: true },
+    same: { choice: 'title', value: 'Restart valhalla Saturday', byOwner: true, raised: false },
+    unfit: null,
+  });
+});
+
+test('the check of rename_thread never raises a title the store would refuse, so the call fails at once', async () => {
+  const checks = await withStore(
+    Effect.gen(function* () {
+      yield* setup(ownerRename('Restart valhalla Saturday'));
+      return [
+        yield* checkOf('rename_thread', { title: 'x'.repeat(81) }),
+        yield* checkOf('rename_thread', { title: '   ' }),
+        yield* checkOf('rename_thread', { title: 'Two\nlines' }),
+      ];
+    }),
+  );
+
+  expect(checks.map((check) => check?.raised)).toEqual([false, false, false]);
+});
+
+test('the check of move_thread raises a move of a Thread the owner filed, and reads nothing of a Thread the Agent does not have', async () => {
+  const checks = await withStore(
+    Effect.gen(function* () {
+      yield* setup(createFleet, createInfrastructure, ownerMove('t2', null, 'fleet'));
+      return {
+        elsewhere: yield* checkOf('move_thread', { threadId: 't2', topic: 'Infrastructure' }),
+        unfiled: yield* checkOf('move_thread', { threadId: 't2', topic: 'Unfiled' }),
+        same: yield* checkOf('move_thread', { threadId: 't2', topic: 'fleet' }),
+        noTopic: yield* checkOf('move_thread', { threadId: 't2', topic: 'Nowhere' }),
+        untouched: yield* checkOf('move_thread', { threadId: 't1', topic: 'Fleet' }),
+        othersThread: yield* checkOf('move_thread', { threadId: 'theirs', topic: 'Fleet' }),
+      };
+    }),
+  );
+
+  const filed = { choice: 'topic', value: 'fleet', byOwner: true };
+  expect(checks).toEqual({
+    elsewhere: { ...filed, raised: true },
+    unfiled: { ...filed, raised: true },
+    same: { ...filed, raised: false },
+    noTopic: { ...filed, raised: false },
+    untouched: { choice: 'topic', value: null, byOwner: false, raised: false },
+    othersThread: null,
+  });
+});
+
+test('an Approval to change the owner’s choice says what the owner chose', async () => {
+  const requests = await withStore(
+    Effect.gen(function* () {
+      yield* setup(createFleet, createInfrastructure, ownerRename('Restart valhalla Saturday'));
+      const renamed = yield* requestOf('rename_thread', { title: 'Fleet restart plan' });
+      const store = yield* ThreadStore;
+      yield* store.execute(ownerMove('t1', null, 'fleet'));
+      const filedOwn = yield* requestOf('move_thread', { threadId: 't1', topic: 'Infrastructure' });
+      yield* store.execute(ownerMove('t1', 'fleet', null));
+      const leftUnfiled = yield* requestOf('move_thread', {
+        threadId: 't1',
+        topic: 'Infrastructure',
+      });
+      yield* store.execute(ownerMove('t2', null, 'fleet'));
+      const filedOther = yield* requestOf('move_thread', {
+        threadId: 't2',
+        topic: 'Infrastructure',
+      });
+      return { renamed, filedOwn, leftUnfiled, filedOther };
+    }),
+  );
+
+  expect(requests).toEqual({
+    renamed: `Rename this Thread to “${isolated('Fleet restart plan')}”? You titled it “${isolated('Restart valhalla Saturday')}”.`,
+    filedOwn: `Move this Thread to ${isolated('Infrastructure')}? You filed it under ${isolated('Fleet')}.`,
+    leftUnfiled: `Move this Thread to ${isolated('Infrastructure')}? You left it Unfiled.`,
+    filedOther: `Move “${isolated('Plan the picnic')}” (Thread ${isolated('t2')}) to ${isolated('Infrastructure')}? You filed it under ${isolated('Fleet')}.`,
+  });
+});
+
+test('an approved rename runs against the title its decision recorded: one changed since fails and changes nothing', async () => {
+  const [sentence, title] = await withStore(
+    Effect.gen(function* () {
+      yield* setup(ownerRename('Restart valhalla Saturday'));
+      const rename = toolNamed(yield* toolsOf(), 'rename_thread');
+      const args = JSON.stringify({ title: 'Fleet restart plan' });
+      const recorded = yield* rename.check(args);
+      yield* (yield* ThreadStore).execute(ownerRename('Valhalla on Sunday'));
+      const prepared = yield* rename.prepare(args, recorded, true);
+      const failed = yield* Effect.flip(prepared.run);
+      return [failed.message, (yield* threadRow('t1'))?.title] as const;
+    }),
+  );
+
+  expect(sentence).toBe(
+    'This Thread’s title changed while the call waited, so Odin did not rename it.',
+  );
+  expect(title).toBe('Valhalla on Sunday');
+});
+
+test('an approved move runs against the Topic its decision recorded: one changed since fails and changes nothing', async () => {
+  const [sentence, topicId] = await withStore(
+    Effect.gen(function* () {
+      yield* setup(createFleet, createInfrastructure, ownerMove('t2', null, 'fleet'));
+      const move = toolNamed(yield* toolsOf(), 'move_thread');
+      const args = JSON.stringify({ threadId: 't2', topic: 'Infrastructure' });
+      const recorded = yield* move.check(args);
+      yield* (yield* ThreadStore).execute(ownerMove('t2', 'fleet', null));
+      const prepared = yield* move.prepare(args, recorded, true);
+      const failed = yield* Effect.flip(prepared.run);
+      return [failed.message, (yield* threadRow('t2'))?.topicId] as const;
+    }),
+  );
+
+  expect(sentence).toBe(
+    'The Thread’s Topic changed while the call waited, so Odin did not move it.',
+  );
+  expect(topicId).toBeNull();
+});
+
+test('the Agent’s move records the Agent as its source, ends the owner’s choice, and returns the title the Thread showed', async () => {
+  const [moved, event, filing] = await withStore(
+    Effect.gen(function* () {
+      const store = yield* setup(createFleet, createInfrastructure, ownerMove('t2', null, 'fleet'));
+      const move = toolNamed(yield* toolsOf(), 'move_thread');
+      const args = JSON.stringify({ threadId: 't2', topic: 'Infrastructure' });
+      const prepared = yield* move.prepare(args, yield* move.check(args), true);
+      const moved = yield* prepared.run;
+      return [
+        moved,
+        (yield* store.events).at(-1)?.event,
+        Option.getOrThrow(yield* store.threadFiling({ agentName: agent.name, threadId: 't2' })),
+      ] as const;
+    }),
+  );
+
+  expect(moved).toEqual({
+    threadId: 't2',
+    title: 'Plan the picnic',
+    topic: 'Infrastructure',
+    moved: true,
+  });
+  expect(event).toEqual({ _tag: 'ThreadMoved', threadId: 't2', topicId: 'infra', source: 'agent' });
+  expect(filing).toMatchObject({ topicId: 'infra', topicByOwner: false });
+});
+
+test('the descriptions of move_thread and rename_thread say that changing the owner’s choice asks', async () => {
+  const tools = await withStore(Effect.flatMap(setup(), () => toolsOf()));
+
+  expect(toolNamed(tools, 'move_thread').description).toContain('asks the owner first');
+  expect(toolNamed(tools, 'rename_thread').description).toContain('asks the owner first');
 });

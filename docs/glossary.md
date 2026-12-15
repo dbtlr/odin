@@ -82,7 +82,7 @@ The model that reads a tool call the Policy marks review. It lets the call run o
 _Avoid_: Reviewer, classifier, guard
 
 **Approval**:
-The owner's decision on one tool call that the Policy or the Judge marked ask. It waits for the owner's answer while its Run is waiting.
+The owner's decision on one tool call that the Policy or the Judge marked ask, or that the tool's own check raised to ask because it would change a choice the owner made. It waits for the owner's answer while its Run is waiting.
 _Avoid_: Escalation, permission request, prompt
 
 ### Reach

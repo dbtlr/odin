@@ -39,6 +39,7 @@ function ToolCall({ call }: { readonly call: ToolCallLine }) {
         <li>
           Ran {name} at {at}
           {typeof call.durationMs === 'number' ? ` in ${toolTime(call.durationMs)}` : ''}
+          {call.change && <>: {call.change}</>}
         </li>
       );
     case 'failed':
@@ -124,7 +125,7 @@ function Prose({ text, live }: { readonly text: string; readonly live?: boolean 
  * call order. Only the text after the last of them can still be streaming.
  * One that Stop retired is not among them: it folds above the stopped reply.
  */
-function said(entry: TranscriptEntry, answer: AnswerApproval | undefined) {
+function said(entry: TranscriptEntry, name: string, answer: AnswerApproval | undefined) {
   const approvals = (entry.approvals ?? []).filter(({ state }) => state !== 'retired');
   const parts: Array<ReactNode> = [];
   let from = 0;
@@ -134,7 +135,9 @@ function said(entry: TranscriptEntry, answer: AnswerApproval | undefined) {
       parts.push(<Prose key={'said-' + at} text={text} />);
     }
     for (const approval of approvals.filter(({ afterReplies }) => afterReplies === at)) {
-      parts.push(<ApprovalEntry key={approval.id} approval={approval} answer={answer} />);
+      parts.push(
+        <ApprovalEntry key={approval.id} approval={approval} name={name} answer={answer} />,
+      );
     }
     from = at;
   }
@@ -160,7 +163,13 @@ export function Reply({ entry, identity, again, pending, liveText, answer }: Rep
     return (
       <>
         {entry.approvals?.map((approval) => (
-          <ApprovalEntry key={approval.id} approval={approval} answer={answer} ended={ended} />
+          <ApprovalEntry
+            key={approval.id}
+            approval={approval}
+            name={identity.name}
+            answer={answer}
+            ended={ended}
+          />
         ))}
         <Collapsible key={again ? 'latest' : 'past'} className="failure" defaultOpen={!!again}>
           <CollapsibleTrigger className="fold">
@@ -177,7 +186,7 @@ export function Reply({ entry, identity, again, pending, liveText, answer }: Rep
       </>
     );
   }
-  const { parts, rest } = said(entry, answer);
+  const { parts, rest } = said(entry, identity.name, answer);
   const text = active ? (liveText ?? '') : rest;
   const stopped = entry.status === 'stopped';
   // Slips that Stop retired unanswered fold above the stopped reply, in call order.
@@ -185,7 +194,7 @@ export function Reply({ entry, identity, again, pending, liveText, answer }: Rep
   return (
     <>
       {retired.map((approval) => (
-        <ApprovalEntry key={approval.id} approval={approval} answer={answer} />
+        <ApprovalEntry key={approval.id} approval={approval} name={identity.name} answer={answer} />
       ))}
       <div className="reply">
         <Collapsible>

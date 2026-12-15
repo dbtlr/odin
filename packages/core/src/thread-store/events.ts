@@ -92,9 +92,24 @@ const TopicCreated = Schema.TaggedStruct('TopicCreated', {
   topicId: Schema.String,
   name: Schema.String,
 });
+const threadMovedV1 = Schema.TaggedStruct('ThreadMoved', {
+  threadId: Schema.String,
+  topicId: Schema.NullOr(Schema.String),
+});
+
+/**
+ * Who moved a Thread: the owner, the Agent's `move_thread` in a Run, the
+ * Topic chosen when the Thread was started, or a move recorded before
+ * version 2, whose source the log does not hold.
+ */
+export const MoveSource = Schema.Literals(['owner', 'agent', 'new-thread', 'earlier']);
+export type MoveSource = typeof MoveSource.Type;
+
+/** A Thread moved to a Topic, or to Unfiled when `topicId` is null, by `source` (docs/thread-store.md, "The owner's choices"). */
 const ThreadMoved = Schema.TaggedStruct('ThreadMoved', {
   threadId: Schema.String,
   topicId: Schema.NullOr(Schema.String),
+  source: MoveSource,
 });
 const ThreadPinSet = Schema.TaggedStruct('ThreadPinSet', {
   threadId: Schema.String,
@@ -108,11 +123,26 @@ const ThreadSettled = Schema.TaggedStruct('ThreadSettled', {
 });
 const ThreadReturned = Schema.TaggedStruct('ThreadReturned', { threadId: Schema.String });
 
-/** A Thread given a title, which shows in place of the one from its first Input. `principal` is the Principal of the Run that made the change. */
+const threadRenamedV1 = Schema.TaggedStruct('ThreadRenamed', {
+  threadId: Schema.String,
+  principal: Principal,
+  title: Schema.String,
+});
+
+/** Who renamed a Thread: the owner, or the Agent's `rename_thread` in a Run. */
+export const RenameSource = Schema.Literals(['owner', 'agent']);
+export type RenameSource = typeof RenameSource.Type;
+
+/**
+ * A Thread given a title, which shows in place of the one from its first
+ * Input. `principal` is the owner for the owner's own rename, and the
+ * Principal of the Run's Input for the Agent's.
+ */
 const ThreadRenamed = Schema.TaggedStruct('ThreadRenamed', {
   threadId: Schema.String,
   principal: Principal,
   title: Schema.String,
+  source: RenameSource,
 });
 
 const TopicRemoved = Schema.TaggedStruct('TopicRemoved', {
@@ -322,12 +352,51 @@ export const PolicyTableRecorded = Schema.TaggedStruct('PolicyTableRecorded', {
   table: PolicyTable,
 });
 
+/** Which of the owner's choices a tool's check protects: a Thread's title, or its Topic. */
+export const OwnerChoice = Schema.Literals(['title', 'topic']);
+export type OwnerChoice = typeof OwnerChoice.Type;
+
+/**
+ * What a tool's check of the owner's choice read when its call was decided
+ * (docs/thread-store.md, "The owner's choices"): the title the Thread showed,
+ * or its Topic's id (null for Unfiled), whether the owner made that choice,
+ * and whether the check raised the call to ask. The tool runs against `value`.
+ */
+export const OwnerChoiceCheck = Schema.Union([
+  Schema.Struct({
+    choice: Schema.Literal('title'),
+    value: Schema.String,
+    byOwner: Schema.Boolean,
+    raised: Schema.Boolean,
+  }),
+  Schema.Struct({
+    choice: Schema.Literal('topic'),
+    value: Schema.NullOr(Schema.String),
+    byOwner: Schema.Boolean,
+    raised: Schema.Boolean,
+  }),
+]);
+export type OwnerChoiceCheck = typeof OwnerChoiceCheck.Type;
+
+const toolCallDecidedV1 = Schema.TaggedStruct('ToolCallDecided', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  toolCallId: Schema.String,
+  toolClass: ToolClass,
+  principal: Principal,
+  outcome: PolicyOutcome,
+  rule: PolicyRuleRef,
+  tableId: Schema.String,
+  raisedForUnreadableRule: Schema.Boolean,
+});
+
 /**
  * The Policy's decision on a tool call, recorded before the call starts or is
  * refused: what it was decided on (the tool's Tool class and the Principal of
  * the Run's Input), the outcome, the rule that gave it, and the table it came
  * from. `raisedForUnreadableRule` says an unreadable rule raised the rule's
- * outcome to ask.
+ * outcome to ask. `ownerChoice` is what the tool's check of the owner's
+ * choice read, or null for a tool with no check and a check that did not run.
  */
 export const ToolCallDecided = Schema.TaggedStruct('ToolCallDecided', {
   threadId: Schema.String,
@@ -339,6 +408,7 @@ export const ToolCallDecided = Schema.TaggedStruct('ToolCallDecided', {
   rule: PolicyRuleRef,
   tableId: Schema.String,
   raisedForUnreadableRule: Schema.Boolean,
+  ownerChoice: Schema.NullOr(OwnerChoiceCheck),
 });
 
 /** What the Judge answers about a reviewed tool call: let it run, or raise it to an ask (ADR-0003). */
@@ -442,19 +512,37 @@ export const ApprovalText = Schema.Struct({
 });
 export type ApprovalText = typeof ApprovalText.Type;
 
+const policyReason = Schema.Struct({
+  source: Schema.Literal('policy'),
+  rule: PolicyRuleRef,
+  raisedForUnreadableRule: Schema.Boolean,
+});
+const judgeReason = Schema.Struct({ source: Schema.Literal('judge'), reason: Schema.String });
+
+/** Why a tool's check asks: the call would change a choice the owner made. */
+export const OwnerChoiceReason = Schema.Struct({
+  source: Schema.Literal('owner-choice'),
+  choice: OwnerChoice,
+});
+export type OwnerChoiceReason = typeof OwnerChoiceReason.Type;
+
 /**
- * Why a tool call waits for the owner: the Policy's rule gave ask, or the
- * Judge raised a reviewed call to an ask with a reason (ADR-0003).
+ * Why a tool call waits for the owner: the Policy's rule gave ask, the Judge
+ * raised a reviewed call to an ask with a reason, or the tool's check raised
+ * it because it would change a choice the owner made (ADR-0003).
  */
-export const ApprovalReason = Schema.Union([
-  Schema.Struct({
-    source: Schema.Literal('policy'),
-    rule: PolicyRuleRef,
-    raisedForUnreadableRule: Schema.Boolean,
-  }),
-  Schema.Struct({ source: Schema.Literal('judge'), reason: Schema.String }),
-]);
+export const ApprovalReason = Schema.Union([policyReason, judgeReason, OwnerChoiceReason]);
 export type ApprovalReason = typeof ApprovalReason.Type;
+
+const approvalRequestedV1 = Schema.TaggedStruct('ApprovalRequested', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  approvalId: Schema.String,
+  toolCallId: Schema.String,
+  toolName: Schema.String,
+  text: ApprovalText,
+  why: Schema.Union([policyReason, judgeReason]),
+});
 
 /**
  * An Approval the owner is asked for one tool call (ADR-0010): the text the
@@ -551,26 +639,26 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   AgentConfigured: 1,
   AgentSectionSaved: 2,
   TopicCreated: 1,
-  ThreadMoved: 1,
+  ThreadMoved: 2,
   ThreadPinSet: 1,
   ThreadSettled: 2,
   ThreadReturned: 1,
   TopicRemoved: 1,
   TopicRenamed: 1,
-  ThreadRenamed: 1,
+  ThreadRenamed: 2,
   ThreadOpened: 1,
   InputReceived: 2,
   RunStarted: 2,
   RunContinued: 2,
   AssistantMessageRecorded: 3,
   PolicyTableRecorded: 1,
-  ToolCallDecided: 1,
+  ToolCallDecided: 2,
   ToolCallStarted: 1,
   ToolCallEnded: 2,
   RunCompleted: 1,
   RunStopped: 1,
   RunFailed: 1,
-  ApprovalRequested: 1,
+  ApprovalRequested: 2,
   RunWaiting: 1,
   ApprovalAnswered: 1,
   JudgeVerdictRecorded: 1,
@@ -622,6 +710,14 @@ const decodeAssistantMessageV2 = Schema.decodeUnknownEffect(
 );
 const decodeToolCallEndedV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(toolCallEndedV1));
 const decodeRunContinuedV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(runContinuedV1));
+const decodeThreadMovedV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(threadMovedV1));
+const decodeThreadRenamedV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(threadRenamedV1));
+const decodeToolCallDecidedV1 = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(toolCallDecidedV1),
+);
+const decodeApprovalRequestedV1 = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(approvalRequestedV1),
+);
 const decodeCurrent = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinEvent));
 
 /**
@@ -696,6 +792,32 @@ export function decodeStoredEvent({
       Effect.mapError(() => invalid),
       Effect.map((event): OdinEvent => ({ ...event, cause: 'restart' })),
     );
+  }
+  if (type === 'ThreadMoved' && version === 1) {
+    // The owner's move, the Agent's and a new Thread's Topic are alike at
+    // version 1, so such a move is not the owner's choice.
+    return decodeThreadMovedV1(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, source: 'earlier' })),
+    );
+  }
+  if (type === 'ThreadRenamed' && version === 1) {
+    // Only the Agent's Run renamed a Thread before version 2.
+    return decodeThreadRenamedV1(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, source: 'agent' })),
+    );
+  }
+  if (type === 'ToolCallDecided' && version === 1) {
+    // No tool had a check of the owner's choices before version 2.
+    return decodeToolCallDecidedV1(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, ownerChoice: null })),
+    );
+  }
+  if (type === 'ApprovalRequested' && version === 1) {
+    // Version 1 asked for the Policy or the Judge only, so it reads as written.
+    return decodeApprovalRequestedV1(payload).pipe(Effect.mapError(() => invalid));
   }
   if (!isOdinEventType(type) || currentEventVersion[type] !== version) {
     return Effect.fail(

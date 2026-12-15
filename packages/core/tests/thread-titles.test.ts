@@ -1,4 +1,4 @@
-import { Effect } from 'effect';
+import { Effect, Option } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { expect, test } from 'vite-plus/test';
 import type { Command } from '../src/thread-store/decider.ts';
@@ -11,13 +11,25 @@ import { otherAgent, record, turn } from './fixtures/history.ts';
 // shows the title (docs/thread-store.md, "A Thread's title").
 
 const withStore = tempStoreRunner();
-const rename = (title: string, threadId = 't1'): Command => ({
+const rename = (
+  title: string,
+  threadId = 't1',
+  more: Partial<Extract<Command, { _tag: 'RenameThread' }>> = {},
+): Command => ({
   _tag: 'RenameThread',
   agentId: agent.name,
   threadId,
   principal: owner,
   title,
+  source: 'owner',
+  ...more,
 });
+const titleByOwner = Effect.flatMap(ThreadStore, (store) =>
+  Effect.map(
+    store.threadFiling({ agentName: agent.name, threadId: 't1' }),
+    (filing) => Option.getOrThrow(filing).titleByOwner,
+  ),
+);
 const start = Effect.flatMap(ThreadStore, (store) =>
   store.executeAll([{ _tag: 'ConfigureAgent', agent }, ...openTurn]),
 );
@@ -35,7 +47,13 @@ test('a given title replaces the title from the first Input in the list, and sur
     Effect.flatMap(ThreadStore, (store) => store.execute(rename('  Ferry plans  '))),
   );
   expect(stored.map(({ event }) => event)).toEqual([
-    { _tag: 'ThreadRenamed', threadId: 't1', principal: owner, title: 'Ferry plans' },
+    {
+      _tag: 'ThreadRenamed',
+      threadId: 't1',
+      principal: owner,
+      title: 'Ferry plans',
+      source: 'owner',
+    },
   ]);
 
   const reloaded = await withStore(view);
@@ -90,7 +108,14 @@ test('a rename leaves activity time, Topic, pin, settled state, context and Topi
   await withStore(start);
   const setup: ReadonlyArray<Command> = [
     { _tag: 'CreateTopic', agentId: agent.name, topicId: 'fleet', name: 'Fleet' },
-    { _tag: 'MoveThread', agentId: agent.name, threadId: 't1', from: null, topicId: 'fleet' },
+    {
+      _tag: 'MoveThread',
+      agentId: agent.name,
+      threadId: 't1',
+      from: null,
+      topicId: 'fleet',
+      source: 'owner',
+    },
     { _tag: 'SetThreadPin', agentId: agent.name, threadId: 't1', pinned: true },
     { _tag: 'CompleteRun', runId: 'r1' },
   ];
@@ -161,7 +186,105 @@ test('a Thread of another Agent or an unknown id cannot be renamed', async () =>
   });
 });
 
+// ---- The owner's title (docs/thread-store.md, "The owner's choices")
+
+test('the owner’s rename makes the title the owner’s, through a reload and a rebuild', async () => {
+  await withStore(start);
+  expect(await withStore(titleByOwner)).toBe(false);
+
+  await withStore(execute(rename('Ferry plans')));
+
+  expect(await withStore(titleByOwner)).toBe(true);
+  await withStore(Effect.flatMap(ThreadStore, (store) => store.rebuildProjections));
+  expect(await withStore(titleByOwner)).toBe(true);
+});
+
+test('the Agent’s rename ends the owner’s title, and a rename that records nothing keeps it', async () => {
+  await withStore(start);
+  await withStore(execute(rename('Ferry plans')));
+
+  expect(await withStore(execute(rename('Ferry plans', 't1', { source: 'agent' })))).toEqual([]);
+  expect(await withStore(titleByOwner)).toBe(true);
+
+  await withStore(execute(rename('Ferry timetable', 't1', { source: 'agent' })));
+  expect(await withStore(titleByOwner)).toBe(false);
+  await withStore(Effect.flatMap(ThreadStore, (store) => store.rebuildProjections));
+  expect(await withStore(titleByOwner)).toBe(false);
+});
+
+test('a rename that names the title it expects is rejected when the Thread shows another', async () => {
+  await withStore(start);
+  await withStore(execute(rename('Ferry plans')));
+
+  const stale = rename('Ferry timetable', 't1', { source: 'agent', expectedTitle: 'Hello?' });
+  expect(await withStore(rejected(stale))).toMatchObject({ rule: 'StaleTitle' });
+  expect((await withStore(view)).threads[0]?.title).toBe('Ferry plans');
+
+  const current = rename('Ferry timetable', 't1', {
+    source: 'agent',
+    expectedTitle: 'Ferry plans',
+  });
+  expect(await withStore(execute(current))).toHaveLength(1);
+});
+
 // ---- The migration
+
+test('an upgraded store has the owner’s choices a rebuild gives, reading version 1 events as their upgrades do', async () => {
+  // A store from before the owner's choices: the columns are missing and the
+  // migration has not run. Thread t1's owner rename and move are version 2;
+  // Thread t2's are rewritten to version 1, which reads as the Agent's rename
+  // and an earlier move.
+  await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* start;
+      yield* store.executeAll([
+        { _tag: 'CreateTopic', agentId: agent.name, topicId: 'fleet', name: 'Fleet' },
+        { _tag: 'OpenThread', threadId: 't2', agentName: agent.name },
+        ...['t1', 't2'].flatMap((threadId): ReadonlyArray<Command> => [
+          rename(`Ferry plans ${threadId}`, threadId),
+          {
+            _tag: 'MoveThread',
+            agentId: agent.name,
+            threadId,
+            from: null,
+            topicId: 'fleet',
+            source: 'owner',
+          },
+        ]),
+      ]);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`
+        UPDATE events SET version = 1, payload = json_remove(payload, '$.source')
+        WHERE stream_id = 'thread:t2' AND type IN ('ThreadRenamed', 'ThreadMoved')
+      `;
+      yield* sql`ALTER TABLE threads DROP COLUMN title_by_owner`;
+      yield* sql`ALTER TABLE thread_filing DROP COLUMN topic_by_owner`;
+      yield* sql`ALTER TABLE tool_calls DROP COLUMN owner_choice`;
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 14`;
+    }),
+  );
+
+  const [upgraded, rebuilt] = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const sql = yield* SqlClient.SqlClient;
+      const table = sql`
+        SELECT t.id, t.title_by_owner AS titleByOwner, f.topic_by_owner AS topicByOwner
+        FROM threads t LEFT JOIN thread_filing f ON f.thread_id = t.id ORDER BY t.id
+      `;
+      const before = yield* table;
+      yield* store.rebuildProjections;
+      return [before, yield* table] as const;
+    }),
+  );
+
+  expect(upgraded).toEqual([
+    { id: 't1', titleByOwner: 1, topicByOwner: 1 },
+    { id: 't2', titleByOwner: 0, topicByOwner: 0 },
+  ]);
+  expect(rebuilt).toEqual(upgraded);
+});
 
 test('an upgraded store has the title a rebuild gives', async () => {
   // A store from before given titles: its threads table has no title column

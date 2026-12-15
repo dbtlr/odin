@@ -1378,6 +1378,101 @@ test('filing uses the hosted Agent and a refused first Topic sends no model requ
   });
 }, 30_000);
 
+/** Posts one owner's filing edit to the Thread list's endpoint. */
+function fileEdit(body: unknown) {
+  return fetch(appUrl('/api/threads'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
+/** Starts a Thread with one finished chat Run, as the owner's first message does. */
+async function startThread(threadId: string, text: string) {
+  const response = await postChat({
+    threadId,
+    runId: threadId + '-run',
+    messages: [{ role: 'user', content: text }],
+  });
+  expect(response.status).toBe(200);
+  await response.text();
+}
+
+const titleOf = async (threadId: string) =>
+  Schema.decodeUnknownSync(
+    Schema.Struct({
+      threads: Schema.Array(Schema.Struct({ threadId: Schema.String, title: Schema.String })),
+    }),
+  )(await (await fetch(appUrl('/api/threads?threadId=' + threadId))).json()).threads.find(
+    (row) => row.threadId === threadId,
+  )?.title;
+
+test('renameThread records the owner’s rename, and the Thread shows the title after a reload', async () => {
+  const threadId = 'owner-rename';
+  await startThread(threadId, 'Restart valhalla Saturday');
+
+  const response = await fileEdit({ action: 'renameThread', threadId, title: '  Fleet plan  ' });
+
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({});
+  expect(await titleOf(threadId)).toBe('Fleet plan');
+  const log = await readStore(Effect.flatMap(ThreadStore, (store) => store.events));
+  expect(
+    log.flatMap(({ event }) =>
+      event._tag === 'ThreadRenamed' && event.threadId === threadId ? [event] : [],
+    ),
+  ).toEqual([
+    {
+      _tag: 'ThreadRenamed',
+      threadId,
+      principal: { kind: 'owner' },
+      title: 'Fleet plan',
+      source: 'owner',
+    },
+  ]);
+}, 30_000);
+
+test('renameThread refuses a blank or over-long title with 409 and its sentence, and keeps the title', async () => {
+  const threadId = 'owner-rename-refused';
+  await startThread(threadId, 'Disk alerts on midgard');
+
+  for (const title of ['   ', 'x'.repeat(81), 'Two\nlines']) {
+    const response = await fileEdit({ action: 'renameThread', threadId, title });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      error: 'Choose a single-line title of 1 to 80 characters.',
+    });
+  }
+  expect(await titleOf(threadId)).toBe('Disk alerts on midgard');
+}, 30_000);
+
+test('renameThread refuses another Agent’s Thread and a request with no title', async () => {
+  await readStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({
+        _tag: 'ConfigureAgent',
+        agent: {
+          name: 'Other',
+          instructions,
+          model: {
+            provider: 'openai-compatible',
+            baseURL: 'http://127.0.0.1:1/v1',
+            model: 'test-model',
+            apiKeyEnv: 'ODIN_TEST_MODEL_KEY',
+          },
+        },
+      });
+      yield* store.execute({ _tag: 'OpenThread', threadId: 'foreign', agentName: 'Other' });
+    }),
+  );
+
+  const foreign = await fileEdit({ action: 'renameThread', threadId: 'foreign', title: 'Mine' });
+  expect(foreign.status).toBe(409);
+  expect(await foreign.json()).toEqual({ error: 'This Thread is unavailable.' });
+  expect((await fileEdit({ action: 'renameThread', threadId: 'foreign' })).status).toBe(400);
+});
+
 test('settling a Thread keeps its place, waits for a running reply, and a chat message returns it', async () => {
   const threadId = 'settling';
   const url = appUrl('/api/threads?threadId=' + threadId);
@@ -1956,7 +2051,7 @@ test('asked to file and rename the current Thread, the Agent does it, and the Th
     .map(({ content }) => String(content));
   expect(results).toEqual([
     '{"topic":"Fleet"}',
-    `{"threadId":"${threadId}","topic":"Fleet","moved":true}`,
+    `{"threadId":"${threadId}","title":"File this under Fleet and call it Fleet restart.","topic":"Fleet","moved":true}`,
     '{"title":"Fleet restart","renamed":true}',
   ]);
   const view = await listed();
@@ -1981,7 +2076,17 @@ test('asked to file and rename the current Thread, the Agent does it, and the Th
       tableId: defaultPolicy.id,
     })),
   );
-  expect(log.flatMap(({ event }) => (event._tag === 'ThreadRenamed' ? [event] : []))).toEqual([
-    { _tag: 'ThreadRenamed', threadId, principal: { kind: 'owner' }, title: 'Fleet restart' },
+  expect(
+    log.flatMap(({ event }) =>
+      event._tag === 'ThreadRenamed' && event.threadId === threadId ? [event] : [],
+    ),
+  ).toEqual([
+    {
+      _tag: 'ThreadRenamed',
+      threadId,
+      principal: { kind: 'owner' },
+      title: 'Fleet restart',
+      source: 'agent',
+    },
   ]);
 }, 30_000);

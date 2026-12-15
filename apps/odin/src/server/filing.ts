@@ -28,6 +28,7 @@ function commandFor(edit: FilingEdit, agentId: string): Command {
         threadId: edit.threadId,
         from: edit.from,
         topicId: edit.topicId,
+        source: 'owner',
       };
     case 'pin':
       return { _tag: 'SetThreadPin', agentId, threadId: edit.threadId, pinned: edit.pinned };
@@ -39,6 +40,15 @@ function commandFor(edit: FilingEdit, agentId: string): Command {
         agentId,
         threadId: edit.threadId,
         autoSettledSequence: edit.autoSettledSequence,
+      };
+    case 'renameThread':
+      return {
+        _tag: 'RenameThread',
+        agentId,
+        threadId: edit.threadId,
+        principal: { kind: 'owner' },
+        title: edit.title,
+        source: 'owner',
       };
   }
 }

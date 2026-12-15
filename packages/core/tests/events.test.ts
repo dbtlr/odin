@@ -34,6 +34,13 @@ const storedSamples: ReadonlyArray<{
     type: 'ThreadMoved',
     version: 1,
     payload: '{"_tag":"ThreadMoved","threadId":"t1","topicId":null}',
+    // The log cannot tell whose move a version 1 event was.
+    decoded: { _tag: 'ThreadMoved', threadId: 't1', topicId: null, source: 'earlier' },
+  },
+  {
+    type: 'ThreadMoved',
+    version: 2,
+    payload: '{"_tag":"ThreadMoved","threadId":"t1","topicId":"fleet","source":"owner"}',
   },
   {
     type: 'ThreadPinSet',
@@ -60,6 +67,20 @@ const storedSamples: ReadonlyArray<{
     version: 1,
     payload:
       '{"_tag":"ThreadRenamed","threadId":"t1","principal":{"kind":"owner"},"title":"Ferry plans"}',
+    // Only the Agent's Run renamed a Thread before version 2.
+    decoded: {
+      _tag: 'ThreadRenamed',
+      threadId: 't1',
+      principal: { kind: 'owner' },
+      title: 'Ferry plans',
+      source: 'agent',
+    },
+  },
+  {
+    type: 'ThreadRenamed',
+    version: 2,
+    payload:
+      '{"_tag":"ThreadRenamed","threadId":"t1","principal":{"kind":"owner"},"title":"Ferry plans","source":"owner"}',
   },
   {
     type: 'AgentSectionSaved',
@@ -169,6 +190,25 @@ const storedSamples: ReadonlyArray<{
     version: 1,
     payload:
       '{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-1","toolClass":"consequential","principal":{"kind":"owner"},"outcome":"ask","rule":{"source":"default","row":"owner-consequential"},"tableId":"p1","raisedForUnreadableRule":true}',
+    // No tool had a check of the owner's choices before version 2.
+    decoded: {
+      ...JSON.parse(
+        '{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-1","toolClass":"consequential","principal":{"kind":"owner"},"outcome":"ask","rule":{"source":"default","row":"owner-consequential"},"tableId":"p1","raisedForUnreadableRule":true}',
+      ),
+      ownerChoice: null,
+    },
+  },
+  {
+    type: 'ToolCallDecided',
+    version: 2,
+    payload:
+      '{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-1","toolClass":"reversible-scoped","principal":{"kind":"owner"},"outcome":"ask","rule":{"source":"default","row":"owner-reversible-scoped"},"tableId":"p1","raisedForUnreadableRule":false,"ownerChoice":{"choice":"topic","value":null,"byOwner":true,"raised":true}}',
+  },
+  {
+    type: 'ToolCallDecided',
+    version: 2,
+    payload:
+      '{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-2","toolClass":"reversible-scoped","principal":{"kind":"owner"},"outcome":"allow","rule":{"source":"default","row":"owner-reversible-scoped"},"tableId":"p1","raisedForUnreadableRule":false,"ownerChoice":null}',
   },
   {
     type: 'PolicyTableRecorded',
@@ -206,6 +246,12 @@ const storedSamples: ReadonlyArray<{
     version: 1,
     payload:
       '{"_tag":"ApprovalRequested","threadId":"t1","runId":"r1","approvalId":"a2","toolCallId":"call-2","toolName":"send_note","text":{"request":"Send the note “bye”?","approve":"Send it","deny":"Don’t send it"},"why":{"source":"judge","reason":"The note names a stranger."}}',
+  },
+  {
+    type: 'ApprovalRequested',
+    version: 2,
+    payload:
+      '{"_tag":"ApprovalRequested","threadId":"t1","runId":"r1","approvalId":"a3","toolCallId":"call-3","toolName":"rename_thread","text":{"request":"Rename this Thread to “Fleet restart plan”? You titled it “Restart valhalla Saturday”.","approve":"Rename it","deny":"Keep the title"},"why":{"source":"owner-choice","choice":"title"}}',
   },
   {
     type: 'RunWaiting',
@@ -278,6 +324,37 @@ test('a tool call ended at version 1 cannot have been refused', () => {
   );
 
   expect(Exit.isFailure(exit)).toBe(true);
+});
+
+test('an Approval requested at version 1 cannot have asked for the owner’s choice', () => {
+  const exit = Effect.runSyncExit(
+    decodeStoredEvent({
+      sequence: 5,
+      type: 'ApprovalRequested',
+      version: 1,
+      payload:
+        '{"_tag":"ApprovalRequested","threadId":"t1","runId":"r1","approvalId":"a3","toolCallId":"call-3","toolName":"rename_thread","text":{"request":"Rename?","approve":"Rename it","deny":"Keep the title"},"why":{"source":"owner-choice","choice":"title"}}',
+    }),
+  );
+
+  expect(Exit.isFailure(exit)).toBe(true);
+});
+
+test('a move and a rename are written at version 2 with their source', () => {
+  const moved = { _tag: 'ThreadMoved', threadId: 't1', topicId: null, source: 'agent' } as const;
+  const renamed = {
+    _tag: 'ThreadRenamed',
+    threadId: 't1',
+    principal: { kind: 'owner' },
+    title: 'Ferry plans',
+    source: 'owner',
+  } as const;
+
+  for (const event of [moved, renamed]) {
+    const stored = encodeEventPayload(event);
+    expect(stored.version).toBe(2);
+    expect(Effect.runSync(decodeStoredEvent({ sequence: 1, ...stored }))).toEqual(event);
+  }
 });
 
 test('refuses a version it has no decoder for', () => {

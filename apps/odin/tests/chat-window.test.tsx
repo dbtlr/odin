@@ -315,3 +315,142 @@ test('leaving an empty Topic draft restores Unfiled but switching with text keep
   expect(screen.getByRole('button', { name: 'Topic for new Thread: Fleet' })).toBeTruthy();
   expect(screen.getByRole<HTMLTextAreaElement>('textbox').value).toBe('Backups');
 });
+
+/** Serves the snapshot, answering each filing POST with `answer` and keeping its body. */
+function serveEdits(answer: () => Response = () => Response.json({})) {
+  const edits: Array<unknown> = [];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    if (init?.method === 'POST') {
+      edits.push(JSON.parse(String(init.body)));
+      return answer();
+    }
+    return snapshot();
+  });
+  return edits;
+}
+async function openRenameThread() {
+  const user = await openChat();
+  await user.click(await screen.findByRole('button', { name: 'Thread menu' }));
+  await user.click(
+    within(await screen.findByRole('dialog')).getByRole('button', { name: 'Rename Thread' }),
+  );
+  const field = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Thread title' });
+  return { user, field };
+}
+
+test('Rename Thread opens its editor in the menu with the title focused and selected', async () => {
+  serveEdits();
+  const { field } = await openRenameThread();
+  expect(within(screen.getByRole('dialog')).getByText('Rename Thread')).toBeTruthy();
+  expect(field.value).toBe('First question');
+  await waitFor(() => expect(document.activeElement).toBe(field));
+  expect([field.selectionStart, field.selectionEnd]).toEqual([0, 'First question'.length]);
+});
+
+test('Enter saves the title and returns to the menu, titled with it and focused on Rename Thread', async () => {
+  const edits = serveEdits();
+  const { user, field } = await openRenameThread();
+  await user.clear(field);
+  await user.type(field, '  Fleet plan {Enter}');
+  await waitFor(() =>
+    expect(edits).toEqual([{ action: 'renameThread', threadId: 'one', title: 'Fleet plan' }]),
+  );
+  const menu = screen.getByRole('dialog');
+  await waitFor(() =>
+    expect(document.activeElement).toBe(
+      within(menu).getByRole('button', { name: 'Rename Thread' }),
+    ),
+  );
+  expect(within(menu).getByText('Fleet plan')).toBeTruthy();
+});
+
+test('Save title is off while the title is blank, and Discard returns to the menu without saving', async () => {
+  const edits = serveEdits();
+  const { user, field } = await openRenameThread();
+  await user.clear(field);
+  await user.type(field, '   ');
+  expect(screen.getByRole('button', { name: 'Save title' }).hasAttribute('disabled')).toBe(true);
+  await user.click(screen.getByRole('button', { name: 'Discard' }));
+  const rename = await within(screen.getByRole('dialog')).findByRole('button', {
+    name: 'Rename Thread',
+  });
+  await waitFor(() => expect(document.activeElement).toBe(rename));
+  expect(edits).toEqual([]);
+});
+
+test('an unchanged title returns to the menu and records nothing', async () => {
+  const edits = serveEdits();
+  const { user } = await openRenameThread();
+  await user.keyboard('{Enter}');
+  await within(screen.getByRole('dialog')).findByRole('button', { name: 'Rename Thread' });
+  expect(edits).toEqual([]);
+});
+
+test('a pasted line break becomes a space', async () => {
+  serveEdits();
+  const { user, field } = await openRenameThread();
+  await user.clear(field);
+  await user.paste('Fleet\r\nrestart\nplan');
+  expect(field.value).toBe('Fleet restart plan');
+});
+
+test('a refused rename keeps the edit and shows the server’s sentence', async () => {
+  const sentence = 'Choose a single-line title of 1 to 80 characters.';
+  serveEdits(() => Response.json({ error: sentence }, { status: 409 }));
+  const { user, field } = await openRenameThread();
+  await user.clear(field);
+  await user.type(field, 'Fleet plan');
+  await user.click(screen.getByRole('button', { name: 'Save title' }));
+  expect((await within(screen.getByRole('dialog')).findByRole('alert')).textContent).toContain(
+    sentence,
+  );
+  expect(field.value).toBe('Fleet plan');
+  expect(field.getAttribute('aria-invalid')).toBe('true');
+});
+
+test('the Thread shows an Approval its owner’s title raised, with the sentence that says so', async () => {
+  vi.stubGlobal('fetch', async () => {
+    const view = await snapshot().json();
+    const approval = {
+      id: 'a1',
+      toolCallId: 'c1',
+      toolName: 'rename_thread',
+      request: 'Rename this Thread to “Fleet”?',
+      approve: 'Rename it',
+      deny: 'Keep the title',
+      why: { source: 'owner-choice', choice: 'title' },
+      requestedAt: stamp,
+      afterReplies: 0,
+      state: 'waiting',
+    };
+    view.transcript = [
+      { ...latest, status: 'waiting', endedAt: undefined, approvals: [approval], replies: [] },
+    ];
+    return Response.json(view);
+  });
+  await openChat();
+  expect(
+    await screen.findByText('You titled it yourself, so Mira asks before renaming it.'),
+  ).toBeTruthy();
+});
+
+test('a reply’s details keep what a filing tool changed', async () => {
+  vi.stubGlobal('fetch', async () => {
+    const view = await snapshot().json();
+    view.transcript[0].toolCalls = [
+      {
+        id: 'c1',
+        name: 'rename_thread',
+        startedAt: stamp,
+        endedAt: stamp,
+        outcome: 'returned',
+        durationMs: 400,
+        change: 'Renamed this Thread to “Fleet”',
+      },
+    ];
+    return Response.json(view);
+  });
+  const user = await openChat();
+  await user.click(await screen.findByRole('button', { name: /Replied in/ }));
+  expect(await screen.findByText(/: Renamed this Thread to “Fleet”$/)).toBeTruthy();
+});

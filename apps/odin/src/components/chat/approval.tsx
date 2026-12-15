@@ -45,14 +45,20 @@ export function ApprovalGlyph() {
   );
 }
 
-/** The slip's detail line: why the call waits for the owner. */
-export function whyItAsked(why: ApprovalReason) {
-  if (why.source === 'judge') {
-    return why.reason;
+/** The slip's detail line: why the call waits for the owner. `name` is the Agent's. */
+export function whyItAsked(why: ApprovalReason, name: string) {
+  switch (why.source) {
+    case 'judge':
+      return why.reason;
+    case 'owner-choice':
+      return why.choice === 'title'
+        ? `You titled it yourself, so ${name} asks before renaming it.`
+        : `You filed it yourself, so ${name} asks before moving it.`;
+    case 'policy':
+      return why.raisedForUnreadableRule
+        ? 'A Policy rule the server can’t read asks you before this tool runs.'
+        : 'Your Policy asks you before this tool runs.';
   }
-  return why.raisedForUnreadableRule
-    ? 'A Policy rule the server can’t read asks you before this tool runs.'
-    : 'Your Policy asks you before this tool runs.';
 }
 
 /** How the Run of an unanswered Approval ended, when the owner did not stop it. */
@@ -82,6 +88,8 @@ function foldSentence(approval: ExchangeApproval, ended?: EndedUnanswered): Reac
 
 interface SlipProps {
   readonly approval: ExchangeApproval;
+  /** The Agent's name, for the detail line. */
+  readonly name: string;
   readonly onAnswer: (answer: ApprovalAnswer) => Promise<void>;
   /** Wraps the heading line, so a popover or a sheet can make it its title. */
   readonly heading?: (line: ReactNode) => ReactNode;
@@ -92,7 +100,7 @@ interface SlipProps {
  * named for each action. Every piece of its text came from a tool or a model,
  * so all of it is set as plain text.
  */
-export function ApprovalSlip({ approval, onAnswer, heading }: SlipProps) {
+export function ApprovalSlip({ approval, name, onAnswer, heading }: SlipProps) {
   const id = useId();
   const [pending, setPending] = useState(false);
   const [refusal, setRefusal] = useState<string>();
@@ -126,7 +134,7 @@ export function ApprovalSlip({ approval, onAnswer, heading }: SlipProps) {
         {approval.request}
       </p>
       <p className="slip-detail" id={`${id}-detail`}>
-        {whyItAsked(approval.why)}
+        {whyItAsked(approval.why, name)}
       </p>
       <div className="slip-controls">
         <Button
@@ -153,10 +161,12 @@ export function ApprovalSlip({ approval, onAnswer, heading }: SlipProps) {
 /** A slip once answered or retired: one line that opens to what was asked. */
 export function ApprovalFold({
   approval,
+  name,
   trigger,
   ended,
 }: {
   readonly approval: ExchangeApproval;
+  readonly name: string;
   readonly trigger?: Ref<HTMLButtonElement>;
   readonly ended?: EndedUnanswered;
 }) {
@@ -169,7 +179,7 @@ export function ApprovalFold({
       </CollapsibleTrigger>
       <CollapsiblePanel className="details">
         <p className="slip-request">{approval.request}</p>
-        <p className="fold-detail">{whyItAsked(approval.why)}</p>
+        <p className="fold-detail">{whyItAsked(approval.why, name)}</p>
       </CollapsiblePanel>
     </Collapsible>
   );
@@ -181,10 +191,12 @@ export function ApprovalFold({
  */
 export function ApprovalEntry({
   approval,
+  name,
   answer,
   ended,
 }: {
   readonly approval: ExchangeApproval;
+  readonly name: string;
   readonly answer?: AnswerApproval;
   /** Set for a Run that failed or was cut off, so an unanswered fold says so. */
   readonly ended?: EndedUnanswered;
@@ -199,11 +211,12 @@ export function ApprovalEntry({
     }
   }, [open]);
   if (!open) {
-    return <ApprovalFold approval={approval} trigger={fold} ended={ended} />;
+    return <ApprovalFold approval={approval} name={name} trigger={fold} ended={ended} />;
   }
   return (
     <ApprovalSlip
       approval={approval}
+      name={name}
       onAnswer={async (given) => {
         await answer?.(approval.id, given);
         answered.current = true;
@@ -219,10 +232,13 @@ export function ApprovalEntry({
  */
 export function AnswerAction({
   row,
+  name,
   phone,
   answer,
 }: {
   readonly row: ThreadSummary;
+  /** The Agent's name, for the slip's detail line. */
+  readonly name: string;
   readonly phone: boolean;
   readonly answer: (
     row: ThreadSummary,
@@ -248,6 +264,7 @@ export function AnswerAction({
     showing && (
       <ApprovalSlip
         approval={showing}
+        name={name}
         heading={title}
         onAnswer={async (given) => {
           await answer(row, showing.id, given);

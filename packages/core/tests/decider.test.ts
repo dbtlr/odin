@@ -461,6 +461,7 @@ function requested(id: string, name = 'lookup'): ToolCallRecord {
     ended: false,
     approval: null,
     verdict: null,
+    ownerChoice: null,
   };
 }
 
@@ -780,6 +781,7 @@ describe('The Policy decides each tool call', () => {
         rule: { source: 'default', row: 'owner-consequential' },
         tableId: defaultPolicy.id,
         raisedForUnreadableRule: false,
+        ownerChoice: null,
       },
     ]);
   });
@@ -864,6 +866,18 @@ describe('Approvals', () => {
     expect(rejection(withToolCalls([asked('call-1')]), request)).toBe('ToolCallNotAsked');
     expect(events(withToolCalls([decided('call-1', 'ask')]), request)).toMatchObject([
       { _tag: 'ApprovalRequested', approvalId: 'a-call-1', toolName: 'lookup' },
+    ]);
+  });
+
+  test('asks for the owner’s choice only about a call its tool’s check raised to ask', () => {
+    const ownerChoice: Command = { ...request, why: { source: 'owner-choice', choice: 'title' } };
+    const read = { choice: 'title', value: 'Mine', byOwner: true } as const;
+    const policyAsked = { ...decided('call-1', 'ask'), ownerChoice: { ...read, raised: false } };
+    const raised = { ...decided('call-1', 'ask'), ownerChoice: { ...read, raised: true } };
+
+    expect(rejection(withToolCalls([policyAsked]), ownerChoice)).toBe('ToolCallNotAsked');
+    expect(events(withToolCalls([raised]), ownerChoice)).toMatchObject([
+      { _tag: 'ApprovalRequested', why: { source: 'owner-choice', choice: 'title' } },
     ]);
   });
 

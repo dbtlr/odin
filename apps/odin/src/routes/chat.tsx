@@ -223,7 +223,10 @@ function Chat() {
     }
     // Another client can return the Thread while Undo has focus. By this
     // effect the button is gone, so use the focus recorded before removal.
-    if (note && !noted?.settledAt && undoHasFocus.current) {
+    if (settledView || inSettings) {
+      // History navigation can unmount Undo without a blur event.
+      undoHasFocus.current = false;
+    } else if (note && !noted?.settledAt && undoHasFocus.current) {
       focusReturned.current = note.threadId;
       undoHasFocus.current = false;
     }
@@ -249,7 +252,7 @@ function Chat() {
       setNote(undefined);
       setUndoError(undefined);
     }
-  }, [note, noted, noteSettled, rows]);
+  }, [note, noted, noteSettled, rows, settledView, inSettings]);
   useEffect(() => {
     if (noteSettled && focusUndo.current) {
       focusUndo.current = false;

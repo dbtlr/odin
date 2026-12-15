@@ -484,3 +484,24 @@ test('when another client returns the Thread, focus moves from Undo to the retur
   const row = await screen.findByRole('link', { name: /First question/ });
   expect(document.activeElement).toBe(row);
 });
+
+test('Back to Settled forgets focus on Undo before another client returns the Thread', async () => {
+  const { state } = serve([...listed, ...settled]);
+  const { user, router } = await openChat({ url: '/chat?settled=true' });
+  await screen.findByRole('navigation', { name: 'Settled' });
+  await user.click(await screen.findByRole('link', { name: /^Threads/ }));
+  await screen.findByRole('navigation', { name: 'Threads' });
+  state.set('one', { ...listed[0], settledAt: local(14, 15, 0), autoSettledSequence: 41 });
+  window.dispatchEvent(new Event('focus'));
+  (await screen.findByRole('button', { name: 'Undo' })).focus();
+  router.history.back();
+  const view = await screen.findByRole('navigation', { name: 'Settled' });
+  await within(view).findByRole('link', { name: /First question/ });
+  const before = document.activeElement;
+  state.set('one', listed[0]);
+  window.dispatchEvent(new Event('focus'));
+  await waitFor(() =>
+    expect(within(view).queryByRole('link', { name: /First question/ })).toBeNull(),
+  );
+  expect(document.activeElement).toBe(before);
+});

@@ -69,6 +69,8 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 | `policy`             | object          | Optional. The [Policy](#the-policy)'s table: what each Principal may do with each tool.                        |
 | `notification`       | object          | Optional. Where Odin sends a [notification](#notifications) when an Approval waits for the owner.              |
 | `judge`              | object          | Optional. The [Judge](#the-judge)'s model and timeout.                                                         |
+| `connections`        | array           | Optional. The external MCP servers Odin can reach, as [Connections](#connections).                             |
+| `agent.connections`  | array of text   | Optional. The names of the [Connections](#connections) the Agent may use. With none, it uses none.             |
 
 A relative `store.file` resolves against the server's working directory, like `ODIN_CONFIG`. The server creates the file when it does not exist. SQLite also keeps `-wal` and `-shm` files beside it. Git ignores `odin.db` and those files. See [thread-store.md](thread-store.md) for what the store holds.
 
@@ -80,7 +82,9 @@ From then on, use the gear in the Thread list. Each section saves independently.
 
 Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup. See [ADR-0007](decisions/0007-agent-settings.md).
 
-The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `policy` and `notification` sections are the exceptions: a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), and a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)).
+The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `policy`, `notification` and `connections` sections are the exceptions: a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)), and a Connection it cannot read warns and is left out (see [Connections](#connections)).
+
+`connections` and `agent.connections` are server configuration, like `providers`: the server reads them on every boot, and editing them takes effect at the next restart. They are not a section of the Agent's saved settings.
 
 ## The Policy
 
@@ -173,6 +177,84 @@ The Judge reads each call the Policy marks `review`, unless the tool's own check
 With no `model`, the Judge calls the Agent's own model: the provider and model saved in **Settings → Model**. A selection names its model in this file and is not changed from Settings. A `provider` that names no configured provider fails the file, and the error names the provider and lists the configured ones. The Judge's key is read from the `apiKeyEnv` of its provider when it is called; a key that is not set does not stop a Run, but each reviewed call then asks the owner, with a reason that says the Judge could not be read. A small, fast model suits the Judge: it answers one short JSON object.
 
 `pnpm --filter @odin/core eval:judge` runs the Judge's example calls against the model this section selects, or else against `agent.model`, and prints each verdict with its reason. Set `ODIN_CONFIG` to the file it should read.
+
+## Connections
+
+A Connection is an external MCP server whose tools the Agent may call. The optional top-level `connections` array defines each one, and `agent.connections` names the ones the Agent may use. The Agent is offered the tools of the Connections it names, and only those: a Connection it does not name is never started, and the Agent can neither see nor call its tools.
+
+For example, beside the `agent` fields shown in [The file](#the-file):
+
+```json
+{
+  "agent": {
+    "name": "Odin",
+    "connections": ["mimir", "tracker"]
+  },
+  "connections": [
+    {
+      "name": "mimir",
+      "stdio": { "command": "mimir", "args": ["mcp"], "env": ["MIMIR_HOME"] },
+      "tools": { "list": "read", "get": "read", "create_task": "reversible-scoped" }
+    },
+    {
+      "name": "tracker",
+      "http": {
+        "url": "https://tracker.example/mcp",
+        "headers": { "Authorization": "TRACKER_MCP_AUTHORIZATION" }
+      }
+    }
+  ]
+}
+```
+
+| Field   | Value                                                                                                                                                                                         |
+| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`  | Required. Lowercase letters, digits and hyphens, starting with a letter, at most 24 characters. Distinct across the array. It prefixes the Connection's tool names and names it in Approvals. |
+| `stdio` | A server that Odin starts as a child process and talks to over its standard input and output. See below.                                                                                      |
+| `http`  | A server that Odin reaches over Streamable HTTP. See below.                                                                                                                                   |
+| `tools` | Optional. The [Tool class](#the-table) of each of the server's tools, by the name the server gives it: `read`, `reversible-scoped` or `consequential`.                                        |
+
+A Connection has exactly one of `stdio` and `http`.
+
+**`stdio`.** `command` is the program, found on the `PATH` the child receives when it is not a path. `args` is an optional list of its arguments, and `cwd` an optional working directory, which resolves against the server's working directory. The child does not inherit the server's environment, so the model keys and every other secret in it stay with the server. It receives `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM` and `USER` from the server's environment, and each variable named in the optional `env` list, with the server's value. What the child writes to its standard error goes to the server's.
+
+**`http`.** `url` is the server's MCP endpoint, an http or https URL. `headers` is an optional object from a header's name to the name of the environment variable that holds its value, so a token never sits in the file. For a bearer token, set the variable to the whole header value, such as `Bearer abc123`. Each variable is read when Odin connects.
+
+Every value in `env` and `headers` is a variable name: letters, digits and underscores, not starting with a digit, as for `apiKeyEnv`.
+
+### The tools the Agent sees
+
+The Agent sees each tool of a Connection as the Connection's name, an underscore and the server's name for the tool: the server `mimir`'s tool `create_task` is `mimir_create_task`. That full name is the one a [Policy rule](#the-table)'s `tool` names. The model is offered the server's description and input schema as the server lists them.
+
+A tool is left out, with a warning that names it, when its full name is not 1 to 64 letters, digits, underscores or hyphens, or when another tool, one Odin defines included, already has that name.
+
+**Tool class.** A tool's Tool class comes from the Connection's `tools` object and from nothing else. What a server says about its own tools, such as a read-only hint, is ignored, because the server is not trusted to say how risky its tools are ([ADR-0003](decisions/0003-policy-decides-permissions.md)). A tool that `tools` does not name is `consequential`. So with the default rows, the owner's call to an unclassified tool goes to the Judge, and any other Principal's call asks. Classify the tools you trust as `read` or `reversible-scoped` to let them run unasked.
+
+**The Judge.** The Judge is sent a Connection tool's full name and its Tool class, and no description, because the server wrote the description ([thread-store.md](thread-store.md#the-judge)).
+
+**Approvals.** Odin writes a Connection tool's Approval, since the server cannot be trusted to: the request names the Connection, the tool and each argument, as in “Let mimir run create_task with title “Plan the week”, parent “ODIN-17”?”, with the buttons “Run it” and “Don’t run it”. An argument shows its name and its value: text as it is, any other value as compact JSON, each cleaned and cut to 120 characters as every argument a model chose is. A call shows at most six arguments, then the number of the rest, as in “and 2 more arguments”. A call with no arguments reads “with no arguments”.
+
+**Results.** The model is sent the text of the result the server returns, its text parts joined by blank lines. A result with no text part and structured content is sent as that structured content's JSON. An image, audio or embedded resource part is named in place of its contents, such as `[image: image/png]`. A result longer than 100,000 characters is cut there, with a line that says how much was left out. A result the server marks as an error is recorded as a failed call, with its text as the reason the model reads. A server that asks for the owner's input during a call is declined.
+
+### Starting and failing
+
+Odin starts a Connection the first time a Run of the Agent needs its tools, and keeps it open for later Runs. Each time a Run starts or continues, Odin gathers the tools of each Connection the Agent names, and the Run offers that set for every Model call until it ends or waits. A Run's [Context](thread-store.md#model-calls-and-contexts) records the tools it offered.
+
+A Connection that cannot be read, cannot start, needs a variable that is not set or is empty, or does not answer within 10 seconds is left out of that Run, with a warning in the server's log that names it and says why. The Agent's other tools still work. Odin tries the Connection again when the next Run starts or continues. A Connection that closes, such as a child process that exits, is started again the same way.
+
+A call to a Connection that has closed fails, with a reason the model can read. A call that does not return within 60 seconds fails the same way. A stop interrupts a running call, as it does any tool. A restart that cuts off a call follows the rules for every tool ([thread-store.md](thread-store.md#the-tool-loop)): a `read` runs again, and any other call is recorded as cut off and never runs twice.
+
+### A Connection the server cannot read
+
+A `connections` value that is not an array is unreadable as a whole, and the Agent gets no Connections. An entry is unreadable when it is not an object, has a field this reference does not list, has a `name` that breaks the rule above or repeats an earlier one, has neither or both of `stdio` and `http`, or has a field of the wrong type. A `tools` entry whose value is not a Tool class leaves that tool `consequential`. A name in `agent.connections` that no readable Connection has is ignored.
+
+None of these fails the file. The server logs a warning for each when it opens the Thread store, naming the entry by its `name` or by its place in the array, counted from 1, and saying what is wrong, for example:
+
+```text
+Connection 2 cannot be read: it has both stdio and http. Name one. The Agent runs without it until it is fixed.
+```
+
+Fix the file and restart the server to bring the Connection back.
 
 ## Chat themes
 
@@ -300,6 +382,6 @@ A request that cannot read the configuration fails, and its error says what to f
 - **The file is not valid JSON, or a field is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
 - **The Judge's selection names a provider that is not configured.** The error names the path, the provider and the configured providers.
 
-An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes.
+An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes. Nor does a Connection that cannot be read or started: it logs a warning, and the Agent runs without its tools, as [Connections](#connections) describes.
 
 A Run also does not start when the key variable is not set or is empty, and the error names the variable. The file has already been read successfully by then, so fixing this one takes a restart: set the variable in the server's environment, or change `apiKeyEnv` in the file, then restart the server.

@@ -83,11 +83,12 @@ export interface OdinTool {
    * and prepares the call, or fails with why the arguments do not fit.
    * `recorded` is what the tool's check read when the call was decided: the
    * call runs against it and its Approval names it. None when the check did
-   * not run.
+   * not run. `approved` is true for a call the owner approved.
    */
   readonly prepare: (
     argumentsText: string,
     recorded?: OwnerChoiceCheck | null,
+    approved?: boolean,
   ) => Effect.Effect<PreparedCall, ToolError>;
   /**
    * The tool's check of the owner's choice (ADR-0003), run when the call is
@@ -104,14 +105,19 @@ export interface OdinTool {
  * from the arguments and what the tool reads to name what it acts on. A tool
  * may carry a `check` of the owner's choice, deterministic code that reads
  * the store when the call is decided and can only raise the call to an ask;
- * `run` and `approval` then receive what it read as `recorded`.
+ * `run` and `approval` then receive what it read as `recorded`, and `run`
+ * whether the owner approved the call.
  */
 export function defineTool<I, E>(tool: {
   readonly name: string;
   readonly description: string;
   readonly toolClass: ToolClass;
   readonly input: Schema.Codec<I, E>;
-  readonly run: (input: I, recorded: OwnerChoiceCheck | null) => Effect.Effect<unknown, ToolError>;
+  readonly run: (
+    input: I,
+    recorded: OwnerChoiceCheck | null,
+    approved: boolean,
+  ) => Effect.Effect<unknown, ToolError>;
   readonly approval: (
     input: I,
     recorded: OwnerChoiceCheck | null,
@@ -134,12 +140,15 @@ export function defineTool<I, E>(tool: {
     description: tool.description,
     toolClass: tool.toolClass,
     input: tool.input,
-    prepare: (argumentsText, recorded = null) =>
+    prepare: (argumentsText, recorded = null, approved = false) =>
       Effect.flatMap(decodeArguments(argumentsText), (input) => {
         const approval = tool.approval(input, recorded);
         return Effect.map(
           Effect.isEffect(approval) ? approval : Effect.succeed(approval),
-          (text): PreparedCall => ({ run: tool.run(input, recorded), approval: text }),
+          (text): PreparedCall => ({
+            run: tool.run(input, recorded, approved),
+            approval: text,
+          }),
         );
       }),
     check: (argumentsText) =>

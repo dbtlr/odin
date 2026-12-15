@@ -474,7 +474,7 @@ const lineBreak = /[\r\n\v\f\u0085\p{Zl}\p{Zp}]/u;
  * with something to see in it: the rule for a Topic's name and for a Thread's
  * given title.
  */
-function isSingleLineName(name: string): boolean {
+export function isSingleLineName(name: string): boolean {
   return (
     Array.from(name).length <= 80 &&
     !lineBreak.test(name) &&

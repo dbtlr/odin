@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Effect, Option, Schema } from 'effect';
 import { approvalArgument, defineTool, ToolError } from '../tools.ts';
 import type { ApprovalText } from '../tools.ts';
+import { isSingleLineName } from '../thread-store/decider.ts';
 import type { CommandRejected } from '../thread-store/decider.ts';
 import type { OwnerChoiceCheck } from '../thread-store/events.ts';
 import type { StoreError, ThreadFiling, ThreadStore } from '../thread-store/store.ts';
@@ -14,7 +15,9 @@ import type { StoreError, ThreadFiling, ThreadStore } from '../thread-store/stor
 // failure whose text is the refusal's sentence. `move_thread` and
 // `rename_thread` check the owner's choices: a change to a title or a Topic the
 // owner chose asks the owner first, and the call runs against the value its
-// decision recorded, so an approved call never overwrites a newer choice.
+// decision recorded, so an approved call never overwrites a newer choice. A
+// call the owner did not approve never changes a choice that is the owner's
+// when it runs.
 
 /** What the filing tools read from the Thread store and ask it to do. */
 export type FilingStore = Pick<
@@ -89,6 +92,22 @@ function destinationOf(
   return Option.fromNullishOr(topics.find((topic) => topic.name.toLowerCase() === wanted));
 }
 
+/** What the check of `move_thread` reads of the Thread `filing` for a move to `topic`. */
+function topicCheck(filing: ThreadFiling, topic: string): OwnerChoiceCheck {
+  const { topicId, topicByOwner, topics } = filing;
+  return {
+    choice: 'topic',
+    value: topicId,
+    byOwner: topicByOwner,
+    raised:
+      topicByOwner &&
+      Option.match(destinationOf(topic, topics), {
+        onNone: () => false,
+        onSome: (destination) => destination.id !== topicId,
+      }),
+  };
+}
+
 /** How much of another Thread's id a move Approval shows: enough to match against its address. */
 const shownIdCharacters = 8;
 
@@ -124,26 +143,22 @@ function moveThread(store: FilingStore, agentName: string, ownThreadId: string) 
     // the owner filed to any other Topic the Agent has.
     check: ({ threadId, topic }) =>
       Effect.map(read(threadId), (found) =>
-        Option.match(found, {
-          onNone: () => null,
-          onSome: ({ topicId, topicByOwner, topics }): OwnerChoiceCheck => ({
-            choice: 'topic',
-            value: topicId,
-            byOwner: topicByOwner,
-            raised:
-              topicByOwner &&
-              Option.match(destinationOf(topic, topics), {
-                onNone: () => false,
-                onSome: (destination) => destination.id !== topicId,
-              }),
-          }),
-        }),
+        Option.getOrNull(Option.map(found, (filing) => topicCheck(filing, topic))),
       ),
-    run: ({ threadId, topic }, recorded) =>
+    // A Topic other than the one the decision recorded, or a move the owner
+    // did not approve that the check would raise now, fails before the
+    // destination is looked up.
+    run: ({ threadId, topic }, recorded, approved) =>
       Effect.gen(function* () {
         const filing = Option.getOrUndefined(yield* read(threadId));
         if (filing === undefined) {
           return yield* threadUnavailable();
+        }
+        if (
+          (recorded?.choice === 'topic' && recorded.value !== filing.topicId) ||
+          (!approved && topicCheck(filing, topic).raised)
+        ) {
+          return yield* new ToolError({ message: changedWhileWaiting.topic });
         }
         const destination = destinationOf(topic, filing.topics);
         if (Option.isNone(destination)) {
@@ -196,6 +211,20 @@ function moveThread(store: FilingStore, agentName: string, ownThreadId: string) 
   });
 }
 
+/**
+ * What the check of `rename_thread` reads of the Thread `filing`: it raises a
+ * rename of a title the owner gave to any other title the store would accept.
+ */
+function titleCheck(filing: ThreadFiling, title: string): OwnerChoiceCheck {
+  const wanted = title.trim();
+  return {
+    choice: 'title',
+    value: filing.title,
+    byOwner: filing.titleByOwner,
+    raised: filing.titleByOwner && isSingleLineName(wanted) && wanted !== filing.title,
+  };
+}
+
 function renameThread({
   store,
   agentName,
@@ -216,22 +245,17 @@ function renameThread({
       'read_thread and list_threads show which (ownerTitled).',
     toolClass: 'reversible-scoped',
     input: Schema.Struct({ title: Schema.String.annotate({ description: 'The new title.' }) }),
-    // The check reads the title the Run's Thread shows, and raises a rename
-    // of a title the owner gave to any other title.
     check: ({ title }) =>
       Effect.map(store.threadFiling({ agentName, threadId }), (found) =>
-        Option.match(found, {
-          onNone: () => null,
-          onSome: ({ title: shown, titleByOwner }): OwnerChoiceCheck => ({
-            choice: 'title',
-            value: shown,
-            byOwner: titleByOwner,
-            raised: titleByOwner && title.trim() !== shown,
-          }),
-        }),
+        Option.getOrNull(Option.map(found, (filing) => titleCheck(filing, title))),
       ),
-    run: ({ title }, recorded) =>
+    // A rename the owner did not approve that the check would raise now fails.
+    run: ({ title }, recorded, approved) =>
       Effect.gen(function* () {
+        const found = yield* store.threadFiling({ agentName, threadId });
+        if (!approved && Option.exists(found, (filing) => titleCheck(filing, title).raised)) {
+          return yield* new ToolError({ message: changedWhileWaiting.title });
+        }
         const principal = yield* store.runPrincipal(runId);
         if (Option.isNone(principal)) {
           return yield* new ToolError({

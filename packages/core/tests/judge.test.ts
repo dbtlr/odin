@@ -5,6 +5,7 @@ import { SqlClient } from 'effect/sql';
 import { describe, expect, test } from 'vite-plus/test';
 import { textContentType } from '../src/attachments.ts';
 import type { OdinConfig } from '../src/agent-config.ts';
+import { changedWhileWaiting, filingTools } from '../src/filing-tools/index.ts';
 import { configuredJudge, judgeCouldNotRead, judgeInstructions } from '../src/judge.ts';
 import type { Judge } from '../src/judge.ts';
 import { defaultPolicy, policyInForce, readPolicy } from '../src/policy.ts';
@@ -933,4 +934,122 @@ test('a reviewed call that its tool’s check raised to an ask asks the owner wi
   expect(result.log.find(({ _tag }) => _tag === 'ApprovalRequested')).toMatchObject({
     why: { source: 'owner-choice', choice: 'topic' },
   });
+});
+
+// ---- The owner's choices while the Judge reviews (docs/thread-store.md, "The owner's choices")
+
+/** A Judge that answers run once `proceed` completes, after completing `asked`. */
+function heldJudge() {
+  const asked = Effect.runSync(Deferred.make<void>());
+  const proceed = Effect.runSync(Deferred.make<void>());
+  const standing = standInJudge([answer('run', 'Fine.')]).judge;
+  const judge: Judge = {
+    ...standing,
+    chunks: (call) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          yield* Deferred.succeed(asked, undefined);
+          yield* Deferred.await(proceed);
+          return standing.chunks(call);
+        }),
+      ),
+  };
+  return { judge, asked, proceed };
+}
+
+/** Runs one reviewed filing call to its end, doing `meanwhile` while the Judge reviews it. */
+const reviewFiling = (
+  call: { readonly name: string; readonly arguments: string },
+  meanwhile: Effect.Effect<unknown, unknown, ThreadStore>,
+) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const { judge, asked, proceed } = heldJudge();
+    const running = yield* runLoop({
+      responses: [{ toolCalls: [{ id: 'call-1', ...call }] }, { text: 'Done.' }],
+      tools: toolRegistry(filingTools({ store, agentName: 'Odin', threadId: 't1', runId: 'r1' })),
+      judge,
+      policy: policyOf({ rules: [{ tool: call.name, outcome: 'review' }] }),
+    }).pipe(Effect.forkChild);
+    yield* Deferred.await(asked);
+    yield* meanwhile;
+    yield* Deferred.succeed(proceed, undefined);
+    yield* Fiber.join(running);
+    const ended = (yield* log).find((event) => event._tag === 'ToolCallEnded');
+    return {
+      ended: ended?._tag === 'ToolCallEnded' && { outcome: ended.outcome, content: ended.content },
+      filing: Option.getOrThrow(yield* store.threadFiling({ agentName: 'Odin', threadId: 't1' })),
+    };
+  });
+
+test.each([
+  ['the named Topic did not exist when the call was decided', 'Source'],
+  ['the named Topic was the Thread’s own when the call was decided', 'Wanted'],
+])(
+  'a move the Judge let run fails when the Topic it would change became the owner’s: %s',
+  async (_case, sourceName) => {
+    const result = await withStore(
+      Effect.gen(function* () {
+        yield* openTurn();
+        const store = yield* ThreadStore;
+        yield* store.executeAll([
+          { _tag: 'CreateTopic', agentId: 'Odin', topicId: 'source', name: sourceName },
+          {
+            _tag: 'MoveThread',
+            agentId: 'Odin',
+            threadId: 't1',
+            from: null,
+            topicId: 'source',
+            source: 'owner',
+          },
+        ]);
+        return yield* reviewFiling(
+          { name: 'move_thread', arguments: JSON.stringify({ threadId: 't1', topic: 'Wanted' }) },
+          Effect.gen(function* () {
+            const { topics } = Option.getOrThrow(
+              yield* store.threadFiling({ agentName: 'Odin', threadId: 't1' }),
+            );
+            yield* store.executeAll([
+              {
+                _tag: 'RenameTopic',
+                agentId: 'Odin',
+                topicId: 'source',
+                name: 'Renamed source',
+                revision: topics[0].revision,
+              },
+              { _tag: 'CreateTopic', agentId: 'Odin', topicId: 'new', name: 'Wanted' },
+            ]);
+          }),
+        );
+      }),
+    );
+
+    expect(result.ended).toEqual({ outcome: 'failed', content: changedWhileWaiting.topic });
+    expect(result.filing).toMatchObject({ topicId: 'source', topicByOwner: true });
+  },
+);
+
+test('a rename the Judge let run fails when the owner made the same title theirs during the review', async () => {
+  const result = await withStore(
+    Effect.gen(function* () {
+      yield* openTurn('Initial title');
+      const store = yield* ThreadStore;
+      const ownerRename = (title: string) =>
+        store.execute({
+          _tag: 'RenameThread',
+          agentId: 'Odin',
+          threadId: 't1',
+          principal: owner,
+          title,
+          source: 'owner',
+        });
+      return yield* reviewFiling(
+        { name: 'rename_thread', arguments: JSON.stringify({ title: 'Agent replacement' }) },
+        Effect.andThen(ownerRename('Owner interim title'), ownerRename('Initial title')),
+      );
+    }),
+  );
+
+  expect(result.ended).toEqual({ outcome: 'failed', content: changedWhileWaiting.title });
+  expect(result.filing).toMatchObject({ title: 'Initial title', titleByOwner: true });
 });

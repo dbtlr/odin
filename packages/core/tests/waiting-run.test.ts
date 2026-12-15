@@ -950,6 +950,70 @@ test('the Agent’s move of a Thread the owner filed waits for the owner', async
   expect(result.after).toMatchObject({ topicId: 'fleet', topicByOwner: true });
 });
 
+test('a Topic the owner changes while a move waits makes the approved move fail, even when its destination is gone', async () => {
+  const [after, ended] = await withStore(
+    Effect.gen(function* () {
+      yield* openTurn;
+      const store = yield* ThreadStore;
+      yield* store.executeAll([
+        { _tag: 'CreateTopic', agentId: 'Odin', topicId: 'fleet', name: 'Fleet' },
+        { _tag: 'CreateTopic', agentId: 'Odin', topicId: 'infra', name: 'Infrastructure' },
+        {
+          _tag: 'MoveThread',
+          agentId: 'Odin',
+          threadId: 't1',
+          from: null,
+          topicId: 'fleet',
+          source: 'owner',
+        },
+      ]);
+      const tools = yield* filing;
+      yield* runLoop({
+        responses: [
+          {
+            toolCalls: [
+              {
+                id: 'call-1',
+                name: 'move_thread',
+                arguments: JSON.stringify({ threadId: 't1', topic: 'Infrastructure' }),
+              },
+            ],
+          },
+        ],
+        tools,
+        policy: defaultPolicy,
+      });
+      const { topics } = Option.getOrThrow(
+        yield* store.threadFiling({ agentName: 'Odin', threadId: 't1' }),
+      );
+      yield* store.executeAll([
+        {
+          _tag: 'MoveThread',
+          agentId: 'Odin',
+          threadId: 't1',
+          from: 'fleet',
+          topicId: null,
+          source: 'owner',
+        },
+        {
+          _tag: 'RemoveTopic',
+          agentId: 'Odin',
+          topicId: 'infra',
+          revision: topics.find(({ id }) => id === 'infra')!.revision,
+        },
+      ]);
+      yield* answer({ approvalId: 'approval-1', answer: 'approved', tools, policy: defaultPolicy });
+      return [yield* filed, (yield* log).find(({ _tag }) => _tag === 'ToolCallEnded')] as const;
+    }),
+  );
+
+  expect(after).toMatchObject({ topicId: null, topicByOwner: true });
+  expect(ended).toMatchObject({ outcome: 'failed' });
+  expect(ended?._tag === 'ToolCallEnded' && ended.content).toMatch(
+    /\nThe Thread’s Topic changed while the call waited, so Odin did not move it\.$/,
+  );
+});
+
 test('the Agent renames a Thread the owner has not titled under the Policy as before, without asking', async () => {
   const [after, events] = await withStore(
     Effect.gen(function* () {

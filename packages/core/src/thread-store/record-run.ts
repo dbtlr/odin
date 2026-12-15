@@ -702,8 +702,9 @@ export function recordRun({
        * Runs a call the Policy or the owner allowed, after recording
        * `commands` with its start when `start` is true. A call whose arguments
        * do not fit never starts. `recorded` is what its decision's check read,
-       * which the tool runs against. `note`, when given, leads the content the
-       * model is sent as the result.
+       * which the tool runs against, and the tool is told whether the owner
+       * approved the call. `note`, when given, leads the content the model is
+       * sent as the result.
        */
       const runAllowed = (
         call: ToolCallRecord,
@@ -721,7 +722,9 @@ export function recordRun({
         },
       ) =>
         Effect.gen(function* () {
-          const prepared = yield* Effect.exit(tool.prepare(call.arguments, recorded));
+          const approved =
+            call.approval?.state.kind === 'answered' && call.approval.state.answer === 'approved';
+          const prepared = yield* Effect.exit(tool.prepare(call.arguments, recorded, approved));
           if (Exit.isFailure(prepared)) {
             return yield* endWith(
               commands,

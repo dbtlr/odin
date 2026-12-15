@@ -517,6 +517,21 @@ test('the check of rename_thread raises a change to a title the owner gave, and 
   });
 });
 
+test('the check of rename_thread never raises a title the store would refuse, so the call fails at once', async () => {
+  const checks = await withStore(
+    Effect.gen(function* () {
+      yield* setup(ownerRename('Restart valhalla Saturday'));
+      return [
+        yield* checkOf('rename_thread', { title: 'x'.repeat(81) }),
+        yield* checkOf('rename_thread', { title: '   ' }),
+        yield* checkOf('rename_thread', { title: 'Two\nlines' }),
+      ];
+    }),
+  );
+
+  expect(checks.map((check) => check?.raised)).toEqual([false, false, false]);
+});
+
 test('the check of move_thread raises a move of a Thread the owner filed, and reads nothing of a Thread the Agent does not have', async () => {
   const checks = await withStore(
     Effect.gen(function* () {
@@ -573,7 +588,7 @@ test('an Approval to change the owner’s choice says what the owner chose', asy
   });
 });
 
-test('a rename runs against the title its decision recorded: one changed since fails and changes nothing', async () => {
+test('an approved rename runs against the title its decision recorded: one changed since fails and changes nothing', async () => {
   const [sentence, title] = await withStore(
     Effect.gen(function* () {
       yield* setup(ownerRename('Restart valhalla Saturday'));
@@ -581,7 +596,7 @@ test('a rename runs against the title its decision recorded: one changed since f
       const args = JSON.stringify({ title: 'Fleet restart plan' });
       const recorded = yield* rename.check(args);
       yield* (yield* ThreadStore).execute(ownerRename('Valhalla on Sunday'));
-      const prepared = yield* rename.prepare(args, recorded);
+      const prepared = yield* rename.prepare(args, recorded, true);
       const failed = yield* Effect.flip(prepared.run);
       return [failed.message, (yield* threadRow('t1'))?.title] as const;
     }),
@@ -593,7 +608,7 @@ test('a rename runs against the title its decision recorded: one changed since f
   expect(title).toBe('Valhalla on Sunday');
 });
 
-test('a move runs against the Topic its decision recorded: one changed since fails and changes nothing', async () => {
+test('an approved move runs against the Topic its decision recorded: one changed since fails and changes nothing', async () => {
   const [sentence, topicId] = await withStore(
     Effect.gen(function* () {
       yield* setup(createFleet, createInfrastructure, ownerMove('t2', null, 'fleet'));
@@ -601,7 +616,7 @@ test('a move runs against the Topic its decision recorded: one changed since fai
       const args = JSON.stringify({ threadId: 't2', topic: 'Infrastructure' });
       const recorded = yield* move.check(args);
       yield* (yield* ThreadStore).execute(ownerMove('t2', 'fleet', null));
-      const prepared = yield* move.prepare(args, recorded);
+      const prepared = yield* move.prepare(args, recorded, true);
       const failed = yield* Effect.flip(prepared.run);
       return [failed.message, (yield* threadRow('t2'))?.topicId] as const;
     }),
@@ -619,7 +634,7 @@ test('the Agent’s move records the Agent as its source, ends the owner’s cho
       const store = yield* setup(createFleet, createInfrastructure, ownerMove('t2', null, 'fleet'));
       const move = toolNamed(yield* toolsOf(), 'move_thread');
       const args = JSON.stringify({ threadId: 't2', topic: 'Infrastructure' });
-      const prepared = yield* move.prepare(args, yield* move.check(args));
+      const prepared = yield* move.prepare(args, yield* move.check(args), true);
       const moved = yield* prepared.run;
       return [
         moved,

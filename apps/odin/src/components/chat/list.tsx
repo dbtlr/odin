@@ -29,7 +29,7 @@ interface ListProps {
     approvalId: string,
     answer: ApprovalAnswer,
   ) => Promise<void>;
-  /** The Agent's name, for an Approval's detail line; Answer needs it. */
+  /** The Agent's name, for an Approval's detail line; "the Agent" until it loads. */
   readonly name?: string;
   /** The phone layout, where Answer opens a bottom sheet instead of a popover. */
   readonly phone?: boolean;
@@ -152,8 +152,13 @@ export function ThreadList({
                         </span>
                       )}
                     </Link>
-                    {action && latest.status === 'waiting' && answer && name && (
-                      <AnswerAction row={row} name={name} phone={phone} answer={answer} />
+                    {action && latest.status === 'waiting' && answer && (
+                      <AnswerAction
+                        row={row}
+                        name={name ?? 'the Agent'}
+                        phone={phone}
+                        answer={answer}
+                      />
                     )}
                     {action && latest.status !== 'waiting' && (
                       <Button

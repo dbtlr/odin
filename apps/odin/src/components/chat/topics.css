@@ -181,6 +181,11 @@
   outline: 2px solid var(--color-focus);
   outline-offset: -2px;
 }
+/* Outranks the chat's and the Settings field's outer rings, which the scrolling body would clip. */
+.chat .topic-popup :is(button, .setting input, .setting textarea):focus-visible {
+  outline-offset: -2px;
+  box-shadow: none;
+}
 .topic-popup .topic-choice {
   gap: 10px;
   text-align: left;

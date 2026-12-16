@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
@@ -56,11 +56,28 @@ test('only one of two simultaneous edits from the same revision can replace the 
   expect(context).not.toContain(brief.when);
 });
 
-test('word search finds a body outside the compact index, without passing all notes into the Run', async () => {
-  await save(brief);
-  for (let n = 0; n < 64; n++) {
-    await save({ id: 'a' + n, when: 'Check lists', text: 'other' });
+// Separate the dates explicitly even on filesystems with coarse timestamp resolution.
+async function fillIndex(position: 'oldest' | 'newest') {
+  const others = Array.from({ length: 64 }, (_, n) => ({
+    // Make filename ordering disagree with recency in both cases.
+    id: (position === 'oldest' ? 'z' : 'a') + n,
+    when: 'Check lists',
+    text: 'other',
+  }));
+  const ordered = position === 'oldest' ? [brief, ...others] : [...others, brief];
+  const root = file + '.memory';
+  for (const note of ordered) {
+    await save(note);
   }
+  const directory = join(root, readdirSync(root)[0], 'notes');
+  for (const [index, note] of ordered.entries()) {
+    const time = new Date(Date.UTC(2026, 0, 1, 0, index));
+    utimesSync(join(directory, note.id + '.md'), time, time);
+  }
+}
+
+test('word search finds a body outside the compact index, without passing all notes into the Run', async () => {
+  await fillIndex('oldest');
   expect(await Effect.runPromise(notes().recall)).not.toContain(brief.when);
   const results = await Effect.runPromise(
     call(notes().tools, 'search_memory', { query: 'DEADLINES' }, Schema.Unknown),
@@ -69,10 +86,7 @@ test('word search finds a body outside the compact index, without passing all no
 });
 
 test('a new note appears immediately even when the compact index is full', async () => {
-  for (let n = 0; n < 64; n++) {
-    await save({ id: 'a' + n, when: 'Check lists', text: 'other' });
-  }
-  await save(brief);
+  await fillIndex('newest');
   expect(await Effect.runPromise(notes().recall)).toContain(brief.when);
 });
 

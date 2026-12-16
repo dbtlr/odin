@@ -85,9 +85,11 @@ export function consolidate({
       'Memory consolidation',
     );
     const answer = [...heard.texts.values()].join('');
-    const profile = heard.finished
-      ? Option.getOrUndefined(decode(answer))?.profile.trim()
-      : undefined;
+    // A filtered response can still be valid JSON and end with RUN_FINISHED.
+    const profile =
+      heard.finished && heard.finishReason === 'stop'
+        ? Option.getOrUndefined(decode(answer))?.profile.trim()
+        : undefined;
     const saved = profile ? yield* Effect.isSuccess(memory.writeProfile(profile)) : false;
     const result = saved ? digest(JSON.stringify({ ...snapshot, profile })) : null;
     yield* records.finish(

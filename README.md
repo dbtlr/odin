@@ -42,7 +42,7 @@ You can try the same question with two plain text updates. Odin works without Lo
 
 ### What Odin would do next
 
-The [planned workflow](https://dbtlr.com/projects/odin/) brings the reports to Odin automatically. It depends on shared memory across Threads, Connections to external tools, and a way for other agents to send Requests.
+The [planned workflow](https://dbtlr.com/projects/odin/) brings the reports to Odin automatically. It depends on [shared memory across Threads](docs/memory.md), Connections to external tools, and a way for other agents to send Requests.
 
 - **In the morning**, Odin prepares a scheduled brief by matching blocked tasks in Mimir to an alert from [Heimdall](https://dbtlr.com/projects/heimdall/). Fixing the runner would unblock both projects.
 - **When a coding agent asks to deploy**, its Request opens a Thread. Odin explains the delay and brings the proposed fix to your phone for Approval.

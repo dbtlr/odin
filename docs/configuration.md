@@ -68,6 +68,7 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 | `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                |
 | `policy`             | object          | Optional. The [Policy](#the-policy)'s table: what each Principal may do with each tool.                        |
 | `notification`       | object          | Optional. Where Odin sends a [notification](#notifications) when an Approval waits for the owner.              |
+| `memory`             | object or false | Optional. [Shared memory](#memory) across Threads, enabled by default.                                         |
 | `judge`              | object          | Optional. The [Judge](#the-judge)'s model and timeout.                                                         |
 | `connections`        | array           | Optional. The external MCP servers Odin can reach, as [Connections](#connections).                             |
 | `agent.connections`  | array of text   | Optional. The names of the [Connections](#connections) the Agent may use. With none, it uses none.             |
@@ -155,6 +156,23 @@ The policy’s rule 2 cannot be read: it names the Tool class "destructive", whi
 While any rule is unreadable, the readable rules and the default rows still decide each call, with one change: when the outcome for a call whose tool is not a `read` is `allow` or `review`, it becomes `ask`. A `deny` stays `deny`, and a read keeps its outcome. The unreadable rule might have denied or asked about anything, so no call other than a read that it could have covered runs unasked. A read keeps its outcome, so a rule that was meant to deny a read and cannot be read leaves that read allowed until it is fixed. Fix the rule and restart the server to lift this.
 
 The server reads the table when it starts and keeps it until it restarts. It records the table in the Thread store whenever the table differs from the last one recorded, and each tool call's record names the table, the rule and the outcome that decided it. See [The Policy's records](thread-store.md#the-policys-records).
+
+## Memory
+
+Omit `memory` for [Markdown memory](memory.md) beside the Thread store, including on upgrade. Set `"memory": false` to turn it off. Changes take effect on restart. The server needs write access beside the database. Include its sibling `.memory` directory in private backups.
+
+On days when memory has changed, the background model receives saved notes and the profile for consolidation. By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
+
+```json
+{
+  "memory": {
+    "provider": "markdown",
+    "model": { "provider": "Default", "model": "small-model" }
+  }
+}
+```
+
+Both fields are optional. An invalid memory setting warns and disables memory until corrected.
 
 ## The Judge
 

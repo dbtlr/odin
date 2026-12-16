@@ -141,6 +141,8 @@ An Input carries at most four attachments. An attachment's name is the file's na
 
 Every request Odin sends a model is a Model call, and what it sent is its Context. Both are kept in tables in the same database file, beside the log. The decision is [ADR-0009](decisions/0009-run-steps-and-records.md).
 
+[Daily memory consolidation](memory.md#daily-consolidation) is recorded separately in the same database because it runs outside a Thread. The rest of this section describes calls within a Run.
+
 A Model call row is written as the call begins and completed as it ends. The row is written only for a Run that is `running`: for a Run that waits or has ended, such as one stopped between an answer and its continuation, the store refuses it and no request is sent. It holds:
 
 | Field                   | Holds                                                                                                                                                                                                                   |
@@ -156,7 +158,7 @@ A Model call row is written as the call begins and completed as it ends. The row
 | Response                | The response as received: each whole message with its text and the tool calls it made, never deltas. A tool call here has the provider's id; the reply's record lists the same calls in the same order with Odin's ids. |
 | Events                  | The ids of the history events the call produced: its replies, or a Judge's verdict.                                                                                                                                     |
 
-A Context is exactly what one Model call sent. Odin captures the request body as it goes out, through the `wrapFetch` option of TanStack AI's `chat()`, and records it before the request is sent. A Context is the body split into an envelope, the body with empty `messages` and `tools` arrays, and its parts in order: the instructions (the Agent's, or the Judge's for a Judge's call), then each message, then each tool offered. Later work adds recalled memories. Joining the parts back into the envelope reproduces the body byte for byte. A body that does not split exactly is kept as one part. The Model call's parameters are the body's fields other than its messages, the tools offered and the model.
+A Context is exactly what one Model call sent. Odin captures the request body as it goes out, through the `wrapFetch` option of TanStack AI's `chat()`, and records it before the request is sent. A Context is the body split into an envelope, the body with empty `messages` and `tools` arrays, and its parts in order: the instructions (the Agent's, or the Judge's for a Judge's call), then each message, then each tool offered. For a reply, the instructions can include the [memory profile and index](memory.md#provider-and-recall). Joining the parts back into the envelope reproduces the body byte for byte. A body that does not split exactly is kept as one part. The Model call's parameters are the body's fields other than its messages, the tools offered and the model.
 
 - Each distinct part is stored once, under the SHA-256 hash of its stored form, so Contexts that resend the same history share it.
 - An Attachment's bytes inside a part are named by content id ([ADR-0008](decisions/0008-attachment-content.md)): an image's base64 data, and a text file's text as the request escaped it. Reproducing the request reads them from the content table.

@@ -242,7 +242,7 @@ Odin starts a Connection the first time a Run of the Agent needs its tools, and 
 
 A Connection that cannot start, cannot list its tools, needs a `headers` variable that is not set or is empty, or does not answer within 10 seconds is left out of that Run, with a warning in the server's log that names it and says why. The Agent's other tools still work. Odin tries the Connection again when the next Run starts or continues. A Connection that closes, such as a child process that exits, is started again the same way.
 
-A call to a Connection that has closed fails, with a reason the model can read. A call that does not return within 60 seconds fails the same way. A stop interrupts a running call, as it does any tool. A restart that cuts off a call follows the rules for every tool ([thread-store.md](thread-store.md#the-tool-loop)): a `read` runs again, and any other call is recorded as cut off and never runs twice.
+A call to a Connection that has closed fails, with a reason the model can read. So does a call decided before the Run waited or a restart cut it off, such as an approved call, when its Connection is left out of the Run as it continues: it keeps its decision and never runs late. A call that does not return within 60 seconds fails the same way. A stop interrupts a running call, as it does any tool. A restart that cuts off a call follows the rules for every tool ([thread-store.md](thread-store.md#the-tool-loop)): a `read` runs again, and any other call is recorded as cut off and never runs twice.
 
 ### A Connection the server cannot read
 

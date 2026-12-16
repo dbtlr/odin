@@ -283,7 +283,7 @@ A tool is defined once, in a registry: its name, a description, an input schema,
 
 After a reply that made tool calls, Odin takes the Run's open tool calls in the order the model made them. For each one:
 
-1. A call to a tool the registry does not hold never starts and is never decided: End tool call records it as `failed`, with a sentence that says why and no time.
+1. A call to a tool the registry does not hold never starts and is not decided: End tool call records it as `failed`, with a sentence that says why and no time. This holds for a call decided before, too, such as an approved call or a cut-off `read` whose [Connection](configuration.md#connections) is left out of the Run when it continues: it keeps the decision it has and fails without running.
 2. Otherwise the [Policy](configuration.md#the-policy) decides the call from the Principal of the Input that started the Run, the tool's name and its Tool class. It never reads the call's arguments. For a tool with a check, the check then reads arguments that fit the tool's input, and a raise turns `allow` or `review` into `ask` before the loop acts on the outcome. What the loop does with the outcome is separate from the decision:
    - `allow`: when the arguments do not fit the tool's input, End tool call records the call as `failed`, with why and no time, and the tool never runs. Otherwise Start tool call records the call, with its tool's Tool class and the Principal, before the tool runs.
    - `deny`: End tool call records the call as `refused`. The model is sent that the Policy denies the call, so Odin did not run it.

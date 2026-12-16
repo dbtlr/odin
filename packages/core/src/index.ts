@@ -152,3 +152,5 @@ export type { ExchangeApproval } from './thread-store/chat-view.ts';
 // The Judge, which reviews the calls the Policy marks review (ADR-0003).
 export { configuredJudge, judgeInstructions, type Judge } from './judge.ts';
 export { configuredProviders, JudgeConfig } from './agent-config.ts';
+export { configuredMemory } from './memory/config.ts';
+export { markdownMemory, type MemoryProvider } from './memory/markdown.ts';

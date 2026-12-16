@@ -202,6 +202,8 @@ export const OdinConfig = Schema.Struct({
   notification: Schema.optionalKey(Schema.Json),
   /** The Judge's model and timeout. See docs/configuration.md, "The Judge". */
   judge: Schema.optionalKey(JudgeConfig),
+  /** Shared memory is optional. A bad setting disables it without blocking chat. */
+  memory: Schema.optionalKey(Schema.Json),
   /**
    * The external MCP servers Odin can reach, read by `grantedConnections`. A
    * Connection the server cannot read warns and never fails the file

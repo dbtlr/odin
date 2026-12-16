@@ -2090,3 +2090,52 @@ test('asked to file and rename the current Thread, the Agent does it, and the Th
     },
   ]);
 }, 30_000);
+
+test('a note saved under Policy reaches another Thread after restart, with details retrieved on demand', async () => {
+  const note = {
+    id: 'brief',
+    when: 'Writing a morning brief',
+    text: 'Start with the ferry schedule.',
+    profile: 'I prefer concise reports.',
+  };
+  scriptedToolCalls.push({ id: 'save', name: 'save_memory', arguments: JSON.stringify(note) });
+  await (
+    await postChat({
+      threadId: 'memory-a',
+      runId: 'remember',
+      messages: [{ role: 'user', content: 'Remember my brief preferences.' }],
+    })
+  ).text();
+  const log = await readStore(Effect.flatMap(ThreadStore, (store) => store.events));
+  expect(log.map((row) => row.event)).toContainEqual(
+    expect.objectContaining({
+      _tag: 'ToolCallDecided',
+      runId: 'remember',
+      toolClass: 'reversible-scoped',
+      outcome: 'allow',
+    }),
+  );
+  expect(conversationOf(modelRequests.at(-1)).at(-1)?.content).toContain('"saved":true');
+  await app.close();
+  app = await startApp();
+  scriptedToolCalls.push({ id: 'read', name: 'read_memory', arguments: '{"id":"brief"}' });
+  await (
+    await postChat({
+      threadId: 'memory-b',
+      runId: 'recall',
+      messages: [{ role: 'user', content: 'Prepare my brief.' }],
+    })
+  ).text();
+  const requests = modelRequests.filter((r) => r.raw.includes('Prepare my brief.'));
+  expect(requests).toHaveLength(2);
+  expect(requests[0]?.raw).toContain(note.profile);
+  expect(requests[0]?.raw).toContain(note.when);
+  expect(requests[0]?.raw).not.toContain(note.text);
+  expect(requests[1]?.raw).toContain(note.text);
+  const recorded = await readStore(
+    Effect.flatMap(ThreadStore, (store) => store.modelCalls('recall')),
+  );
+  expect(
+    await readStore(Effect.flatMap(ThreadStore, (store) => store.contextRequest(recorded[0].id))),
+  ).toEqual(Option.some(requests[0]?.raw));
+}, 30_000);

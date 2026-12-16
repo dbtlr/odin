@@ -44,3 +44,4 @@ odin.config.json
 odin.db
 odin.db-shm
 odin.db-wal
+odin.db.memory/

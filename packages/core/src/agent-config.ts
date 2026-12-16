@@ -8,14 +8,14 @@ export const defaultConfigFile = 'odin.config.json';
 /** A configuration problem that stops a Run before it starts. The message says what to fix. */
 export class ConfigError extends Data.TaggedError('ConfigError')<{ readonly message: string }> {}
 
-const isHttpUrl = Schema.makeFilter<string>(
+export const isHttpUrl = Schema.makeFilter<string>(
   (value) =>
     (URL.canParse(value) && ['http:', 'https:'].includes(new URL(value).protocol)) ||
     'Expected an http or https URL',
 );
 
 // A name, so a key pasted in by mistake fails here and is never repeated in an error.
-const isEnvVarName = Schema.makeFilter<string>(
+export const isEnvVarName = Schema.makeFilter<string>(
   (value) =>
     /^[A-Za-z_][A-Za-z0-9_]*$/.test(value) ||
     'Expected the name of an environment variable (letters, digits, and underscores), not a key',
@@ -69,6 +69,8 @@ export const AgentConfig = Schema.Struct({
   // Older files can still include a color. Only the browser theme supplies it now.
   color: Schema.optionalKey(Schema.String),
   phrases: Schema.optionalKey(PhraseLists),
+  /** The names of the Connections the Agent may use (docs/configuration.md, "Connections"). */
+  connections: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
 });
 export type AgentConfig = typeof AgentConfig.Type;
 
@@ -200,6 +202,12 @@ export const OdinConfig = Schema.Struct({
   notification: Schema.optionalKey(Schema.Json),
   /** The Judge's model and timeout. See docs/configuration.md, "The Judge". */
   judge: Schema.optionalKey(JudgeConfig),
+  /**
+   * The external MCP servers Odin can reach, read by `grantedConnections`. A
+   * Connection the server cannot read warns and never fails the file
+   * (docs/configuration.md, "Connections").
+   */
+  connections: Schema.optionalKey(Schema.Json),
 });
 export type OdinConfig = typeof OdinConfig.Type;
 

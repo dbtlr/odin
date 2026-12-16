@@ -1,4 +1,5 @@
 import { toolDefinition } from '@tanstack/ai';
+import type { SchemaInput } from '@tanstack/ai';
 import { toolSchema } from '@tanstack/ai-effect';
 import { Data, Effect, Schema } from 'effect';
 import { invisible } from './invisible.ts';
@@ -77,7 +78,13 @@ export interface OdinTool {
   readonly description: string;
   readonly toolClass: ToolClass;
   /** The schema of the tool's arguments, offered to the model as JSON Schema. */
-  readonly input: Schema.Codec<unknown, unknown>;
+  readonly inputSchema: SchemaInput;
+  /**
+   * The name of the Connection whose server lists the tool, for a tool from a
+   * Connection; absent for a tool Odin defines. The server wrote such a tool's
+   * description, so the Judge is not sent it (ADR-0003).
+   */
+  readonly connection?: string;
   /**
    * Reads a call's arguments, the JSON text the model wrote (empty for none),
    * and prepares the call, or fails with why the arguments do not fit.
@@ -139,7 +146,7 @@ export function defineTool<I, E>(tool: {
     name: tool.name,
     description: tool.description,
     toolClass: tool.toolClass,
-    input: tool.input,
+    inputSchema: toolSchema(tool.input),
     prepare: (argumentsText, recorded = null, approved = false) =>
       Effect.flatMap(decodeArguments(argumentsText), (input) => {
         const approval = tool.approval(input, recorded);
@@ -196,7 +203,7 @@ export function offeredTools(registry: ToolRegistry) {
     toolDefinition({
       name: tool.name,
       description: tool.description,
-      inputSchema: toolSchema(tool.input),
+      inputSchema: tool.inputSchema,
     }),
   );
 }

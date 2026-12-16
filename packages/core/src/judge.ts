@@ -68,13 +68,13 @@ export interface JudgeCase {
 }
 
 /**
- * The description the Judge is sent for `tool`. Every tool in a registry is
- * one Odin defines, so the description is Odin's own text. A tool from a
- * Connection is sent with none here, because its server wrote the
- * description and the Judge reads no text from outside Odin (ADR-0003).
+ * The description the Judge is sent for `tool`: Odin's own text for a tool
+ * Odin defines, and none for a tool from a Connection, because its server
+ * wrote the description and the Judge reads no text from outside Odin
+ * (ADR-0003).
  */
 function descriptionForJudge(tool: OdinTool): string | null {
-  return tool.description;
+  return tool.connection === undefined ? tool.description : null;
 }
 
 /**

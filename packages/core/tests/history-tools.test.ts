@@ -1,3 +1,4 @@
+import { convertSchemaToJsonSchema } from '@tanstack/ai';
 import { Effect, Exit } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { expect, test } from 'vite-plus/test';
@@ -80,7 +81,11 @@ test('the three tools are read tools, each with the text of its Approval', async
 test('no tool names the search engine or its syntax', async () => {
   const tools = await withHistory([], (found) => Effect.succeed(found));
   const text = JSON.stringify(
-    tools.map(({ name, description, input }) => ({ name, description, input })),
+    tools.map(({ name, description, inputSchema }) => ({
+      name,
+      description,
+      input: convertSchemaToJsonSchema(inputSchema),
+    })),
   );
 
   expect(text).not.toMatch(/fts|sqlite|bm25|match|near\b|syntax/i);

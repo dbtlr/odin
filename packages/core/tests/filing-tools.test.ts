@@ -1,4 +1,3 @@
-import { toolSchema } from '@tanstack/ai-effect';
 import { Effect, Option, Schema } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import { filingTools } from '../src/filing-tools/index.ts';
@@ -389,9 +388,7 @@ test('Rename the Thread gives the Run’s own Thread a title, recording the Prin
 
 test('Rename the Thread names no Thread: it renames the one the Run is in', async () => {
   const tools = await withStore(Effect.flatMap(setup(), () => toolsOf()));
-  const input = JSON.stringify(
-    toolSchema(tools.find((tool) => tool.name === 'rename_thread')!.input),
-  );
+  const input = JSON.stringify(tools.find((tool) => tool.name === 'rename_thread')!.inputSchema);
 
   expect(input).not.toMatch(/threadId/);
 });

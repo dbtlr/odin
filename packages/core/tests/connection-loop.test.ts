@@ -147,6 +147,25 @@ test('a Connection tool the configuration classifies as read runs without an ask
   expect(sent).toEqual([{ note: 'hi' }]);
 });
 
+test('a Connection tool’s text result is recorded, and sent to the model, as the text itself', async () => {
+  const { tool } = docsSend({ send: 'read' });
+  const events = await withStore(
+    Effect.gen(function* () {
+      yield* openTurn;
+      yield* runLoop({
+        responses: [{ toolCalls: [sendCall] }, { text: 'Sent.' }],
+        tools: toolRegistry([tool]),
+        policy: defaultPolicy,
+      });
+      return yield* log;
+    }),
+  );
+  expect(events.find(({ _tag }) => _tag === 'ToolCallEnded')).toMatchObject({
+    outcome: 'returned',
+    content: 'sent',
+  });
+});
+
 test('for any Principal but the owner, an unclassified Connection tool asks and a read one runs', () => {
   const caller = { kind: 'caller', name: 'ci' } as const;
   const decide = (toolClass: ToolClass) =>

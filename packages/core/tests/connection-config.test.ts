@@ -122,6 +122,16 @@ test('a tools entry that is not a Tool class leaves that tool consequential, wit
   expect(read.warnings).toEqual([expect.stringMatching(/mimir.*drop.*destructive.*consequential/)]);
 });
 
+test('a tools entry that is not text leaves only that tool consequential', () => {
+  const read = granted([{ ...mimir, tools: { list: 'read', drop: 1, gone: null } }], ['mimir']);
+  expect(read.connections.map(({ name }) => name)).toEqual(['mimir']);
+  expect(read.connections[0]?.tools).toEqual({ list: 'read' });
+  expect(read.warnings).toEqual([
+    expect.stringMatching(/mimir.*drop.*1.*consequential/),
+    expect.stringMatching(/mimir.*gone.*null.*consequential/),
+  ]);
+});
+
 test('a connections value that is not an array gives the Agent no Connections, with a warning', () => {
   const read = granted({ mimir }, ['mimir']);
   expect(read.connections).toEqual([]);

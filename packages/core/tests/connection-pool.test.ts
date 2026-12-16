@@ -192,6 +192,94 @@ test('a Connection that failed to start is tried again when the next Run starts'
   expect(attempts).toBe(2);
 });
 
+/** A start that fails as the library does, with the real reason in its cause. */
+const failsUnderneath: ConnectClient = async () => {
+  throw new Error('Failed to connect to MCP server', {
+    cause: new Error('Version negotiation probe failed: fetch failed'),
+  });
+};
+
+test('the warning for a Connection that cannot start gives the reason under the library’s', async () => {
+  const { warnings } = await gather(
+    poolOf([http('down', 'http://127.0.0.1:1/mcp')], { connect: failsUnderneath }),
+  );
+  expect(warnings).toEqual([
+    expect.stringMatching(
+      /^The Connection down could not start: Failed to connect to MCP server: Version negotiation probe failed: fetch failed\. The Agent runs/,
+    ),
+  ]);
+});
+
+/** A start that fails as the library does when fetch rejects a header value, echoing it. */
+const echoesHeader: ConnectClient = async () => {
+  throw new Error('Failed to connect to MCP server', {
+    cause: new Error('Headers.append: "Bearer SECRET-abc\nSECRET-def" is an invalid header value.'),
+  });
+};
+
+test('a start warning never repeats a header value, even one the library echoes', async () => {
+  const { warnings } = await gather(
+    poolOf([http('docs', 'http://127.0.0.1:1/mcp', { Authorization: 'DOCS_AUTH' })], {
+      env: { DOCS_AUTH: 'Bearer SECRET-abc\nSECRET-def' },
+      connect: echoesHeader,
+    }),
+  );
+  expect(warnings).toHaveLength(1);
+  expect(warnings[0]).not.toMatch(/SECRET/);
+  expect(warnings[0]).toMatch(/\[the value of DOCS_AUTH\]/);
+});
+
+test('each gathering lists a Connection’s tools again, so a changed list reaches the next Run', async () => {
+  let listing: ReadonlyArray<string> = ['old'];
+  let attempts = 0;
+  const connect: ConnectClient = async () => {
+    attempts += 1;
+    return {
+      tools: async () =>
+        listing.map((name) => ({ name, description: name, inputSchema: undefined })),
+      callTool: async () => ({ content: [] }),
+      close: async () => {},
+    };
+  };
+  const pool = poolOf([http('docs', 'http://127.0.0.1:1/mcp')], { connect });
+  expect(names((await gather(pool)).tools)).toEqual(['docs_old']);
+  listing = ['new'];
+  expect(names((await gather(pool)).tools)).toEqual(['docs_new']);
+  expect(attempts).toBe(1);
+});
+
+test('a Connection that cannot list its tools is left out, closed, and started again by the next Run', async () => {
+  let attempts = 0;
+  let closed = 0;
+  let listings = 0;
+  const connect: ConnectClient = async () => {
+    attempts += 1;
+    return {
+      tools: async () => {
+        listings += 1;
+        if (listings === 2) {
+          throw new Error('the server went away');
+        }
+        return [{ name: 'list', description: 'List.', inputSchema: undefined }];
+      },
+      callTool: async () => ({ content: [] }),
+      close: async () => {
+        closed += 1;
+      },
+    };
+  };
+  const pool = poolOf([http('docs', 'http://127.0.0.1:1/mcp')], { connect });
+  expect(names((await gather(pool)).tools)).toEqual(['docs_list']);
+  const failed = await gather(pool);
+  expect(failed.tools).toEqual([]);
+  expect(failed.warnings).toEqual([
+    expect.stringMatching(/docs could not start: the server went away\./),
+  ]);
+  expect(closed).toBe(1);
+  expect(names((await gather(pool)).tools)).toEqual(['docs_list']);
+  expect(attempts).toBe(2);
+});
+
 test('a Connection stays open across Runs', async () => {
   let attempts = 0;
   const connect: ConnectClient = async () => {

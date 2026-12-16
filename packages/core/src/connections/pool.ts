@@ -16,9 +16,11 @@ import type { ConnectionCall, ConnectionContent, ListedTool } from './tools.ts';
 
 // The Agent's Connections, started and kept open across Runs
 // (docs/configuration.md, "Starting and failing"). Each time a Run starts or
-// continues it gathers the tools of every Connection that answers in time. A
-// Connection that fails is left out of that Run with a warning, and the next
-// Run tries it again; one that closes is started again the same way.
+// continues it lists the tools of every Connection that answers in time. A
+// Connection that fails to start or to list is left out of that Run with a
+// warning, and the next Run starts it again; one that closes is started again
+// the same way. A start that runs past its time keeps going, and a later Run
+// uses the Connection once it has answered.
 
 /** A connected server: its tools as it lists them, a call to one, and a way to close it. */
 export interface ConnectionClient {
@@ -57,7 +59,46 @@ export interface ConnectionPool {
 /** How long a Connection may take to start and list its tools before a Run goes without it. */
 export const defaultStartTimeoutMs = 10_000;
 
-const reasonOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+/**
+ * Why a Connection failed, as one sentence: each message down the error's
+ * cause chain, since the library wraps every failure to connect in one of its
+ * own. Each of `secrets` is replaced by the name of the variable that holds
+ * it, because a library can repeat a header's value in its message.
+ */
+function reasonOf(cause: unknown, secrets: ReadonlyArray<readonly [string, string]>): string {
+  const messages: Array<string> = [];
+  let current = cause;
+  while (current !== undefined && messages.length < 8) {
+    messages.push(current instanceof Error ? current.message : String(current));
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  let reason = messages.join(': ').trim();
+  for (const [variable, value] of secrets) {
+    reason = reason.replaceAll(value, `[the value of ${variable}]`);
+  }
+  return /[.!?]$/.test(reason) ? reason : `${reason}.`;
+}
+
+/**
+ * The values a Connection's warnings must never repeat: each header's value,
+ * whole and line by line, with the variable that holds it.
+ */
+function secretsOf(
+  connection: ConnectionConfig,
+  env: ConnectContext['env'],
+): ReadonlyArray<readonly [string, string]> {
+  if (connection.transport.kind !== 'http') {
+    return [];
+  }
+  return Object.values(connection.transport.headers).flatMap((variable) => {
+    const value = env[variable];
+    if (value === undefined || value === '') {
+      return [];
+    }
+    const lines = value.split(/\r?\n/).filter((line) => line.trim() !== '' && line !== value);
+    return [value, ...lines].map((secret) => [variable, secret] as const);
+  });
+}
 
 /** The value of a variable the configuration names, which must be set and not empty. */
 function required(variable: string, env: ConnectContext['env']): string {
@@ -175,11 +216,6 @@ export const connectMcp: ConnectClient = async (connection, { env, cwd, onClose 
   };
 };
 
-interface Open {
-  readonly client: ConnectionClient;
-  readonly listed: ReadonlyArray<ListedTool>;
-}
-
 /** What a start that runs past its time rejects with. */
 const startTimeout = Symbol('startTimeout');
 
@@ -213,46 +249,52 @@ export function connectionPool({
   readonly startTimeoutMs?: number;
 }): ConnectionPool {
   // The Connection in progress or open, by name; absent when it must start.
-  const opened = new Map<string, Promise<Open>>();
-  const forget = (name: string, which: Promise<Open>) => {
+  const opened = new Map<string, Promise<ConnectionClient>>();
+  const forget = (name: string, which: Promise<ConnectionClient>) => {
     if (opened.get(name) === which) {
       opened.delete(name);
     }
   };
 
-  const open = (connection: ConnectionConfig): Promise<Open> => {
+  const open = (connection: ConnectionConfig): Promise<ConnectionClient> => {
     const current = opened.get(connection.name);
     if (current !== undefined) {
       return current;
     }
-    const starting: Promise<Open> = (async () => {
-      const client = await connect(connection, {
-        env,
-        cwd,
-        onClose: () => forget(connection.name, starting),
-      });
-      try {
-        return { client, listed: await client.tools() };
-      } catch (error) {
-        await client.close().catch(() => undefined);
-        throw error;
-      }
-    })();
+    const starting: Promise<ConnectionClient> = connect(connection, {
+      env,
+      cwd,
+      onClose: () => forget(connection.name, starting),
+    });
     opened.set(connection.name, starting);
     starting.catch(() => forget(connection.name, starting));
     return starting;
   };
 
+  // Lists the tools of the Connection as it is now, starting it when it is not
+  // open. A Connection that cannot list is closed, so the next Run starts it again.
+  const listed = async (connection: ConnectionConfig) => {
+    const starting = open(connection);
+    const client = await starting;
+    try {
+      return { client, listed: await client.tools() };
+    } catch (error) {
+      forget(connection.name, starting);
+      await client.close().catch(() => undefined);
+      throw error;
+    }
+  };
+
   const toolsOf = (connection: ConnectionConfig) =>
     Effect.tryPromise({
-      try: () => within(open(connection), startTimeoutMs),
+      try: () => within(listed(connection), startTimeoutMs),
       catch: (cause) =>
         cause === startTimeout
-          ? `The Connection ${connection.name} did not answer within ${startTimeoutMs / 1000} seconds, so this Run goes without it. Odin tries it again when the next Run starts or continues.`
-          : `The Connection ${connection.name} could not start: ${reasonOf(cause)} The Agent runs without it until it starts; Odin tries it again when the next Run starts or continues.`,
+          ? `The Connection ${connection.name} did not answer within ${startTimeoutMs / 1000} seconds, so this Run goes without it. Odin keeps waiting for it, and a later Run uses it once it answers.`
+          : `The Connection ${connection.name} could not start: ${reasonOf(cause, secretsOf(connection, env))} The Agent runs without it until it starts; Odin tries it again when the next Run starts or continues.`,
     }).pipe(
-      Effect.map(({ client, listed }) => ({
-        tools: listed.map((tool) =>
+      Effect.map(({ client, listed: tools }) => ({
+        tools: tools.map((tool) =>
           connectionTool({
             connection: connection.name,
             listed: tool,
@@ -277,7 +319,7 @@ export function connectionPool({
       const open = [...opened.values()];
       opened.clear();
       await Promise.all(
-        open.map((each) => each.then(({ client }) => client.close()).catch(() => undefined)),
+        open.map((each) => each.then((client) => client.close()).catch(() => undefined)),
       );
     }),
   };

@@ -62,7 +62,8 @@ const Entry = Schema.Struct({
       headers: Schema.optionalKey(Schema.Record(Schema.String, EnvName)),
     }),
   ),
-  tools: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  // Any value, so one that is not a Tool class leaves only its own tool consequential.
+  tools: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)),
 });
 type Entry = typeof Entry.Type;
 

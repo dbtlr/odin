@@ -347,4 +347,15 @@ export const threadStoreMigrations = Migrator.fromRecord({
       )
     `;
   }),
+
+  // Daily Model calls belong to the Agent. They survive projection rebuilds.
+  '0015_memory_consolidations': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE IF NOT EXISTS memory_consolidations (
+      agent TEXT NOT NULL, day TEXT NOT NULL, source TEXT NOT NULL,
+      provider TEXT NOT NULL, model TEXT NOT NULL, started_at TEXT NOT NULL,
+      request TEXT, answer TEXT, ended_at TEXT, usage TEXT, outcome TEXT, result TEXT,
+      PRIMARY KEY(agent, day)
+    )`;
+  }),
 });

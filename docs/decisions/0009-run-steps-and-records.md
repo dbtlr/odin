@@ -4,7 +4,7 @@ title: ADR-0009 - A Run is recorded step by step, with a record of every model c
 description: Each step of a Run is recorded in the Thread's history as it happens, and a Run continues from its last recorded step. Every Model call and the Context it was sent are kept beside the log. The model's context is a view over the history from a per-Thread pointer.
 status: proposed
 created: 2026-12-14
-modified: 2026-12-14
+modified: 2026-12-16
 ---
 
 # ADR-0009 - A Run is recorded step by step, with a record of every model call
@@ -19,7 +19,7 @@ Each model call resends the whole context. The log is never pruned, so writing e
 
 ## Decision
 
-Odin keeps three linked records in the Thread store's one database file.
+For a Run, Odin keeps three linked records in the Thread store's one database file.
 
 | Record         | Holds                                                                                                                                                                                                 | Where                                                 |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
@@ -35,6 +35,10 @@ Odin keeps three linked records in the Thread store's one database file.
 - **The model's context is a view over the history.** Each Thread has a context pointer, which starts at the Thread's first event. Odin builds a context from the Agent's instructions and the history from the pointer on.
 - **A Compaction is an event.** It names the last history entry it covers, the summary that stands in for everything up to that entry, and the Model call that wrote the summary. Applying it moves the context pointer. It removes nothing from the history, and the pointer never lands between a tool call and its result.
 
+## Model calls outside a Run
+
+[Daily memory consolidation](../memory.md#daily-consolidation) belongs to an Agent and has no Run or step. Odin records the Model call and its Context together in a separate table beside the log in the same database. The Context is the whole request body. A daily snapshot changes between calls and has no Thread history to share. The record survives projection rebuilds. The rule that a Run must be running before its Model call can start still holds.
+
 ## Considered options
 
 - **Record a Run's steps only when it waits or ends.** Rejected. A Run cut off between those points is retried from its Input, so it repeats the tool calls it already made.
@@ -48,3 +52,7 @@ Odin keeps three linked records in the Thread store's one database file.
 - A call the Policy allows can run twice when a restart cuts it off and the model chooses to call it again. Such a call goes through the Policy like any other.
 - The Thread store's commands, events, and recovery at boot change with the code that builds this ([thread-store.md](../thread-store.md)).
 - Another process can read the store's tables to analyze an Agent's work, and the Agent can search its own history through a tool.
+
+## Changelog
+
+- 2026-12-16 — Record daily memory consolidation separately so that background work needs no invented Input or Run.

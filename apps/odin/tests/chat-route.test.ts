@@ -142,6 +142,18 @@ function startFakeModel(): Promise<{ server: Server; port: number }> {
       response.on('close', () => {
         received.aborted = !response.writableFinished;
       });
+      if (body.includes('Condense the shared memory profile')) {
+        response.writeHead(200, { 'content-type': 'text/event-stream' });
+        response.write(
+          completionChunk(
+            { role: 'assistant', content: '{"profile":"I prefer concise reports."}' },
+            null,
+          ),
+        );
+        response.write(completionChunk({}, 'stop'));
+        response.end('data: [DONE]\n\n');
+        return;
+      }
       const held = replyGates.shift();
       if (held?.at === 'before answering') {
         await held.gate;
@@ -2090,3 +2102,103 @@ test('asked to file and rename the current Thread, the Agent does it, and the Th
     },
   ]);
 }, 30_000);
+
+test('a note saved under Policy reaches another Thread after restart, with details retrieved on demand', async () => {
+  const note = {
+    id: 'brief',
+    when: 'Writing a morning brief',
+    text: 'Start with the ferry schedule.',
+    profile: 'I prefer concise reports.',
+  };
+  scriptedToolCalls.push({ id: 'save', name: 'save_memory', arguments: JSON.stringify(note) });
+  await (
+    await postChat({
+      threadId: 'memory-a',
+      runId: 'remember',
+      messages: [{ role: 'user', content: 'Remember my brief preferences.' }],
+    })
+  ).text();
+  const log = await readStore(Effect.flatMap(ThreadStore, (store) => store.events));
+  expect(log.map((row) => row.event)).toContainEqual(
+    expect.objectContaining({
+      _tag: 'ToolCallDecided',
+      runId: 'remember',
+      toolClass: 'reversible-scoped',
+      outcome: 'allow',
+    }),
+  );
+  expect(conversationOf(modelRequests.at(-1)).at(-1)?.content).toContain('"saved":true');
+  const configFile = join(configDirectory, 'odin.config.json');
+  const original = await readFile(configFile, 'utf8');
+  const originalSettings = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
+  )(original);
+  const setMemory = async (memory: unknown) => {
+    await app.close();
+    await writeFile(
+      configFile,
+      JSON.stringify({
+        ...originalSettings,
+        memory,
+        policy: { rules: [{ tool: 'save_memory', outcome: 'deny' }] },
+      }),
+    );
+    app = await startApp();
+  };
+  await setMemory({ model: { provider: 'Default', model: 'summary-model' } });
+  scriptedToolCalls.push({ id: 'read', name: 'read_memory', arguments: '{"id":"brief"}' });
+  await (
+    await postChat({
+      threadId: 'memory-b',
+      runId: 'recall',
+      messages: [{ role: 'user', content: 'Prepare my brief.' }],
+    })
+  ).text();
+  const requests = modelRequests.filter((r) => r.raw.includes('Prepare my brief.'));
+  expect(requests).toHaveLength(2);
+  expect(requests[0]?.raw).toContain(note.profile);
+  expect(requests[0]?.raw).toContain(note.when);
+  expect(requests[0]?.raw).not.toContain(note.text);
+  expect(requests[1]?.raw).toContain(note.text);
+  const recorded = await readStore(
+    Effect.flatMap(ThreadStore, (store) => store.modelCalls('recall')),
+  );
+  expect(
+    await readStore(Effect.flatMap(ThreadStore, (store) => store.contextRequest(recorded[0].id))),
+  ).toEqual(Option.some(requests[0]?.raw));
+  expect(await eventually(() => modelRequests.some((r) => r.raw.includes('summary-model')))).toBe(
+    true,
+  );
+  const summary = modelRequests.find((r) => r.raw.includes('summary-model'));
+  expect(summary?.raw).toContain(note.text);
+  expect(summary?.raw).not.toContain('save_memory');
+  scriptedToolCalls.push({
+    id: 'save-again',
+    name: 'save_memory',
+    arguments: JSON.stringify({ ...note, id: 'second' }),
+  });
+  await (
+    await postChat({
+      threadId: 'policy-deny',
+      runId: 'deny-save',
+      messages: [{ role: 'user', content: 'Save a second note.' }],
+    })
+  ).text();
+  const decisions = await readStore(Effect.flatMap(ThreadStore, (store) => store.events));
+  expect(decisions.map((row) => row.event)).toContainEqual(
+    expect.objectContaining({ _tag: 'ToolCallDecided', runId: 'deny-save', outcome: 'deny' }),
+  );
+  await setMemory(false);
+  await (
+    await postChat({
+      threadId: 'memory-c',
+      runId: 'without-memory',
+      messages: [{ role: 'user', content: 'A fresh start.' }],
+    })
+  ).text();
+  expect(modelRequests.at(-1)?.raw).not.toContain(note.profile);
+  expect(modelRequests.at(-1)?.raw).not.toContain('save_memory');
+  await app.close();
+  await writeFile(configFile, original);
+  app = await startApp();
+}, 45_000);

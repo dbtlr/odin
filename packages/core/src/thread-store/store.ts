@@ -43,6 +43,7 @@ import type { ThreadHistory, ThreadListing } from './history-pages.ts';
 import { makeHistorySearch } from './history-search.ts';
 import type { HistoryPassages } from './history-search.ts';
 import { threadStoreMigrations } from './migrations.ts';
+import { consolidationRecords } from './consolidations.ts';
 import { makeModelCallRecords } from './model-calls.ts';
 import type { ModelCallEnd, ModelCallRecord, ModelCallStart } from './model-calls.ts';
 
@@ -120,6 +121,7 @@ export interface AttachmentContent {
 export class ThreadStore extends Context.Service<
   ThreadStore,
   {
+    readonly consolidations: ReturnType<typeof consolidationRecords>;
     /** Decides and commits one command, and returns the events it recorded. */
     readonly execute: (
       command: Command,
@@ -1149,6 +1151,7 @@ export const makeThreadStore = Effect.gen(function* () {
     .pipe(Effect.catchTag('SqlError', (error) => Effect.fail(toStoreError(error))));
 
   return ThreadStore.of({
+    consolidations: consolidationRecords(sql),
     execute: (command) => executeAll([command]),
     executeAll,
     agent: (name) =>

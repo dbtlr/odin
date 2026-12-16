@@ -29,6 +29,7 @@ import type {
   ContinuedRun,
   Exchange,
   Judge,
+  MemoryProvider,
   OdinConfig,
   PolicyInForce,
   RunInForce,
@@ -48,11 +49,13 @@ import { initializeSettings, readSettings, runtimeAgent } from './settings-store
 import type { SavedSettings } from './settings-store.ts';
 import { loadConfig } from './config.ts';
 import { notifyApprovals, ntfyChannel } from './notifications.ts';
+import { openMemory } from './memory.ts';
 import { odinTools } from './odin-tools.ts';
 import { serverVersion } from './server-version.ts';
 
 // The Thread store stays open for the life of the server process.
 const serverScope = Scope.makeUnsafe();
+let memory: MemoryProvider | undefined;
 let openedStore: Promise<Context.Context<ThreadStore>> | undefined;
 
 // The Runs this server process started. Recovery at boot never settles them,
@@ -126,7 +129,7 @@ const serverToolsOf = (
 ) =>
   Effect.map(connections.tools, (gathered) => {
     const { tools, warnings } = toolsBeside(
-      odinTools({ store, agentName, ...run }),
+      [...odinTools({ store, agentName, ...run }), ...(memory?.tools ?? [])],
       gathered.tools,
     );
     for (const warning of [...gathered.warnings, ...warnings]) {
@@ -202,6 +205,7 @@ function openAndRecover(config: OdinConfig, file: string) {
       yield* putPolicyInForce(policy).pipe(Effect.provideContext(storeContext));
       const saved = yield* readSettings(store);
       const agent = runtimeAgent(config, saved);
+      memory = yield* openMemory(config, file, store, saved.id).pipe(Scope.provide(scope));
       const continued = yield* recoverRuns({
         agent,
         inForce: inForceOf(saved),
@@ -397,6 +401,19 @@ function streamRun({
       { threadId, runId },
       connections,
     );
+    const recalled = memory
+      ? yield* memory.recall.pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              console.error('Could not recall shared memory:', error.message);
+              return '';
+            }),
+          ),
+        )
+      : '';
+    const replyAgent = recalled
+      ? { ...agent, instructions: agent.instructions + '\n\n' + recalled }
+      : agent;
     const run = recordRun({
       runId,
       threadId,
@@ -410,7 +427,15 @@ function streamRun({
       chunks: (wrapFetch) =>
         Stream.unwrap(
           Effect.map(threadModelMessages(threadId), (messages) =>
-            startRun({ agent, adapter, messages, threadId, runId, tools: serverTools, wrapFetch }),
+            startRun({
+              agent: replyAgent,
+              adapter,
+              messages,
+              threadId,
+              runId,
+              tools: serverTools,
+              wrapFetch,
+            }),
           ),
         ),
       stop,

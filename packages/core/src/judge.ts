@@ -2,9 +2,11 @@ import type { AnyTextAdapter, FetchWrapper, StreamChunk } from '@tanstack/ai';
 import { maxIterations } from '@tanstack/ai';
 import { chat, toolSchema } from '@tanstack/ai-effect';
 import type { AIError } from '@tanstack/ai-effect';
-import { Clock, Effect, Option, Ref, Schema, Stream } from 'effect';
+import { Effect, Option, Schema, Stream } from 'effect';
 import { ConfigError, configuredProviders, defaultJudgeTimeoutSeconds } from './agent-config.ts';
 import type { AgentConfig, OdinConfig } from './agent-config.ts';
+import { collectAnswer } from './model-answer.ts';
+import type { ModelAnswer } from './model-answer.ts';
 import { textAdapterFor } from './model-adapter.ts';
 import { textContentType } from './attachments.ts';
 import type { JudgeFailure, JudgeVerdict, Principal, ToolClass } from './thread-store/events.ts';
@@ -308,55 +310,6 @@ export function configuredJudge({
 }
 
 /**
- * What a Judge call streamed: the text of each message, whether the model
- * finished cleanly, its usage and finish reason, why it did not finish, and
- * when its first chunk came.
- */
-export interface JudgeHearing {
-  readonly texts: ReadonlyMap<string, string>;
-  readonly finished: boolean;
-  readonly usage: unknown;
-  readonly finishReason: string | null;
-  readonly error: string | null;
-  readonly firstChunkAt: number | undefined;
-}
-
-const nothingHeard: JudgeHearing = {
-  texts: new Map(),
-  finished: false,
-  usage: null,
-  finishReason: null,
-  error: null,
-  firstChunkAt: undefined,
-};
-
-/** Folds one chunk of a Judge call into what was heard, at time `at`. */
-function hear(heard: JudgeHearing, chunk: StreamChunk, at: number): JudgeHearing {
-  const timed = { ...heard, firstChunkAt: heard.firstChunkAt ?? at };
-  switch (chunk.type) {
-    case 'TEXT_MESSAGE_CONTENT':
-      return {
-        ...timed,
-        texts: new Map(timed.texts).set(
-          chunk.messageId,
-          (timed.texts.get(chunk.messageId) ?? '') + chunk.delta,
-        ),
-      };
-    case 'RUN_FINISHED':
-      return {
-        ...timed,
-        finished: timed.error === null,
-        usage: chunk.usage ?? null,
-        finishReason: chunk.finishReason ?? chunk.metadata?.tanstack?.finishReason ?? null,
-      };
-    case 'RUN_ERROR':
-      return { ...timed, finished: false, error: chunk.message };
-    default:
-      return timed;
-  }
-}
-
-/**
  * Makes one Judge call on `judgeCase` and reads its answer: what the call
  * streamed, and the verdict. A call that fails, or that does not finish
  * within the Judge's timeout, is heard as such and read as an ask. What it
@@ -375,31 +328,17 @@ export function consultJudge({
   readonly threadId: string;
   readonly runId: string;
   readonly wrapFetch: FetchWrapper;
-}): Effect.Effect<{ readonly heard: JudgeHearing; readonly reading: JudgeReading }> {
+}): Effect.Effect<{ readonly heard: ModelAnswer; readonly reading: JudgeReading }> {
   return Effect.gen(function* () {
-    // Heard chunk by chunk, so a call cut short keeps what it had streamed.
-    const hearing = yield* Ref.make(nothingHeard);
-    const listened = yield* Stream.runForEach(
+    const { heard, timedOut, cutShort } = yield* collectAnswer(
       judge.chunks({ judgeCase, threadId, runId, wrapFetch }),
-      (chunk) =>
-        Effect.flatMap(Clock.currentTimeMillis, (at) =>
-          Ref.update(hearing, (heard) => hear(heard, chunk, at)),
-        ),
-    ).pipe(
-      Effect.as(null),
-      Effect.catch((error) => Effect.succeed(error.message || String(error))),
-      Effect.timeoutOption(judge.timeoutMs),
+      judge.timeoutMs,
+      'The Judge',
     );
-    const streamed = yield* Ref.get(hearing);
-    const cutShort = Option.match(listened, {
-      onNone: () => `The Judge did not answer within ${judge.timeoutMs} milliseconds.`,
-      onSome: (failure) => failure,
-    });
-    const heard = cutShort === null ? streamed : { ...streamed, finished: false, error: cutShort };
     const reading = readJudgeAnswer({
-      text: cutShort === null ? [...heard.texts.values()].join('') : '',
+      text: cutShort ? '' : [...heard.texts.values()].join(''),
       finished: heard.finished,
-      timedOut: Option.isNone(listened),
+      timedOut,
       timeoutMs: judge.timeoutMs,
     });
     return { heard, reading };

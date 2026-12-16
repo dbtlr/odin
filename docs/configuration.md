@@ -68,6 +68,7 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 | `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                |
 | `policy`             | object          | Optional. The [Policy](#the-policy)'s table: what each Principal may do with each tool.                        |
 | `notification`       | object          | Optional. Where Odin sends a [notification](#notifications) when an Approval waits for the owner.              |
+| `memory`             | object or false | Optional. [Shared memory](#memory) across Threads, enabled by default.                                         |
 | `judge`              | object          | Optional. The [Judge](#the-judge)'s model and timeout.                                                         |
 | `connections`        | array           | Optional. The external MCP servers Odin can reach, as [Connections](#connections).                             |
 | `agent.connections`  | array of text   | Optional. The names of the [Connections](#connections) the Agent may use. With none, it uses none.             |
@@ -82,7 +83,7 @@ From then on, use the gear in the Thread list. Each section saves independently.
 
 Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup. See [ADR-0007](decisions/0007-agent-settings.md).
 
-The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `policy`, `notification` and `connections` sections are the exceptions: a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)), and a Connection it cannot read warns and is left out (see [Connections](#connections)).
+The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `memory`, `policy`, `notification` and `connections` sections are exceptions. Invalid [memory](#memory) settings warn and disable memory. For the others, a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)), and a Connection it cannot read warns and is left out (see [Connections](#connections)).
 
 `connections` and `agent.connections` are server configuration, like `providers`: the server reads them on every boot, and editing them takes effect at the next restart. They are not a section of the Agent's saved settings.
 
@@ -155,6 +156,23 @@ The policy’s rule 2 cannot be read: it names the Tool class "destructive", whi
 While any rule is unreadable, the readable rules and the default rows still decide each call, with one change: when the outcome for a call whose tool is not a `read` is `allow` or `review`, it becomes `ask`. A `deny` stays `deny`, and a read keeps its outcome. The unreadable rule might have denied or asked about anything, so no call other than a read that it could have covered runs unasked. A read keeps its outcome, so a rule that was meant to deny a read and cannot be read leaves that read allowed until it is fixed. Fix the rule and restart the server to lift this.
 
 The server reads the table when it starts and keeps it until it restarts. It records the table in the Thread store whenever the table differs from the last one recorded, and each tool call's record names the table, the rule and the outcome that decided it. See [The Policy's records](thread-store.md#the-policys-records).
+
+## Memory
+
+Omit `memory` for [Markdown memory](memory.md) beside the Thread store, including on upgrade. Set `"memory": false` to turn it off. Changes take effect on restart. The server needs write access beside the database. Include its sibling `.memory` directory in private backups.
+
+On days when memory has changed, the background model receives saved notes and the profile for consolidation. By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
+
+```json
+{
+  "memory": {
+    "provider": "markdown",
+    "model": { "provider": "Default", "model": "small-model" }
+  }
+}
+```
+
+Both fields are optional. An invalid memory setting warns and disables memory until corrected.
 
 ## The Judge
 
@@ -379,9 +397,9 @@ The server reads the file when it opens the Thread store for [recovery at boot](
 A request that cannot read the configuration fails, and its error says what to fix; a Run does not start. Until the server has read the file successfully, each request reads it again, so fixing one of these takes effect at the next request:
 
 - **No file at the path.** The error names the path, `ODIN_CONFIG`, and the example file.
-- **The file is not valid JSON, or a field is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
+- **The file is not valid JSON, or a field outside the exceptions below is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
 - **The Judge's selection names a provider that is not configured.** The error names the path, the provider and the configured providers.
 
-An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes. Nor does a Connection that cannot be read or started: it logs a warning, and the Agent runs without its tools, as [Connections](#connections) describes.
+An unreadable [memory](#memory) section logs a warning and disables memory. Requests can still start Runs. An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes. Nor does a Connection that cannot be read or started: it logs a warning, and the Agent runs without its tools, as [Connections](#connections) describes.
 
 A Run also does not start when the key variable is not set or is empty, and the error names the variable. The file has already been read successfully by then, so fixing this one takes a restart: set the variable in the server's environment, or change `apiKeyEnv` in the file, then restart the server.

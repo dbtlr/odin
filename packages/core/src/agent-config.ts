@@ -158,11 +158,14 @@ const isPositive = Schema.makeFilter<number>(
   (value) => (Number.isFinite(value) && value > 0) || 'Expected a positive number of seconds',
 );
 
+export const ProviderModel = Schema.Struct({
+  provider: Schema.NonEmptyString,
+  model: Schema.NonEmptyString,
+});
+
 export const JudgeConfig = Schema.Struct({
   /** A configured provider's name (`Default` is the Agent's own endpoint) and a model id. With none, the Agent's own model. */
-  model: Schema.optionalKey(
-    Schema.Struct({ provider: Schema.NonEmptyString, model: Schema.NonEmptyString }),
-  ),
+  model: Schema.optionalKey(ProviderModel),
   timeoutSeconds: Schema.optionalKey(Schema.Number.check(isPositive)),
 });
 export type JudgeConfig = typeof JudgeConfig.Type;
@@ -202,6 +205,8 @@ export const OdinConfig = Schema.Struct({
   notification: Schema.optionalKey(Schema.Json),
   /** The Judge's model and timeout. See docs/configuration.md, "The Judge". */
   judge: Schema.optionalKey(JudgeConfig),
+  /** Shared memory is optional. A bad setting disables it without blocking chat. */
+  memory: Schema.optionalKey(Schema.Json),
   /**
    * The external MCP servers Odin can reach, read by `grantedConnections`. A
    * Connection the server cannot read warns and never fails the file

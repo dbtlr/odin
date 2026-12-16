@@ -23,6 +23,7 @@ export const requestOf = Schema.decodeUnknownSync(
  */
 export interface ScriptedReply {
   readonly text?: string;
+  readonly finishReason?: 'content_filter' | 'length';
   readonly toolCalls?: ReadonlyArray<{
     readonly id: string;
     readonly name: string;
@@ -75,7 +76,7 @@ function streamOf(reply: ScriptedReply): Response {
       { headers: { 'content-type': 'text/event-stream' } },
     );
   }
-  const finish = `data: ${JSON.stringify(chunk({}, toolCalls.length > 0 ? 'tool_calls' : 'stop'))}\n\n`;
+  const finish = `data: ${JSON.stringify(chunk({}, reply.finishReason ?? (toolCalls.length > 0 ? 'tool_calls' : 'stop')))}\n\n`;
   return new Response(`${events}${finish}data: [DONE]\n\n`, {
     headers: { 'content-type': 'text/event-stream' },
   });

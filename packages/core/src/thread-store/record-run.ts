@@ -1,3 +1,4 @@
+import { bodyText } from '../model-answer.ts';
 import { randomUUID } from 'node:crypto';
 import { EventType } from '@tanstack/ai';
 import type { FetchWrapper, StreamChunk } from '@tanstack/ai';
@@ -287,18 +288,6 @@ function replyOf(
 export interface ModelCallTarget {
   readonly provider: string;
   readonly model: string;
-}
-
-/**
- * The text of a request body as `fetch` was given it, when it is text or
- * bytes. The OpenAI-compatible adapter sends its JSON as a string.
- */
-function bodyText(init: RequestInit | undefined): string | undefined {
-  const body = init?.body;
-  if (typeof body === 'string') {
-    return body;
-  }
-  return ArrayBuffer.isView(body) ? new TextDecoder().decode(body) : undefined;
 }
 
 /**

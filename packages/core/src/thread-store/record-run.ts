@@ -755,7 +755,12 @@ export function recordRun({
                 ? {
                     toolCallId: call.id,
                     outcome: 'returned',
-                    content: JSON.stringify(result.value) ?? 'null',
+                    // A tool that answers with text, as a Connection's does,
+                    // is recorded as that text; any other result as its JSON.
+                    content:
+                      typeof result.value === 'string'
+                        ? result.value
+                        : (JSON.stringify(result.value) ?? 'null'),
                     durationMs,
                   }
                 : {

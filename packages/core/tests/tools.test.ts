@@ -1,3 +1,4 @@
+import { convertSchemaToJsonSchema } from '@tanstack/ai';
 import { Effect, Exit, Schema } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import {
@@ -82,7 +83,7 @@ test('the registry finds a tool by name and offers each tool by name, descriptio
     offeredTools(registry).map(({ name, description, inputSchema }) => ({
       name,
       description,
-      schema: inputSchema?.['~standard'].jsonSchema?.input({ target: 'draft-07' }),
+      schema: convertSchemaToJsonSchema(inputSchema),
     })),
   ).toMatchObject([
     {

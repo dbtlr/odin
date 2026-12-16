@@ -8,6 +8,8 @@ import {
   configuredJudge,
   configuredNotification,
   configuredPolicy,
+  connectionPool,
+  grantedConnections,
   makeRunStop,
   putPolicyInForce,
   recordRun,
@@ -18,10 +20,12 @@ import {
   threadModelMessages,
   threadStoreLayer,
   toolRegistry,
+  toolsBeside,
 } from '@odin/core';
 import type {
   AgentConfig,
   Approval,
+  ConnectionPool,
   ContinuedRun,
   Exchange,
   Judge,
@@ -69,6 +73,32 @@ const replying = (processGlobal[replyingKey] ??= new Set<string>());
 const ownRuns = (processGlobal[ownRunsKey] ??= new Set<string>());
 const liveRuns = (processGlobal[liveRunsKey] ??= new Map<string, RunStop>());
 
+// The Agent's Connections, started once per process and kept open across
+// Runs (docs/configuration.md, "Connections"). Kept on the process for the
+// same reason as the Runs above, so a reloaded module does not start a second
+// child process for each stdio Connection.
+const connectionsKey = Symbol.for('@odin/odin/connections');
+const connectionsGlobal: typeof globalThis & { [connectionsKey]?: ConnectionPool } = globalThis;
+
+/**
+ * The Agent's Connections under `config`. The first call reads them, logs a
+ * warning for each Connection the server cannot read, and keeps the pool for
+ * the life of the process; the file is read once, so later calls get it too.
+ */
+function connectionsFor(config: OdinConfig): ConnectionPool {
+  const kept = connectionsGlobal[connectionsKey];
+  if (kept !== undefined) {
+    return kept;
+  }
+  const { connections, warnings } = grantedConnections(config);
+  for (const warning of warnings) {
+    console.error(warning);
+  }
+  const pool = connectionPool({ connections, env: process.env, cwd: process.cwd() });
+  connectionsGlobal[connectionsKey] = pool;
+  return pool;
+}
+
 /** Drops a Run's stop handle, unless another Run with the same id has replaced it. */
 function forgetLiveRun(runId: string, stop: RunStop): Effect.Effect<void> {
   return Effect.sync(() => {
@@ -83,14 +113,27 @@ function forgetLiveRun(runId: string, stop: RunStop): Effect.Effect<void> {
 const owner = { kind: 'owner' } as const;
 
 /**
- * The tools the Agent can call in one Run: Odin's own, which read and file the
- * Agent's Threads. The Policy decides each call before it starts (ADR-0003).
+ * The tools the Agent can call in one Run as it starts or continues: Odin's
+ * own, which read and file the Agent's Threads, then the tools of each
+ * Connection that answers, with a warning logged for each one left out. The
+ * Policy decides each call before it starts (ADR-0003).
  */
 const serverToolsOf = (
   store: typeof ThreadStore.Service,
   agentName: string,
   run: { readonly threadId: string; readonly runId: string },
-) => toolRegistry(odinTools({ store, agentName, ...run }));
+  connections: ConnectionPool,
+) =>
+  Effect.map(connections.tools, (gathered) => {
+    const { tools, warnings } = toolsBeside(
+      odinTools({ store, agentName, ...run }),
+      gathered.tools,
+    );
+    for (const warning of [...gathered.warnings, ...warnings]) {
+      console.error(warning);
+    }
+    return toolRegistry(tools);
+  });
 
 /** The Judge of a Run of `agent` under `config`, reached through the Agent's provider `provider`. */
 function judgeOf(config: OdinConfig, agent: AgentConfig, provider: string): Judge {
@@ -152,6 +195,8 @@ function openAndRecover(config: OdinConfig, file: string) {
           origin: process.env['ODIN_ORIGIN'],
         }).pipe(Scope.provide(scope));
       }
+      // Read now, so each Connection the server cannot read warns as the store opens.
+      connectionsFor(config);
       // Before recovery, so a continued Run's tool calls name a recorded table.
       const policy = configuredPolicy(config);
       yield* putPolicyInForce(policy).pipe(Effect.provideContext(storeContext));
@@ -177,6 +222,7 @@ function openAndRecover(config: OdinConfig, file: string) {
             provider: saved.model.provider,
             continued: run,
             storeContext,
+            connections: connectionsFor(config),
           }),
         {
           concurrency: 'unbounded',
@@ -209,6 +255,7 @@ function startContinuation({
   provider,
   continued,
   storeContext,
+  connections,
 }: {
   readonly agent: AgentConfig | undefined;
   readonly policy: PolicyInForce;
@@ -217,6 +264,7 @@ function startContinuation({
   readonly provider: string;
   readonly continued: ContinuedRun;
   readonly storeContext: Context.Context<ThreadStore>;
+  readonly connections: ConnectionPool;
 }): Effect.Effect<void> {
   const retry = continued.run;
   return Effect.gen(function* () {
@@ -259,6 +307,7 @@ function startContinuation({
       step: continued.step + 1,
       stop,
       storeContext,
+      connections,
     }).pipe(Effect.onError(() => forgetLiveRun(retry.id, stop)));
     // Reading the response is what pulls the Run, as a client would. Its first
     // chunk is in the live output once the first read returns.
@@ -322,6 +371,7 @@ function streamRun({
   step = 1,
   stop,
   storeContext,
+  connections,
 }: {
   readonly agent: AgentConfig;
   readonly adapter: AnyTextAdapter;
@@ -337,12 +387,16 @@ function streamRun({
   readonly step?: number;
   readonly stop: RunStop;
   readonly storeContext: Context.Context<ThreadStore>;
+  /** The Agent's Connections, whose tools the Run offers beside Odin's own. */
+  readonly connections: ConnectionPool;
 }): Effect.Effect<Response, StoreError> {
-  return Effect.sync(() => {
-    const serverTools = serverToolsOf(Context.get(storeContext, ThreadStore), agent.name, {
-      threadId,
-      runId,
-    });
+  return Effect.gen(function* () {
+    const serverTools = yield* serverToolsOf(
+      Context.get(storeContext, ThreadStore),
+      agent.name,
+      { threadId, runId },
+      connections,
+    );
     const run = recordRun({
       runId,
       threadId,
@@ -460,6 +514,7 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
           runId,
           stop,
           storeContext,
+          connections: connectionsFor(config),
         });
       }).pipe(Effect.onError(() => forgetLiveRun(runId, stop)));
     }).pipe(Effect.provideContext(storeContext));
@@ -709,6 +764,7 @@ export function respondToApproval(request: Request): Effect.Effect<Response> {
         provider: saved.model.provider,
         continued: continued.value,
         storeContext,
+        connections: connectionsFor(config),
       });
       return Response.json({ activeRun: { runId: run.liveOutput, run: run.id } });
     }).pipe(Effect.provideContext(storeContext));

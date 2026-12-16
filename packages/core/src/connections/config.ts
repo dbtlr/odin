@@ -74,7 +74,9 @@ const unreadable = (place: number, entry: unknown, why: string) => {
     typeof entry === 'object' && entry !== null && 'name' in entry && typeof entry.name === 'string'
       ? `, “${entry.name}”,`
       : '';
-  return `Connection ${place}${name} cannot be read: ${why} The Agent runs without it until it is fixed.`;
+  // A schema's message spans lines; the closing sentence then takes its own.
+  const gap = why.includes('\n') ? '\n' : ' ';
+  return `Connection ${place}${name} cannot be read: ${why}${gap}The Agent runs without it until it is fixed.`;
 };
 
 function transportOf(entry: Entry): ConnectionTransport | string {

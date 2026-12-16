@@ -1,4 +1,4 @@
-import type { JSONSchema } from '@tanstack/ai';
+import type { SchemaInput } from '@tanstack/ai';
 import { Effect, Schema } from 'effect';
 import { ToolError, approvalArgument } from '../tools.ts';
 import type { ApprovalText, OdinTool, ToolClass } from '../tools.ts';
@@ -13,7 +13,8 @@ import type { ApprovalText, OdinTool, ToolClass } from '../tools.ts';
 export interface ListedTool {
   readonly name: string;
   readonly description: string;
-  readonly inputSchema: JSONSchema;
+  /** The server's JSON Schema for the arguments; none for a tool that lists none. */
+  readonly inputSchema: SchemaInput | undefined;
   readonly annotations?: unknown;
 }
 
@@ -142,7 +143,7 @@ export function connectionTool({
     name,
     description: listed.description,
     toolClass,
-    inputSchema: listed.inputSchema,
+    inputSchema: listed.inputSchema ?? { type: 'object', properties: {} },
     connection,
     prepare: (argumentsText) =>
       Effect.map(argumentsOf(name, argumentsText), (args) => ({

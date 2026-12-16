@@ -1,0 +1,246 @@
+// Starting the Agent's Connections and gathering their tools when a Run starts
+// or continues (docs/configuration.md, "Starting and failing"), against real
+// MCP servers over loopback HTTP and stdio, and a stand-in for timing.
+import { Effect, Schema } from 'effect';
+import { afterEach, expect, test } from 'vite-plus/test';
+import { connectMcp, connectionPool, defaultStartTimeoutMs, toolsBeside } from '../src/index.ts';
+import type { ConnectClient, ConnectionConfig, ConnectionPool, OdinTool } from '../src/index.ts';
+import { startHttpMcpServer, stdioServerPath } from './fixtures/mcp-servers.ts';
+import type { HttpMcpServer } from './fixtures/mcp-servers.ts';
+
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    await cleanup();
+  }
+});
+
+async function httpServer(): Promise<HttpMcpServer> {
+  const server = await startHttpMcpServer({
+    tools: [
+      {
+        name: 'echo',
+        description: 'Echo the text back.',
+        inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+        annotations: { readOnlyHint: true },
+        handler: (args) => ({ content: [{ type: 'text', text: String(args['text']) }] }),
+      },
+    ],
+  });
+  cleanups.push(server.close);
+  return server;
+}
+
+function poolOf(
+  connections: ReadonlyArray<ConnectionConfig>,
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>>;
+    readonly connect?: ConnectClient;
+    readonly startTimeoutMs?: number;
+  } = {},
+): ConnectionPool {
+  const pool = connectionPool({
+    connections,
+    env: options.env ?? { PATH: process.env['PATH'] ?? '' },
+    cwd: process.cwd(),
+    connect: options.connect ?? connectMcp,
+    startTimeoutMs: options.startTimeoutMs ?? defaultStartTimeoutMs,
+  });
+  cleanups.push(() => Effect.runPromise(pool.close));
+  return pool;
+}
+
+const http = (
+  name: string,
+  url: string,
+  headers: Record<string, string> = {},
+): ConnectionConfig => ({
+  name,
+  transport: { kind: 'http', url, headers },
+  tools: {},
+});
+const stdio = (name: string, env: ReadonlyArray<string> = []): ConnectionConfig => ({
+  name,
+  transport: { kind: 'stdio', command: 'node', args: [stdioServerPath], env, cwd: undefined },
+  tools: { env: 'read' },
+});
+
+const gather = (pool: ConnectionPool) => Effect.runPromise(pool.tools);
+const names = (tools: ReadonlyArray<OdinTool>) => tools.map(({ name }) => name);
+async function call(tool: OdinTool | undefined, argumentsText = '{}'): Promise<string> {
+  if (tool === undefined) {
+    throw new Error('no such tool');
+  }
+  const prepared = await Effect.runPromise(tool.prepare(argumentsText));
+  const result = await Effect.runPromise(prepared.run);
+  return typeof result === 'string' ? result : JSON.stringify(result);
+}
+
+test('a granted http Connection offers its tools, and a call returns the server result', async () => {
+  const server = await httpServer();
+  const { tools, warnings } = await gather(poolOf([http('docs', server.url)]));
+  expect(warnings).toEqual([]);
+  expect(names(tools)).toEqual(['docs_echo']);
+  expect(tools[0]?.toolClass).toBe('consequential');
+  expect(await call(tools[0], '{"text":"hello"}')).toBe('hello');
+});
+
+test('an http Connection sends each configured header from its environment variable', async () => {
+  const server = await httpServer();
+  const pool = poolOf([http('docs', server.url, { Authorization: 'DOCS_AUTH' })], {
+    env: { DOCS_AUTH: 'Bearer token-1' },
+  });
+  const { tools } = await gather(pool);
+  await call(tools[0], '{"text":"hi"}');
+  expect(server.requests.length).toBeGreaterThan(0);
+  expect(server.requests.every((headers) => headers.authorization === 'Bearer token-1')).toBe(true);
+});
+
+test('a Connection whose header variable is not set is left out, with a warning that names it', async () => {
+  const server = await httpServer();
+  const unset: ReadonlyArray<Readonly<Record<string, string | undefined>>> = [
+    {},
+    { DOCS_AUTH: '' },
+  ];
+  for (const env of unset) {
+    const { tools, warnings } = await gather(
+      poolOf([http('docs', server.url, { Authorization: 'DOCS_AUTH' })], { env }),
+    );
+    expect(tools).toEqual([]);
+    expect(warnings).toEqual([expect.stringMatching(/docs.*DOCS_AUTH.*not set or is empty/)]);
+  }
+  expect(server.requests).toEqual([]);
+});
+
+test('a stdio child sees only the variables its configuration names', async () => {
+  const { tools } = await gather(
+    poolOf([stdio('local', ['NAMED', 'ABSENT'])], {
+      env: { PATH: process.env['PATH'] ?? '', NAMED: 'x', ODIN_TEST_SECRET: 'secret' },
+    }),
+  );
+  const env = await call(tools.find(({ name }) => name === 'local_env'));
+  expect(
+    Object.keys(Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))(env)),
+  ).toEqual(['NAMED']);
+});
+
+test('a stdio command that is not on the server PATH is left out, with a warning', async () => {
+  const { tools, warnings } = await gather(
+    poolOf([
+      {
+        ...stdio('local'),
+        transport: {
+          kind: 'stdio',
+          command: 'no-such-odin-server',
+          args: [],
+          env: [],
+          cwd: undefined,
+        },
+      },
+    ]),
+  );
+  expect(tools).toEqual([]);
+  expect(warnings).toEqual([expect.stringMatching(/local.*no-such-odin-server/)]);
+});
+
+test('a Connection that cannot start is left out, and the others still offer their tools', async () => {
+  const server = await httpServer();
+  const { tools, warnings } = await gather(
+    poolOf([http('down', 'http://127.0.0.1:1/mcp'), http('docs', server.url)]),
+  );
+  expect(names(tools)).toEqual(['docs_echo']);
+  expect(warnings).toEqual([
+    expect.stringMatching(/^The Connection down could not start: .*runs without it/),
+  ]);
+});
+
+test('a Connection that does not answer in time is left out of that Run, and joins a later one', async () => {
+  let answer: (() => void) | undefined;
+  const connect: ConnectClient = () =>
+    new Promise((resolve) => {
+      answer = () =>
+        resolve({
+          tools: async () => [{ name: 'list', description: 'List.', inputSchema: undefined }],
+          callTool: async () => ({ content: [] }),
+          close: async () => {},
+        });
+    });
+  const pool = poolOf([http('slow', 'http://127.0.0.1:1/mcp')], { connect, startTimeoutMs: 20 });
+  const first = await gather(pool);
+  expect(first.tools).toEqual([]);
+  expect(first.warnings).toEqual([expect.stringMatching(/slow.*did not answer within/)]);
+  answer?.();
+  expect(names((await gather(pool)).tools)).toEqual(['slow_list']);
+});
+
+test('a Connection that failed to start is tried again when the next Run starts', async () => {
+  let attempts = 0;
+  const connect: ConnectClient = async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      throw new Error('refused');
+    }
+    return {
+      tools: async () => [{ name: 'list', description: 'List.', inputSchema: undefined }],
+      callTool: async () => ({ content: [] }),
+      close: async () => {},
+    };
+  };
+  const pool = poolOf([http('flaky', 'http://127.0.0.1:1/mcp')], { connect });
+  expect((await gather(pool)).tools).toEqual([]);
+  expect(names((await gather(pool)).tools)).toEqual(['flaky_list']);
+  expect(attempts).toBe(2);
+});
+
+test('a Connection stays open across Runs', async () => {
+  let attempts = 0;
+  const connect: ConnectClient = async () => {
+    attempts += 1;
+    return {
+      tools: async () => [{ name: 'list', description: 'List.', inputSchema: undefined }],
+      callTool: async () => ({ content: [] }),
+      close: async () => {},
+    };
+  };
+  const pool = poolOf([http('steady', 'http://127.0.0.1:1/mcp')], { connect });
+  await gather(pool);
+  await gather(pool);
+  expect(attempts).toBe(1);
+});
+
+test('a stdio Connection whose child exits is started again by the next Run', async () => {
+  const pool = poolOf([stdio('local')]);
+  const first = await gather(pool);
+  await call(first.tools.find(({ name }) => name === 'local_exit'));
+  await expect(call(first.tools.find(({ name }) => name === 'local_env'))).rejects.toThrow(
+    /The Connection local could not run env/,
+  );
+  const second = await gather(pool);
+  expect(second.warnings).toEqual([]);
+  expect(typeof (await call(second.tools.find(({ name }) => name === 'local_env')))).toBe('string');
+});
+
+const own = (name: string): OdinTool => ({
+  name,
+  description: name,
+  toolClass: 'read',
+  inputSchema: { type: 'object' },
+  prepare: () => Effect.die('unused'),
+  check: () => Effect.succeed(null),
+});
+
+test('a Connection tool whose full name another tool has, or a model cannot call, is left out with a warning', () => {
+  const fromConnections = [
+    { ...own('rename_thread'), connection: 'rename' },
+    { ...own(`docs_${'x'.repeat(70)}`), connection: 'docs' },
+    { ...own('docs_ok'), connection: 'docs' },
+    { ...own('docs_ok'), connection: 'docs' },
+  ];
+  const { tools, warnings } = toolsBeside([own('rename_thread')], fromConnections);
+  expect(names(tools)).toEqual(['rename_thread', 'docs_ok']);
+  expect(warnings).toEqual([
+    expect.stringMatching(/rename_thread.*another tool/),
+    expect.stringMatching(/docs_x+.*1 to 64/),
+    expect.stringMatching(/docs_ok.*another tool/),
+  ]);
+});

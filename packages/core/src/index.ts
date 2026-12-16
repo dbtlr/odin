@@ -37,6 +37,17 @@ export {
   type ConnectionContent,
   type ListedTool,
 } from './connections/tools.ts';
+export {
+  connectionPool,
+  connectMcp,
+  defaultStartTimeoutMs,
+  toolsBeside,
+  type ConnectClient,
+  type ConnectContext,
+  type ConnectionClient,
+  type ConnectionPool,
+  type GatheredTools,
+} from './connections/pool.ts';
 export { textAdapterFor } from './model-adapter.ts';
 export { startRun, type RunMessages } from './run.ts';
 export {

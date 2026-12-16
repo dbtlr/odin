@@ -176,6 +176,9 @@ export interface ToolRegistry {
 // The names the OpenAI-compatible Chat Completions API accepts for a function.
 const toolName = /^[A-Za-z0-9_-]{1,64}$/;
 
+/** True for a name a model can call: 1 to 64 letters, digits, underscores or hyphens. */
+export const isCallableToolName = (name: string): boolean => toolName.test(name);
+
 /** Collects `tools` into a registry. Two tools with one name, or a name a model cannot call, is a programming error. */
 export function toolRegistry(tools: ReadonlyArray<OdinTool>): ToolRegistry {
   const byName = new Map<string, OdinTool>();

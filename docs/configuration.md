@@ -224,7 +224,7 @@ Every value in `env` and `headers` is a variable name: letters, digits and under
 
 ### The tools the Agent sees
 
-The Agent sees each tool of a Connection as the Connection's name, an underscore and the server's name for the tool: the server `mimir`'s tool `create_task` is `mimir_create_task`. That full name is the one a [Policy rule](#the-table)'s `tool` names. The model is offered the server's description and input schema as the server lists them.
+The Agent sees each tool of a Connection as the Connection's name, an underscore and the server's name for the tool: the server `mimir`'s tool `create_task` is `mimir_create_task`. That full name is the one a [Policy rule](#the-table)'s `tool` names. The model is offered the server's description and input schema as the server lists them. Odin checks only that a call's arguments are a JSON object; the server checks them against its schema when the call runs.
 
 A tool is left out, with a warning that names it, when its full name is not 1 to 64 letters, digits, underscores or hyphens, or when another tool, one Odin defines included, already has that name.
 
@@ -234,13 +234,13 @@ A tool is left out, with a warning that names it, when its full name is not 1 to
 
 **Approvals.** Odin writes a Connection tool's Approval, since the server cannot be trusted to: the request names the Connection, the tool and each argument, as in “Let mimir run create_task with title “Plan the week”, parent “ODIN-17”?”, with the buttons “Run it” and “Don’t run it”. An argument shows its name and its value, text as it is and any other value as compact JSON, and the name and the value are each cleaned, cut and isolated as every argument a model chose is ([thread-store.md](thread-store.md#waiting-for-the-owner)), so neither a name the server chose nor a value the model chose can disguise the sentence. A call shows at most six arguments, then the number of the rest, as in “and 2 more arguments”. A call with no arguments reads “with no arguments”.
 
-**Results.** The model is sent the text of the result the server returns, its text parts joined by blank lines. A result with no text part and structured content is sent as that structured content's JSON. An image, audio or embedded resource part is named in place of its contents, such as `[image: image/png]`. A result longer than 100,000 characters is cut there, with a line that says how much was left out. A result the server marks as an error is recorded as a failed call, with its text as the reason the model reads. A server that asks for the owner's input during a call is declined.
+**Results.** The model is sent the text of the result the server returns, its text parts joined by blank lines. A result with no text part and structured content is sent as that structured content's JSON. An image, audio or embedded resource part is named in place of its contents, such as `[image: image/png]`. A result longer than 100,000 characters is cut there, with a line that says how much was left out. A result the server marks as an error is recorded as a failed call, with its text as the reason the model reads. A server that asks for the owner's input during a call gets an error, and the call usually fails with the reason the MCP client gives.
 
 ### Starting and failing
 
-Odin starts a Connection the first time a Run of the Agent needs its tools, and keeps it open for later Runs. Each time a Run starts or continues, Odin gathers the tools of each Connection the Agent names, and the Run offers that set for every Model call until it ends or waits. The [Context](thread-store.md#model-calls-and-contexts) of each of the Run's Model calls records the tools that call was offered.
+Odin starts a Connection the first time a Run of the Agent needs its tools, and keeps it open for later Runs. Each time a Run starts or continues, Odin lists the tools of each Connection the Agent names again, so a tool the server adds or removes reaches the next Run, and the Run offers that set for every Model call until it ends or waits. The [Context](thread-store.md#model-calls-and-contexts) of each of the Run's Model calls records the tools that call was offered.
 
-A Connection that cannot start, cannot list its tools, needs a `headers` variable that is not set or is empty, or does not answer within 10 seconds is left out of that Run, with a warning in the server's log that names it and says why. The Agent's other tools still work. Odin tries the Connection again when the next Run starts or continues. A Connection that closes, such as a child process that exits, is started again the same way.
+A Connection that cannot start, cannot list its tools, needs a `headers` variable that is not set or is empty, or does not answer within 10 seconds is left out of that Run, with a warning in the server's log that names it and says why. The Agent's other tools still work. Odin starts a Connection that failed again when the next Run starts or continues; one that cannot list its tools is closed first. A start that has not answered within 10 seconds keeps going: a later Run waits for the same start, and uses the Connection once it has answered. A Connection that closes, such as a child process that exits, is started again the same way.
 
 A call to a Connection that has closed fails, with a reason the model can read. So does a call decided before the Run waited or a restart cut it off, such as an approved call, when its Connection is left out of the Run as it continues: it keeps its decision and never runs late. A call that does not return within 60 seconds fails the same way. A stop interrupts a running call, as it does any tool. A restart that cuts off a call follows the rules for every tool ([thread-store.md](thread-store.md#the-tool-loop)): a `read` runs again, and any other call is recorded as cut off and never runs twice.
 
@@ -248,10 +248,10 @@ A call to a Connection that has closed fails, with a reason the model can read. 
 
 A `connections` value that is not an array is unreadable as a whole, and the Agent gets no Connections. An entry is unreadable when it is not an object, has a field this reference does not list, has a `name` that breaks the rule above or repeats an earlier one, has neither or both of `stdio` and `http`, or has a field of the wrong type. A `tools` entry whose value is not a Tool class leaves that tool `consequential`. A name in `agent.connections` that no readable Connection has is ignored.
 
-None of these fails the file. The server logs a warning for each when it opens the Thread store, naming the entry by its `name` or by its place in the array, counted from 1, and saying what is wrong, for example:
+None of these fails the file. The server logs a warning for each when it opens the Thread store, naming the entry by its place in the array, counted from 1, and by its `name` when it has a readable one, and saying what is wrong, for example:
 
 ```text
-Connection 2 cannot be read: it has both stdio and http. Name one. The Agent runs without it until it is fixed.
+Connection 2, “tracker”, cannot be read: it has both stdio and http. Name one. The Agent runs without it until it is fixed.
 ```
 
 Fix the file and restart the server to bring the Connection back.

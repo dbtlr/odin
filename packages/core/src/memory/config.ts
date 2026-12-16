@@ -1,10 +1,10 @@
 import { Option, Schema } from 'effect';
-import { configuredProviders, JudgeConfig } from '../agent-config.ts';
+import { configuredProviders, ProviderModel } from '../agent-config.ts';
 import type { OdinConfig } from '../agent-config.ts';
 
 const MemorySettings = Schema.Struct({
   provider: Schema.optionalKey(Schema.Literal('markdown')),
-  model: JudgeConfig.fields.model,
+  model: Schema.optionalKey(ProviderModel),
 });
 const decode = Schema.decodeUnknownOption(MemorySettings, { onExcessProperty: 'error' });
 

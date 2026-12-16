@@ -6,8 +6,6 @@ import {
   answerApproval,
   runInProgress,
   configuredJudge,
-  configuredMemory,
-  markdownMemory,
   configuredNotification,
   configuredPolicy,
   connectionPool,
@@ -51,6 +49,7 @@ import { initializeSettings, readSettings, runtimeAgent } from './settings-store
 import type { SavedSettings } from './settings-store.ts';
 import { loadConfig } from './config.ts';
 import { notifyApprovals, ntfyChannel } from './notifications.ts';
+import { openMemory } from './memory.ts';
 import { odinTools } from './odin-tools.ts';
 import { serverVersion } from './server-version.ts';
 
@@ -206,11 +205,7 @@ function openAndRecover(config: OdinConfig, file: string) {
       yield* putPolicyInForce(policy).pipe(Effect.provideContext(storeContext));
       const saved = yield* readSettings(store);
       const agent = runtimeAgent(config, saved);
-      const { settings, warning } = configuredMemory(config);
-      if (warning) {
-        console.error(warning);
-      }
-      memory = settings ? markdownMemory(file, saved.id) : undefined;
+      memory = yield* openMemory(config, file, store, saved.id).pipe(Scope.provide(scope));
       const continued = yield* recoverRuns({
         agent,
         inForce: inForceOf(saved),

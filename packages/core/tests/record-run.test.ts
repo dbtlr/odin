@@ -14,6 +14,12 @@ const withStore = tempStoreRunner();
 
 /** The store methods a stand-in store does not use. */
 const unusedStore = {
+  consolidations: {
+    start: () => Effect.die('unused'),
+    read: () => Effect.die('unused'),
+    request: () => Effect.die('unused'),
+    finish: () => Effect.die('unused'),
+  },
   agent: () => Effect.die('unused'),
   chatView: () => Effect.die('unused'),
   thread: () => Effect.die('unused'),

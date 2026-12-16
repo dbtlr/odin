@@ -16,7 +16,7 @@ const validId = /^[a-z0-9][a-z0-9-]{0,63}$/u;
 const id = Schema.String.check(Schema.isPattern(validId)).annotate({
   description: 'Short lowercase subject id, using letters, digits and hyphens.',
 });
-const profile = Schema.NonEmptyString.check(Schema.isMaxLength(4000));
+export const ProfileText = Schema.NonEmptyString.check(Schema.isMaxLength(4000));
 const Note = Schema.Struct({
   id,
   when: Schema.NonEmptyString.check(
@@ -38,7 +38,7 @@ const Save = Schema.Struct({
     }),
   ),
   profile: Schema.optionalKey(
-    profile.annotate({ description: 'Optional full updated profile. Keep unrelated details.' }),
+    ProfileText.annotate({ description: 'Optional full updated profile. Keep unrelated details.' }),
   ),
 });
 
@@ -232,5 +232,11 @@ export function markdownMemory(file: string, agentId: string) {
       }),
     }),
   ];
-  return { tools, recall };
+  return {
+    tools,
+    recall,
+    agentId,
+    snapshot: snapshot(),
+    writeProfile: (text: string) => io(() => replace(profilePath, text)),
+  };
 }

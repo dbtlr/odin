@@ -1,11 +1,11 @@
-import { configuredMemory } from '../src/memory/config.ts';
-import { agent } from './fixtures.ts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
 import { beforeEach, expect, test } from 'vite-plus/test';
 import { markdownMemory } from '../src/memory/markdown.ts';
+import { configuredMemory } from '../src/memory/config.ts';
+import { agent } from './fixtures.ts';
 import { call } from './fixtures/history.ts';
 
 let file: string;

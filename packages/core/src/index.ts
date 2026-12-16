@@ -154,3 +154,4 @@ export { configuredJudge, judgeInstructions, type Judge } from './judge.ts';
 export { configuredProviders, JudgeConfig } from './agent-config.ts';
 export { configuredMemory } from './memory/config.ts';
 export { markdownMemory, type MemoryProvider } from './memory/markdown.ts';
+export { consolidate, profileModel } from './memory/consolidation.ts';

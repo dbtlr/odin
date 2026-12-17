@@ -159,9 +159,9 @@ The server reads the table when it starts and keeps it until it restarts. It rec
 
 ## Memory
 
-Omit `memory` for [Markdown memory](memory.md) beside the Thread store, including on upgrade. Set `"memory": false` to turn it off. Changes take effect on restart. The server needs write access beside the database. Include its sibling `.memory` directory in private backups.
+Omit `memory` for [Markdown memory](memory.md) beside the Thread store, including on upgrade. Set `"memory": false` to disable the provider, its tools and daily consolidation. The Agent still loads and can edit its [two local briefs](memory.md#agent-briefs). Changes take effect on restart. The server needs write access beside the database. Include its sibling `.memory` directory in private backups.
 
-On days when memory has changed, the background model receives saved notes and the profile for consolidation. By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
+With Markdown, on days when memory has changed, the background model receives saved notes and the profile for consolidation. By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
 
 ```json
 {
@@ -172,7 +172,20 @@ On days when memory has changed, the background model receives saved notes and t
 }
 ```
 
-Both fields are optional. An invalid memory setting warns and disables memory until corrected.
+Both Markdown fields are optional. To use Hindsight instead, configure the API root and a bank dedicated to this Agent. Use a different bank for each Agent. Keep the destination stable while calls are pending. Use HTTPS outside loopback.
+
+```json
+{
+  "memory": {
+    "provider": "hindsight",
+    "baseURL": "http://127.0.0.1:8888",
+    "bank": "chief-of-staff",
+    "apiKeyEnv": "HINDSIGHT_API_KEY"
+  }
+}
+```
+
+`baseURL` is an HTTP or HTTPS URL without credentials, query or fragment. Odin appends `/v1/default/banks/<bank>` and the operation path. Use letters, digits, underscores or hyphens for `bank`. Omit `apiKeyEnv` for an unauthenticated server. Otherwise set the named environment variable to the bearer token. A missing key or invalid setting warns and disables the provider until corrected and restarted. There is no fallback to another bank or provider. Hindsight uses its own models, so `memory.model` applies only to Markdown.
 
 ## The Judge
 

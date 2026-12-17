@@ -114,3 +114,36 @@ export function approvalCovers(approval: AdvanceApproval, action: FixedAction): 
     canonicalJson(approval.arguments) === canonicalJson(action.arguments)
   );
 }
+
+const PermissionSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal('action'),
+    action: FixedAction,
+    approval: Schema.NullOr(AdvanceApproval),
+  }),
+  Schema.Struct({ kind: Schema.Literal('tool'), tool: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('history'), destination: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal('memory') }),
+  Schema.Struct({ kind: Schema.Literal('own-executions') }),
+]);
+
+/**
+ * What a Schedule tool's check records of a proposal, as the `value` of its
+ * check: the Schedule's revision it read (null for a new Schedule), its
+ * name, the whole scope the call would leave it with, the permissions that
+ * scope adds, and the display names of the tools it names. The call runs
+ * only against exactly this, and an Approval shows it.
+ */
+export const ScheduleProposal = Schema.Struct({
+  revision: Schema.NullOr(Schema.String),
+  name: Schema.String,
+  scope: Schema.Struct({
+    action: Schema.NullOr(FixedAction),
+    approval: Schema.NullOr(AdvanceApproval),
+    access: ScheduleAccess,
+    destination: Schema.String,
+  }),
+  added: Schema.Array(PermissionSchema),
+  titles: Schema.Record(Schema.String, Schema.String),
+});
+export type ScheduleProposal = typeof ScheduleProposal.Type;

@@ -257,6 +257,11 @@ const storedSamples: ReadonlyArray<{
       '{"_tag":"ToolCallDecided","threadId":"x1","runId":"r9","toolCallId":"call-1","toolClass":"consequential","principal":{"kind":"schedule","scheduleId":"disk-check"},"outcome":"allow","rule":{"source":"default","row":"schedule-consequential"},"tableId":"p1","raisedForUnreadableRule":false,"ownerChoice":null,"advanceApproval":{"tool":"fleet_prune","arguments":{"days":7},"version":"2"}}',
   },
   {
+    type: 'ToolCallDecided',
+    version: 4,
+    payload: String.raw`{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-4","toolClass":"reversible-scoped","principal":{"kind":"owner"},"outcome":"ask","rule":{"source":"default","row":"owner-reversible-scoped"},"tableId":"p1","raisedForUnreadableRule":false,"ownerChoice":{"choice":"schedule","value":"{\"revision\":null}","raised":true},"advanceApproval":null}`,
+  },
+  {
     type: 'ToolCallStarted',
     version: 2,
     payload: String.raw`{"_tag":"ToolCallStarted","threadId":"x1","runId":"r9","step":2,"toolCallId":"call-1","name":"fleet_prune","toolClass":"consequential","principal":{"kind":"schedule","scheduleId":"disk-check"},"arguments":"{\"days\":7}"}`,
@@ -372,6 +377,12 @@ const storedSamples: ReadonlyArray<{
     version: 2,
     payload:
       '{"_tag":"ApprovalRequested","threadId":"t1","runId":"r1","approvalId":"a3","toolCallId":"call-3","toolName":"rename_thread","text":{"request":"Rename this Thread to “Fleet restart plan”? You titled it “Restart valhalla Saturday”.","approve":"Rename it","deny":"Keep the title"},"why":{"source":"owner-choice","choice":"title"}}',
+  },
+  {
+    type: 'ApprovalRequested',
+    version: 3,
+    payload:
+      '{"_tag":"ApprovalRequested","threadId":"t1","runId":"r1","approvalId":"a4","toolCallId":"call-4","toolName":"create_schedule","text":{"request":"Start Disk check?","approve":"Approve and start","deny":"Decline"},"why":{"source":"owner-choice","choice":"schedule"}}',
   },
   {
     type: 'RunWaiting',
@@ -525,4 +536,22 @@ test('upgrading a saved Identity discards only the old color and requires the or
   const current = { ...row, payload: JSON.stringify(upgraded) };
   expect(Exit.isFailure(Effect.runSyncExit(decodeStoredEvent(current)))).toBe(true);
   expect(Effect.runSync(decodeStoredEvent({ ...current, version: 2 }))).toEqual(upgraded);
+});
+
+test('a decision and an Approval of version 3 and 2 cannot carry a Schedule’s check', () => {
+  for (const [type, version, payload] of [
+    [
+      'ToolCallDecided',
+      3,
+      '{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-4","toolClass":"reversible-scoped","principal":{"kind":"owner"},"outcome":"ask","rule":{"source":"default","row":"owner-reversible-scoped"},"tableId":"p1","raisedForUnreadableRule":false,"ownerChoice":{"choice":"schedule","value":"{}","raised":true},"advanceApproval":null}',
+    ],
+    [
+      'ApprovalRequested',
+      2,
+      '{"_tag":"ApprovalRequested","threadId":"t1","runId":"r1","approvalId":"a4","toolCallId":"call-4","toolName":"create_schedule","text":{"request":"Start?","approve":"Start","deny":"Decline"},"why":{"source":"owner-choice","choice":"schedule"}}',
+    ],
+  ] as const) {
+    const exit = Effect.runSyncExit(decodeStoredEvent({ sequence: 9, type, version, payload }));
+    expect(Exit.isFailure(exit)).toBe(true);
+  }
 });

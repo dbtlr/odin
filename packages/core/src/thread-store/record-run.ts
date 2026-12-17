@@ -194,7 +194,7 @@ function withNote(note: string | undefined, ended: ToolCallEnd): ToolCallEnd {
   return note === undefined ? ended : { ...ended, content: `${note}\n${ended.content}` };
 }
 
-/** The end of a call that failed before its tool started: its tool is unknown, or its arguments do not fit. */
+/** A call that failed before its tool started, including a grant revoked since the model saw it. */
 function notStarted(call: ToolCallRecord, reason: string): ToolCallEnd {
   return { toolCallId: call.id, outcome: 'failed', content: reason, durationMs: null };
 }
@@ -340,6 +340,8 @@ export const makeRunStop: Effect.Effect<RunStop> = Effect.gen(function* () {
 /** The scheduler's fixed call of a Schedule's execution, as `recordRun` takes it. */
 export interface FixedCall {
   readonly id: string;
+  /** A direct report carries the tool's result without commentary for a model. */
+  readonly direct: boolean;
   /** The tool the action names, or none when no tool of that name is available now. */
   readonly tool: OdinTool | undefined;
   readonly approval: AdvanceApproval | null;
@@ -401,6 +403,7 @@ export function recordRun({
   judge = unconfiguredJudge(model),
   compaction,
   fixedCall,
+  canInvoke,
   modelAfterTools = Effect.succeed(true),
   contextPrefix = Effect.succeed([]),
   judgeEvidence,
@@ -435,6 +438,8 @@ export function recordRun({
    * the advance approval the call may use. No other call can use it.
    */
   readonly fixedCall?: FixedCall;
+  /** Recheck a scheduled Agent's grant after any review or wait, just before the call starts. */
+  readonly canInvoke?: (tool: OdinTool) => Effect.Effect<boolean, StoreError>;
   /**
    * Whether the Run makes a Model call once its open tool calls have
    * results. A Run that makes none completes there: a fixed action reported
@@ -449,6 +454,16 @@ export function recordRun({
    */
   readonly judgeEvidence?: Effect.Effect<JudgeEvidence, StoreError, ThreadStore>;
 }): Stream.Stream<StreamChunk, AIError | StoreError | CommandRejected, ThreadStore> {
+  /** The scheduler's own fixed call is independent of the Agent's grants. */
+  const revokedCall = (call: ToolCallRecord, tool: OdinTool) =>
+    canInvoke && call.id !== fixedCall?.id
+      ? Effect.map(canInvoke(tool), (granted) =>
+          granted
+            ? undefined
+            : notStarted(call, `${tool.name} is no longer granted to this Schedule.`),
+        )
+      : Effect.succeed(undefined);
+
   return Stream.unwrap(
     Effect.gen(function* () {
       const store = yield* ThreadStore;
@@ -770,7 +785,7 @@ export function recordRun({
         {
           start,
           recorded,
-          note,
+          note: modelNote,
           expectedVersion = call.advanceApproval?.version,
         }: {
           readonly start: boolean;
@@ -781,6 +796,7 @@ export function recordRun({
         },
       ) =>
         Effect.gen(function* () {
+          const note = fixedCall?.direct && fixedCall.id === call.id ? undefined : modelNote;
           const approved =
             call.approval?.state.kind === 'answered' && call.approval.state.answer === 'approved';
           const prepared = yield* Effect.exit(
@@ -791,6 +807,10 @@ export function recordRun({
               commands,
               withNote(note, notStarted(call, failureReason(prepared.cause))),
             );
+          }
+          const revoked = yield* revokedCall(call, tool);
+          if (revoked) {
+            return yield* endWith(commands, revoked);
           }
           if (start) {
             yield* store.executeAll([
@@ -879,8 +899,8 @@ export function recordRun({
        * `judge`, its own Context and the step of the reply that made the
        * call; it is no step of the Run, and its request and answer never
        * enter a reply's context. Its end commits in one transaction with
-       * `decided`, the verdict, and then the call's start on run or its
-       * Approval on ask, so a call is judged at most once. A call whose
+       * `decided`, the verdict and the start, failure or Approval of the call,
+       * so a call is judged at most once. A call whose
        * arguments do not fit fails without a Judge. A call cut off by a stop
        * or a restart before that commit has no decision, so a Run that
        * continues judges it again.
@@ -932,8 +952,12 @@ export function recordRun({
               wrapFetch: contextRecorder(modelCallId),
             });
             const { verdict } = reading;
-            const next: Command =
-              verdict === 'run'
+            // Recovery treats a recorded write start as a possible effect. If the
+            // owner revoked the grant during review, record the failure instead.
+            const revoked = verdict === 'run' ? yield* revokedCall(call, tool) : undefined;
+            const next: Command = revoked
+              ? { _tag: 'EndToolCall', runId, step: yield* takeStep, ...revoked }
+              : verdict === 'run'
                 ? {
                     _tag: 'StartToolCall',
                     runId,
@@ -984,11 +1008,11 @@ export function recordRun({
                 )
                 .pipe(Effect.andThen(Ref.set(committed, true))),
             );
-            return verdict;
+            return { verdict, revoked };
           });
           // A stop, or any other interruption, ends the Judge's Model call
           // with no verdict; the stop records the call as not run.
-          const verdict = yield* judging.pipe(
+          const { verdict, revoked } = yield* judging.pipe(
             Effect.onInterrupt(() =>
               Effect.gen(function* () {
                 if (yield* Ref.get(committed)) {
@@ -1013,6 +1037,9 @@ export function recordRun({
               }),
             ),
           );
+          if (revoked) {
+            return Option.some(revoked);
+          }
           return verdict === 'run'
             ? Option.some(yield* runAllowed(call, tool, principal, [], { start: false, recorded }))
             : Option.none<ToolCallEnd>();

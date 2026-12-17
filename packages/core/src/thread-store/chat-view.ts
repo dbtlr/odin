@@ -5,6 +5,10 @@ import { approvalArgument } from '../tools.ts';
 import { cutOffTwiceReason, retryStoppedReason } from './decider.ts';
 import type { Filing, Topic } from './decider.ts';
 import type { ApprovalReason, InputContent, StoredEvent, ToolCallOutcome } from './events.ts';
+import type { ScheduleRule } from '../schedules/rules.ts';
+import { ScheduleProposal } from '../schedules/model.ts';
+
+const decodeProposal = Schema.decodeUnknownOption(Schema.fromJsonString(ScheduleProposal));
 
 /** An Attachment as the chat page shows it, with the route that reads its bytes. */
 export interface ExchangeAttachment extends AttachmentRef {
@@ -54,15 +58,46 @@ export interface ExchangeApproval {
   readonly state: 'waiting' | 'approved' | 'declined' | 'retired';
   readonly answeredAt?: string;
   readonly waitedMs?: number;
+  /** For a call that creates or changes a Schedule: the whole scope it would leave, and what it adds. */
+  readonly proposal?: ScheduleProposal;
 }
+/** A report a Schedule delivered to a Thread, as its row names it (ADR-0012). */
+export interface ReportLine {
+  readonly scheduleId: string;
+  readonly scheduleName: string;
+  readonly executionId: string;
+  /** Whether the scheduler posted the tool's result directly or the Agent wrote it. */
+  readonly author: 'scheduler' | 'agent';
+  readonly deliveredAt: string;
+}
+
+/**
+ * A delivered report in the selected Thread's transcript: its text, the
+ * exchange it follows (null when it came before any), and, from the
+ * Schedule's records, when its execution started and the rule it ran under.
+ */
+export interface TranscriptReport extends ReportLine {
+  readonly text: string;
+  readonly afterInput: string | null;
+  readonly ranAt: string;
+  readonly rule: ScheduleRule | null;
+}
+
 export interface ThreadSummary extends Filing {
   readonly threadId: string;
-  /** The first Input's text, or its first attachment's name when it has no text. */
+  /**
+   * The title the Thread was given, else its first Input's text, or its
+   * first attachment's name when it has no text, or the Schedule's name when
+   * a report came first.
+   */
   readonly title: string;
   /** Whether `title` is an attachment's name. */
   readonly titleFromAttachment: boolean;
   readonly activityAt: string;
-  readonly latest: Exchange;
+  /** The latest exchange. Absent for a Thread that holds only reports. */
+  readonly latest?: Exchange;
+  /** The latest report, when one was delivered after the latest exchange. */
+  readonly report?: ReportLine;
 }
 /**
  * One tool call of a Run, as a reply's details list it: when it started and
@@ -106,7 +141,12 @@ export interface ChatView {
   readonly topics: ReadonlyArray<Topic>;
   readonly threads: ReadonlyArray<ThreadSummary>;
   readonly transcript: ReadonlyArray<TranscriptEntry>;
+  /** The selected Thread's delivered reports, in order. */
+  readonly reports: ReadonlyArray<TranscriptReport>;
 }
+
+/** What chat view reads of a report's execution and Schedule, which live outside its Thread. */
+export type ReportRecords = (report: ReportLine) => Pick<TranscriptReport, 'ranAt' | 'rule'>;
 
 const renamed = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ title: Schema.String, renamed: Schema.Boolean })),
@@ -192,6 +232,7 @@ export function chatViewOf(
   topics: ReadonlyArray<Topic>,
   filings: ReadonlyMap<string, Filing>,
   givenTitles: ReadonlyMap<string, string>,
+  records: ReportRecords = ({ deliveredAt }) => ({ ranAt: deliveredAt, rule: null }),
 ): ChatView {
   const titles = new Map<string, ReturnType<typeof titleOf>>();
   const inputs = new Map<string, Pick<Exchange, 'text' | 'attachments'>>();
@@ -209,6 +250,8 @@ export function chatViewOf(
     lines.set(id, { ...line, ...update });
     toolCalls.set(runId, lines);
   };
+  /** What each Schedule tool call's check recorded, by its Run and its id. */
+  const proposals = new Map<string, string>();
   const approvals = new Map<string, Array<ExchangeApproval>>();
   /** Replaces the Approvals of a Run that match `which` with `update` applied. */
   const updateApprovals = (
@@ -226,7 +269,47 @@ export function chatViewOf(
   };
   const rows = new Map<string, ThreadSummary>();
   const selectedInputs = new Set<string>();
+  const reports: Array<TranscriptReport> = [];
+  /** The latest exchange's Input in each Thread, which a report that follows it names. */
+  const lastInput = new Map<string, string>();
+  /** Moves a Thread's row to the newest activity, with `update` applied. */
+  const touch = (threadId: string, recordedAt: string, update: Partial<ThreadSummary>) => {
+    const row = rows.get(threadId);
+    rows.delete(threadId);
+    rows.set(threadId, {
+      ...(filings.get(threadId) ?? { topicId: null, pinned: false, settledAt: null }),
+      threadId,
+      ...shownTitleOf(givenTitles.get(threadId), titles.get(threadId)!),
+      ...(row?.latest !== undefined && { latest: row.latest }),
+      ...(row?.report !== undefined && { report: row.report }),
+      ...update,
+      activityAt: recordedAt,
+    });
+  };
   for (const { event, recordedAt } of events) {
+    if (event._tag === 'ReportDelivered') {
+      const { threadId } = event;
+      if (!titles.has(threadId)) {
+        titles.set(threadId, { title: event.scheduleName, titleFromAttachment: false });
+      }
+      const line: ReportLine = {
+        scheduleId: event.scheduleId,
+        scheduleName: event.scheduleName,
+        executionId: event.executionId,
+        author: event.report.author,
+        deliveredAt: recordedAt,
+      };
+      if (threadId === selected) {
+        reports.push({
+          ...line,
+          ...records(line),
+          text: event.report.text,
+          afterInput: lastInput.get(threadId) ?? null,
+        });
+      }
+      touch(threadId, recordedAt, { report: line });
+      continue;
+    }
     if (
       !('threadId' in event) ||
       event._tag === 'ThreadOpened' ||
@@ -234,8 +317,7 @@ export function chatViewOf(
       event._tag === 'ThreadPinSet' ||
       event._tag === 'ThreadRenamed' ||
       event._tag === 'ThreadSettled' ||
-      event._tag === 'ThreadReturned' ||
-      event._tag === 'ReportDelivered'
+      event._tag === 'ThreadReturned'
     ) {
       continue;
     }
@@ -281,6 +363,9 @@ export function chatViewOf(
       continue;
     }
     if (event._tag === 'ToolCallDecided') {
+      if (event.ownerChoice?.choice === 'schedule') {
+        proposals.set(`${runId} ${event.toolCallId}`, event.ownerChoice.value);
+      }
       continue;
     }
     if (event._tag === 'JudgeVerdictRecorded') {
@@ -290,6 +375,10 @@ export function chatViewOf(
       continue;
     }
     if (event._tag === 'ApprovalRequested') {
+      // Show the recorded grants even when Policy already required an Approval.
+      const recorded = proposals.get(`${runId} ${event.toolCallId}`);
+      const proposal =
+        recorded === undefined ? undefined : Option.getOrUndefined(decodeProposal(recorded));
       approvals.set(runId, [
         ...(approvals.get(runId) ?? []),
         {
@@ -301,6 +390,7 @@ export function chatViewOf(
           requestedAt: recordedAt,
           afterReplies: replies.get(runId)?.length ?? 0,
           state: 'waiting',
+          ...(proposal !== undefined && { proposal }),
         },
       ]);
     }
@@ -387,14 +477,14 @@ export function chatViewOf(
       }
     }
     exchanges.set(latest.inputId, latest);
-    rows.delete(threadId);
-    rows.set(threadId, {
-      ...(filings.get(threadId) ?? { topicId: null, pinned: false, settledAt: null }),
-      threadId,
-      ...shownTitleOf(givenTitles.get(threadId), titles.get(threadId)!),
-      activityAt: recordedAt,
-      latest,
-    });
+    const report = rows.get(threadId)?.report;
+    // A report stays the row's newest news until a newer exchange starts.
+    const keepsReport =
+      report !== undefined &&
+      event._tag !== 'RunStarted' &&
+      lastInput.get(threadId) === latest.inputId;
+    lastInput.set(threadId, latest.inputId);
+    touch(threadId, recordedAt, { latest, report: keepsReport ? report : undefined });
   }
   const transcript: Array<TranscriptEntry> = [];
   for (const id of selectedInputs) {
@@ -408,5 +498,12 @@ export function chatViewOf(
       });
     }
   }
-  return { topics, threads: [...rows.values()].reverse(), transcript };
+  return {
+    topics,
+    threads: [...rows.values()]
+      .map(({ report, ...row }) => (report === undefined ? row : { ...row, report }))
+      .reverse(),
+    transcript,
+    reports,
+  };
 }

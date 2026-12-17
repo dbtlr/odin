@@ -398,27 +398,42 @@ export const PolicyTableRecorded = Schema.TaggedStruct('PolicyTableRecorded', {
   table: PolicyTable,
 });
 
-/** Which of the owner's choices a tool's check protects: a Thread's title, or its Topic. */
-export const OwnerChoice = Schema.Literals(['title', 'topic']);
+/** Which of the owner's choices a tool's check protects: a Thread's title, its Topic, or what a Schedule may do. */
+export const OwnerChoice = Schema.Literals(['title', 'topic', 'schedule']);
 export type OwnerChoice = typeof OwnerChoice.Type;
+
+const titleCheck = Schema.Struct({
+  choice: Schema.Literal('title'),
+  value: Schema.String,
+  byOwner: Schema.Boolean,
+  raised: Schema.Boolean,
+});
+const topicCheck = Schema.Struct({
+  choice: Schema.Literal('topic'),
+  value: Schema.NullOr(Schema.String),
+  byOwner: Schema.Boolean,
+  raised: Schema.Boolean,
+});
+
+/** A check as Tool call decided versions 2 and 3 recorded it: a title or a Topic. */
+const ownerChoiceCheckV1 = Schema.Union([titleCheck, topicCheck]);
 
 /**
  * What a tool's check of the owner's choice read when its call was decided
  * (docs/thread-store.md, "The owner's choices"): the title the Thread showed,
  * or its Topic's id (null for Unfiled), whether the owner made that choice,
  * and whether the check raised the call to ask. The tool runs against `value`.
+ * A Schedule's check reads the proposal: `value` is the canonical JSON of the
+ * Schedule's revision (null for a new one) and every permission the call
+ * would leave it with, and `raised` says the call adds a permission, which
+ * only the owner grants (ADR-0012).
  */
 export const OwnerChoiceCheck = Schema.Union([
+  titleCheck,
+  topicCheck,
   Schema.Struct({
-    choice: Schema.Literal('title'),
+    choice: Schema.Literal('schedule'),
     value: Schema.String,
-    byOwner: Schema.Boolean,
-    raised: Schema.Boolean,
-  }),
-  Schema.Struct({
-    choice: Schema.Literal('topic'),
-    value: Schema.NullOr(Schema.String),
-    byOwner: Schema.Boolean,
     raised: Schema.Boolean,
   }),
 ]);
@@ -454,7 +469,7 @@ const toolCallDecidedV2 = Schema.TaggedStruct('ToolCallDecided', {
   rule: PolicyRuleRef,
   tableId: Schema.String,
   raisedForUnreadableRule: Schema.Boolean,
-  ownerChoice: Schema.NullOr(OwnerChoiceCheck),
+  ownerChoice: Schema.NullOr(ownerChoiceCheckV1),
 });
 
 /**
@@ -462,6 +477,25 @@ const toolCallDecidedV2 = Schema.TaggedStruct('ToolCallDecided', {
  * `advanceApproval` is the Schedule's advance approval that let the
  * scheduler's fixed call run, or null. Version 2 was the owner's alone and
  * used no advance approval.
+ */
+const toolCallDecidedV3 = Schema.TaggedStruct('ToolCallDecided', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  toolCallId: Schema.String,
+  toolClass: ToolClass,
+  principal: Principal,
+  outcome: PolicyOutcome,
+  rule: PolicyRuleRef,
+  tableId: Schema.String,
+  raisedForUnreadableRule: Schema.Boolean,
+  ownerChoice: Schema.NullOr(ownerChoiceCheckV1),
+  advanceApproval: Schema.NullOr(AdvanceApproval),
+});
+
+/**
+ * The same decision at version 4, whose check can be a Schedule's: what a
+ * call that creates or changes a Schedule would grant. Version 3 checked
+ * titles and Topics alone, which read as written.
  */
 export const ToolCallDecided = Schema.TaggedStruct('ToolCallDecided', {
   threadId: Schema.String,
@@ -609,12 +643,21 @@ const policyReason = Schema.Struct({
 });
 const judgeReason = Schema.Struct({ source: Schema.Literal('judge'), reason: Schema.String });
 
-/** Why a tool's check asks: the call would change a choice the owner made. */
+/**
+ * Why a tool's check asks: the call would change a choice the owner made, or
+ * give a Schedule a permission only the owner grants.
+ */
 export const OwnerChoiceReason = Schema.Struct({
   source: Schema.Literal('owner-choice'),
   choice: OwnerChoice,
 });
 export type OwnerChoiceReason = typeof OwnerChoiceReason.Type;
+
+/** The reason a version 2 Approval could give for a check: a title or a Topic. */
+const ownerChoiceReasonV1 = Schema.Struct({
+  source: Schema.Literal('owner-choice'),
+  choice: Schema.Literals(['title', 'topic']),
+});
 
 /**
  * Why a tool call waits for the owner: the Policy's rule gave ask, the Judge
@@ -634,10 +677,21 @@ const approvalRequestedV1 = Schema.TaggedStruct('ApprovalRequested', {
   why: Schema.Union([policyReason, judgeReason]),
 });
 
+const approvalRequestedV2 = Schema.TaggedStruct('ApprovalRequested', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  approvalId: Schema.String,
+  toolCallId: Schema.String,
+  toolName: Schema.String,
+  text: ApprovalText,
+  why: Schema.Union([policyReason, judgeReason, ownerChoiceReasonV1]),
+});
+
 /**
  * An Approval the owner is asked for one tool call (ADR-0010): the text the
  * tool's definition wrote from the call's real arguments, and why it asked.
- * It is not a step of the Run.
+ * It is not a step of the Run. Version 3 adds a Schedule's check as a reason;
+ * version 2 reads as written.
  */
 export const ApprovalRequested = Schema.TaggedStruct('ApprovalRequested', {
   threadId: Schema.String,
@@ -838,13 +892,13 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   ThreadCompacted: 1,
   AssistantMessageRecorded: 3,
   PolicyTableRecorded: 1,
-  ToolCallDecided: 3,
+  ToolCallDecided: 4,
   ToolCallStarted: 2,
   ToolCallEnded: 3,
   RunCompleted: 1,
   RunStopped: 1,
   RunFailed: 1,
-  ApprovalRequested: 2,
+  ApprovalRequested: 3,
   RunWaiting: 1,
   ApprovalAnswered: 1,
   JudgeVerdictRecorded: 1,
@@ -928,6 +982,12 @@ const decodeToolCallDecidedV1 = Schema.decodeUnknownEffect(
 );
 const decodeApprovalRequestedV1 = Schema.decodeUnknownEffect(
   Schema.fromJsonString(approvalRequestedV1),
+);
+const decodeToolCallDecidedV3 = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(toolCallDecidedV3),
+);
+const decodeApprovalRequestedV2 = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(approvalRequestedV2),
 );
 const decodeCurrent = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinEvent));
 
@@ -1050,6 +1110,14 @@ export function decodeStoredEvent({
       Effect.mapError(() => invalid),
       Effect.map((event): OdinEvent => ({ ...event, ownerChoice: null, advanceApproval: null })),
     );
+  }
+  if (type === 'ToolCallDecided' && version === 3) {
+    // Version 3 checked titles and Topics alone, which read as written.
+    return decodeToolCallDecidedV3(payload).pipe(Effect.mapError(() => invalid));
+  }
+  if (type === 'ApprovalRequested' && version === 2) {
+    // Version 2 asked for the Policy, the Judge or a title or Topic check, which read as written.
+    return decodeApprovalRequestedV2(payload).pipe(Effect.mapError(() => invalid));
   }
   if (type === 'ApprovalRequested' && version === 1) {
     // Version 1 asked for the Policy or the Judge only, so it reads as written.

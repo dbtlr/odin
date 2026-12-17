@@ -121,7 +121,8 @@ function Details({
   );
 }
 
-function Prose({ text, live }: { readonly text: string; readonly live?: boolean }) {
+/** Markdown the Agent wrote, as the Thread shows it. */
+export function Prose({ text, live }: { readonly text: string; readonly live?: boolean }) {
   return (
     <div className="prose" data-live={!!live}>
       <Markdown skipHtml disallowedElements={['img']}>

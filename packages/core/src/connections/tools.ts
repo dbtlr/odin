@@ -18,6 +18,8 @@ export interface ListedTool {
   readonly annotations?: unknown;
   /** The version the tool says it enforces, from its `_meta` key `odin/version`. */
   readonly version?: string;
+  /** The server's name for the tool for people, from its `title`; shown beside the full name only. */
+  readonly title?: string;
 }
 
 /** The `_meta` keys a Connection tool uses to speak to Odin (docs/configuration.md, "Versions and reports"). */
@@ -164,6 +166,7 @@ export function connectionTool({
     inputSchema: listed.inputSchema ?? { type: 'object', properties: {} },
     connection,
     ...(listed.version !== undefined && { version: listed.version }),
+    ...(listed.title !== undefined && { title: listed.title }),
     prepare: (argumentsText, _recorded, _approved, expectedVersion) =>
       Effect.map(argumentsOf(name, argumentsText), (args) => ({
         approval: approvalOf(connection, listed.name, args),

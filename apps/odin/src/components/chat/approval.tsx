@@ -22,6 +22,7 @@ import { Notice } from './composer.tsx';
 import { explanation } from './use-threads.ts';
 import { Chevron } from './chevron.tsx';
 import { clock } from './status.tsx';
+import { ProposalFacts } from './proposal.tsx';
 
 /** Sends the owner's answer to one Approval; rejects with the server's sentence. */
 export type AnswerApproval = (approvalId: string, answer: ApprovalAnswer) => Promise<void>;
@@ -53,7 +54,9 @@ export function whyItAsked(why: ApprovalReason, name: string) {
     case 'owner-choice':
       return why.choice === 'title'
         ? `You titled it yourself, so ${name} asks before renaming it.`
-        : `You filed it yourself, so ${name} asks before moving it.`;
+        : why.choice === 'topic'
+          ? `You filed it yourself, so ${name} asks before moving it.`
+          : `Only you can give a Schedule these permissions, so ${name} asks before it starts.`;
     case 'policy':
       return why.raisedForUnreadableRule
         ? 'A Policy rule the server can’t read asks you before this tool runs.'
@@ -61,6 +64,34 @@ export function whyItAsked(why: ApprovalReason, name: string) {
   }
 }
 
+/** A request split into its question and the detail after it. */
+export interface SplitRequest {
+  readonly request: string;
+  readonly detail?: string;
+}
+
+/**
+ * A Schedule tool's request, split into its question and the sentence after
+ * it that says what will happen, which the slip shows as its detail. A
+ * question mark inside an isolated argument, such as a name, never splits.
+ */
+export function question(approval: Pick<ExchangeApproval, 'request' | 'why'>): SplitRequest {
+  if (approval.why.source !== 'owner-choice' || approval.why.choice !== 'schedule') {
+    return { request: approval.request };
+  }
+  let depth = 0;
+  for (let at = 0; at < approval.request.length; at += 1) {
+    const char = approval.request[at];
+    depth += char === '\u2068' ? 1 : char === '\u2069' ? -1 : 0;
+    if (depth === 0 && char === '?' && approval.request[at + 1] === ' ') {
+      return {
+        request: approval.request.slice(0, at + 1),
+        detail: approval.request.slice(at + 2),
+      };
+    }
+  }
+  return { request: approval.request };
+}
 /** How the Run of an unanswered Approval ended, when the owner did not stop it. */
 export type EndedUnanswered = 'failed' | 'cut-off';
 
@@ -131,11 +162,12 @@ export function ApprovalSlip({ approval, name, onAnswer, heading }: SlipProps) {
         {heading ? heading(line) : line}
       </div>
       <p className="slip-request" id={`${id}-request`}>
-        {approval.request}
+        {question(approval).request}
       </p>
       <p className="slip-detail" id={`${id}-detail`}>
-        {whyItAsked(approval.why, name)}
+        {question(approval).detail ?? whyItAsked(approval.why, name)}
       </p>
+      {approval.proposal && <ProposalFacts proposal={approval.proposal} name={name} />}
       <div className="slip-controls">
         <Button
           className="solid"
@@ -178,8 +210,8 @@ export function ApprovalFold({
         <Chevron />
       </CollapsibleTrigger>
       <CollapsiblePanel className="details">
-        <p className="slip-request">{approval.request}</p>
-        <p className="fold-detail">{whyItAsked(approval.why, name)}</p>
+        <p className="slip-request">{question(approval).request}</p>
+        <p className="fold-detail">{question(approval).detail ?? whyItAsked(approval.why, name)}</p>
       </CollapsiblePanel>
     </Collapsible>
   );
@@ -246,9 +278,9 @@ export function AnswerAction({
     answer: ApprovalAnswer,
   ) => Promise<void>;
 }) {
-  const oldest = row.latest.approvals?.find(({ state }) => state === 'waiting');
+  const oldest = row.latest?.approvals?.find(({ state }) => state === 'waiting');
   const [shown, setShown] = useState<string>();
-  const showing = row.latest.approvals?.find(({ id }) => id === shown);
+  const showing = row.latest?.approvals?.find(({ id }) => id === shown);
   const open = showing?.state === 'waiting';
   const shared = {
     open,

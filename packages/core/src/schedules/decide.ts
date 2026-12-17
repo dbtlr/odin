@@ -264,9 +264,17 @@ export function decideSchedule(state: ScheduleState, command: ScheduleCommand): 
     }
     case 'DeleteSchedule': {
       const schedule = scheduleOf(state, command.scheduleId);
-      return schedule === undefined
-        ? notFound(command.scheduleId)
-        : accept({ _tag: 'ScheduleDeleted', scheduleId: schedule.id });
+      if (schedule === undefined) {
+        return notFound(command.scheduleId);
+      }
+      // Deletion removes the run page where the owner answers or stops work.
+      if (schedule.activeExecutions > 0) {
+        return reject(
+          'ScheduleBusy',
+          'A run is still active. Finish or stop active runs before deleting this Schedule.',
+        );
+      }
+      return accept({ _tag: 'ScheduleDeleted', scheduleId: schedule.id });
     }
     case 'GrantAdvanceApproval': {
       const schedule = scheduleOf(state, command.scheduleId);

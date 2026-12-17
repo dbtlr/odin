@@ -15,7 +15,8 @@ import type { DraftAttachment } from '../components/chat/draft-attachments.ts';
 import { Button } from '@ui-sdk/react/button';
 import { Composer, Notice } from '../components/chat/composer.tsx';
 import { ThreadList } from '../components/chat/list.tsx';
-import { activeState, needsOwner, Status } from '../components/chat/status.tsx';
+import { activeState, needsOwner, rowEntry, Status } from '../components/chat/status.tsx';
+import { ReportEntry } from '../components/chat/report.tsx';
 import { TopicIcon } from '../components/chat/topic-icon.tsx';
 import { Reply } from '../components/chat/transcript.tsx';
 import {
@@ -35,11 +36,16 @@ import { Back, Gear } from '../components/settings/glyphs.tsx';
 import { emptyPhrases, phraseFor } from '../status-phrases.ts';
 import { SectionPage } from '../components/settings/section-page.tsx';
 import { SettingsIndex } from '../components/settings/settings-index.tsx';
+import { ScheduleFrom, SchedulePage, placeSearch } from '../components/schedules/place.ts';
+import type { SchedulePlace } from '../components/schedules/place.ts';
+import { ScheduleList } from '../components/schedules/schedule-list.tsx';
+import { ScheduleRegion, useScheduleDrafts } from '../components/schedules/schedule-region.tsx';
+import { useSchedules } from '../components/schedules/use-schedules.ts';
 import { useAgentSettings } from '../components/settings/use-agent-settings.ts';
 import { Link, createFileRoute } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
 import { Effect, Option, Schema } from 'effect';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AgentAvatar } from '../components/agent-avatar.tsx';
 import { pageIdentity } from '../server/agent-identity.ts';
 import type { PageIdentity } from '../server/agent-identity.ts';
@@ -49,6 +55,12 @@ const ChatSearch = Schema.Struct({
   thread: Schema.optional(Schema.NonEmptyString),
   settings: Schema.optional(Schema.Literals(['index', 'theme', ...sections])),
   settled: Schema.optional(Schema.Literal(true)),
+  // Schedules (DESIGN.md, "Schedules"): the list, and the page open beside it.
+  schedules: Schema.optional(Schema.Literal(true)),
+  schedule: Schema.optional(Schema.NonEmptyString),
+  page: Schema.optional(SchedulePage),
+  run: Schema.optional(Schema.NonEmptyString),
+  from: Schema.optional(ScheduleFrom),
 });
 const decodeChatSearch = Schema.decodeUnknownOption(ChatSearch);
 
@@ -92,7 +104,13 @@ function Welcome({
   );
 }
 function Chat() {
-  const { thread: selected, settings: settingsView, settled: settledSearch } = Route.useSearch();
+  const {
+    thread: selected,
+    settings: settingsView,
+    settled: settledSearch,
+    schedules: schedulesSearch,
+    ...placeSearchParams
+  } = Route.useSearch();
   const navigate = Route.useNavigate();
   const appearance = useTheme(settingsView === 'theme');
   const destination = useRef<HTMLElement>(null);
@@ -109,12 +127,14 @@ function Chat() {
   const identity = settings ? pageIdentityOf(settings) : loadedIdentity;
   const inSettings = settingsView !== undefined;
   const settledView = !!settledSearch && !inSettings;
+  const inSchedules = !!schedulesSearch && !inSettings && !settledView;
+  const scheduleDrafts = useScheduleDrafts();
   useEffect(() => {
     if (inSettings) {
       reloadSettings();
     }
   }, [inSettings, reloadSettings]);
-  const { view, rows, topics, error, refresh } = useThreads(selected);
+  const { view, rows, topics, error, refresh, schedulesWaiting } = useThreads(selected);
   const latest = view?.transcript.at(-1);
   const active = activeState(latest);
   // The live output an answer named, followed until the view shows the Run
@@ -143,6 +163,32 @@ function Chat() {
     media.addEventListener('change', changed);
     return () => media.removeEventListener('change', changed);
   }, []);
+  // At desktop width the first Schedule's page opens beside the list; on a
+  // phone the list is a screen of its own until a page is chosen.
+  const scheduleState = useSchedules({
+    enabled: inSchedules,
+    scheduleId: placeSearchParams.schedule,
+    executionId: placeSearchParams.run,
+  });
+  const firstSchedule =
+    scheduleState.data?.schedules
+      .filter((schedule) => schedule.waiting > 0 || schedule.status === 'active')
+      .toSorted(
+        (a, b) => b.waiting - a.waiting || (a.nextFiring ?? '9').localeCompare(b.nextFiring ?? '9'),
+      )[0] ?? scheduleState.data?.schedules[0];
+  const place: SchedulePlace = placeSearchParams;
+  const openFirst =
+    inSchedules && !phone && place.schedule === undefined && place.page === undefined;
+  const firstId = firstSchedule?.id;
+  useEffect(() => {
+    if (openFirst && firstId !== undefined) {
+      void navigate({ search: placeSearch(selected, { schedule: firstId }), replace: true });
+    }
+  }, [openFirst, firstId, navigate, selected]);
+  const schedulePageOpen =
+    inSchedules && (!phone || place.schedule !== undefined || place.page !== undefined);
+  const goSchedule = (next: SchedulePlace) =>
+    void navigate({ search: placeSearch(selected, next) });
   const [drafts, setDrafts] = useState(new Map<string, string>());
   const [attached, setAttached] = useState(new Map<string, ReadonlyArray<DraftAttachment>>());
   const [errors, setErrors] = useState(new Map<string, string>());
@@ -167,7 +213,7 @@ function Chat() {
   const filtered = currentFilter !== undefined;
   const visibleRows = filtered ? listed?.filter((row) => row.topicId === currentFilter) : listed;
   const hidden =
-    listed?.filter((row) => row.topicId !== currentFilter && needsOwner(row.latest)).length ?? 0;
+    listed?.filter((row) => row.topicId !== currentFilter && needsOwner(rowEntry(row))).length ?? 0;
   function changeFilter(id: string | null | undefined) {
     if (!holdsDraft('')) {
       setChoice(undefined);
@@ -317,6 +363,7 @@ function Chat() {
   const scroll = useRef<HTMLDivElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const keepBottom = useRef(true);
+  const latestReportId = view?.reports.at(-1)?.executionId;
   const ready = !!view;
   useEffect(() => {
     if (ready && !selected && window.matchMedia('(min-width:1024px)').matches) {
@@ -332,7 +379,16 @@ function Chat() {
     if (el && !home && keepBottom.current) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [live.text, latest?.runId, latest?.status, ready, home, inSettings, appearance.saved]);
+  }, [
+    live.text,
+    latest?.runId,
+    latest?.status,
+    latestReportId,
+    ready,
+    home,
+    inSettings,
+    appearance.saved,
+  ]);
 
   function updateDraft(value: string) {
     if (home && choice === undefined && value) {
@@ -351,7 +407,7 @@ function Chat() {
     setErrors((old) => new Map(old).set(key, ''));
   }
   function homePage() {
-    if (home && !inSettings) {
+    if (home && !inSettings && !inSchedules) {
       field.current?.focus();
     } else {
       if (!holdsDraft('')) {
@@ -385,7 +441,7 @@ function Chat() {
         await startMessage({
           threadId: target,
           content: row
-            ? storedContent(row.latest.text, row.latest.attachments)
+            ? storedContent(row.latest?.text ?? '', row.latest?.attachments ?? [])
             : draftContent(draft.trim(), attachments),
           topicId: id ? undefined : (destinationId ?? undefined),
         });
@@ -463,7 +519,7 @@ function Chat() {
     const row = rows?.find((r) => r.threadId === target.threadId);
     if (answered) {
       if (
-        row?.latest.approvals?.some(
+        row?.latest?.approvals?.some(
           ({ id, state }) => id === answered.approvalId && state === 'waiting',
         )
       ) {
@@ -484,7 +540,7 @@ function Chat() {
     survivor?.focus();
   }, [rows, phone]);
   const count =
-    listed?.filter((row) => row.threadId !== selected && needsOwner(row.latest)).length ?? 0;
+    listed?.filter((row) => row.threadId !== selected && needsOwner(rowEntry(row))).length ?? 0;
   const first = home && rows?.length === 0;
   const title = open?.title ?? (home || ready ? 'New Thread' : 'Loading Thread…');
   const state = live.waiting ? undefined : live.text && active === 'thinking' ? 'replying' : active;
@@ -512,9 +568,9 @@ function Chat() {
       return;
     }
     const activeIds = new Set(
-      rows
-        .filter((row) => activeState(row.latest) || row.latest.status === 'waiting')
-        .map((row) => row.latest.runId),
+      rows.flatMap(({ latest: entry }) =>
+        entry && (activeState(entry) || entry.status === 'waiting') ? [entry.runId] : [],
+      ),
     );
     setPicks((previous) => {
       const remaining = new Map(previous);
@@ -545,7 +601,7 @@ function Chat() {
     <Notice text="This browser couldn't save your theme. It applies until you reload." />
   );
   const listVisible = !phone || (inSettings ? !section : home);
-  const needYou = listed?.filter((row) => needsOwner(row.latest)).length ?? 0;
+  const needYou = listed?.filter((row) => needsOwner(rowEntry(row))).length ?? 0;
   function openSettings() {
     void navigate({
       search: { thread: selected, settings: phone ? 'index' : (section ?? 'identity') },
@@ -562,11 +618,27 @@ function Chat() {
       : waiting && latest
         ? { ...latest, status: 'waiting' as const }
         : latest;
+  // Delivered reports sit after the exchange they followed. Once one follows
+  // the latest Run, that Run's Send again goes, as for anything newer.
+  const reports = view?.reports ?? [];
+  const reportFollows = latest !== undefined && reports.at(-1)?.afterInput === latest.inputId;
+  const reportsAfter = (inputId: string | null) =>
+    identity &&
+    reports
+      .filter((report) => report.afterInput === inputId)
+      .map((report) => (
+        <ReportEntry key={report.executionId} report={report} identity={identity} />
+      ));
   const header = identity && (
     <>
       <AgentAvatar identity={identity} size={22} />
       <strong>{title}</strong>
-      <Status entry={status ?? open?.latest} phrase={phrase} settledAt={open?.settledAt} />
+      <Status
+        entry={status ?? open?.latest}
+        phrase={phrase}
+        settledAt={open?.settledAt}
+        reportedAt={open?.report?.deliveredAt}
+      />
     </>
   );
   const threadsBar = (
@@ -588,7 +660,7 @@ function Chat() {
       {gear}
     </div>
   );
-  const foot = (noteSettled || settledRows.length > 0) && (
+  const foot = (
     <div className="list-foot">
       {note && noteSettled && (
         <p className="settled-note">
@@ -600,12 +672,30 @@ function Chat() {
         </p>
       )}
       {undoError && <Notice text={undoError} />}
-      {settledRows.length > 0 && (
-        <Link className="settled-entry" to="/chat" search={{ thread: selected, settled: true }}>
-          <span>Settled</span> <span>{settledRows.length}</span>
+      {/* Schedules and Settled are peers on one row (DESIGN.md, "The way in"). */}
+      <div className="foot-entries">
+        <Link
+          className="settled-entry schedules-entry"
+          to="/chat"
+          search={placeSearch(selected, {})}
+          aria-label={
+            schedulesWaiting > 0 ? `Schedules, ${schedulesWaiting} need you` : 'Schedules'
+          }
+        >
+          <TopicIcon name="calendar" />
+          <span>Schedules</span>
+          {schedulesWaiting > 0 && (
+            <span className="count">{schedulesWaiting > 9 ? '9+' : schedulesWaiting}</span>
+          )}
           <TopicIcon name="chevron" />
         </Link>
-      )}
+        {settledRows.length > 0 && (
+          <Link className="settled-entry" to="/chat" search={{ thread: selected, settled: true }}>
+            <span>Settled</span> <span>{settledRows.length}</span>
+            <TopicIcon name="chevron" />
+          </Link>
+        )}
+      </div>
     </div>
   );
   return (
@@ -616,6 +706,7 @@ function Chat() {
       data-home={inSettings ? undefined : home}
       data-first={!inSettings && first}
       data-settings={inSettings ? (section ? 'section' : 'index') : undefined}
+      data-schedules={inSchedules ? (schedulePageOpen ? 'page' : 'list') : undefined}
     >
       <aside
         ref={list}
@@ -640,6 +731,17 @@ function Chat() {
               open={phone ? undefined : section}
               thread={selected}
             />
+          </>
+        ) : inSchedules ? (
+          <>
+            {threadsBar}
+            {warning}
+            <ScheduleList
+              schedules={scheduleState.data?.schedules}
+              open={phone ? undefined : place.schedule}
+              thread={selected}
+            />
+            {scheduleState.error && <Notice text={scheduleState.error} />}
           </>
         ) : settledView ? (
           <>
@@ -720,8 +822,19 @@ function Chat() {
             thread={selected}
           />
         )}
-        {!inSettings && error && <Notice text={error} />}
-        {!inSettings && identity && (
+        {schedulePageOpen && identity && (
+          <ScheduleRegion
+            place={place}
+            state={scheduleState}
+            drafts={scheduleDrafts}
+            thread={selected}
+            phone={phone}
+            name={identity.name}
+            go={goSchedule}
+          />
+        )}
+        {!inSettings && !schedulePageOpen && error && <Notice text={error} />}
+        {!inSettings && !schedulePageOpen && identity && (
           <>
             {(!home || first) && (
               <div
@@ -756,27 +869,34 @@ function Chat() {
                         entry={status ?? open?.latest}
                         phrase={phrase}
                         settledAt={open?.settledAt}
+                        reportedAt={open?.report?.deliveredAt}
                       />
                       {open && <ThreadFiling key={open.threadId} controls={controls} row={open} />}
                     </header>
+                    {reportsAfter(null)}
                     {view?.transcript.map((entry) => (
-                      <div className="exchange" key={entry.inputId}>
-                        <OwnerMessage entry={entry} />
-                        <Reply
-                          identity={identity}
-                          entry={entry}
-                          liveText={entry === latest ? live.text : undefined}
-                          pending={busy.has(key)}
-                          again={
-                            entry === latest && open ? () => void act('again', open) : undefined
-                          }
-                          answer={
-                            selected
-                              ? (approvalId, given) => answer(selected, approvalId, given)
-                              : undefined
-                          }
-                        />
-                      </div>
+                      <Fragment key={entry.inputId}>
+                        <div className="exchange">
+                          <OwnerMessage entry={entry} />
+                          <Reply
+                            identity={identity}
+                            entry={entry}
+                            liveText={entry === latest ? live.text : undefined}
+                            pending={busy.has(key)}
+                            again={
+                              entry === latest && open && !reportFollows
+                                ? () => void act('again', open)
+                                : undefined
+                            }
+                            answer={
+                              selected
+                                ? (approvalId, given) => answer(selected, approvalId, given)
+                                : undefined
+                            }
+                          />
+                        </div>
+                        {reportsAfter(entry.inputId)}
+                      </Fragment>
                     ))}
                   </div>
                 )}

@@ -52,7 +52,7 @@ import { loadConfig } from './config.ts';
 import { notifyApprovals, ntfyChannel } from './notifications.ts';
 import { openMemory } from './memory.ts';
 import { odinTools } from './odin-tools.ts';
-import { serverScheduler } from './schedules.ts';
+import { scheduleCatalog, serverScheduler, waitingExecutions } from './schedules.ts';
 import type { ServerScheduler } from './schedules.ts';
 import { serverVersion } from './server-version.ts';
 
@@ -93,7 +93,7 @@ const connectionsGlobal: typeof globalThis & { [connectionsKey]?: ConnectionPool
  * warning for each Connection the server cannot read, and keeps the pool for
  * the life of the process; the file is read once, so later calls get it too.
  */
-function connectionsFor(config: OdinConfig): ConnectionPool {
+export function connectionsFor(config: OdinConfig): ConnectionPool {
   const kept = connectionsGlobal[connectionsKey];
   if (kept !== undefined) {
     return kept;
@@ -132,9 +132,20 @@ const serverToolsOf = (
   run: { readonly threadId: string; readonly runId: string },
   connections: ConnectionPool,
 ) =>
-  Effect.map(connections.tools, (gathered) => {
+  Effect.gen(function* () {
+    const gathered = yield* connections.tools;
+    const saved = yield* readSettings(store);
     const { tools, warnings } = toolsBeside(
-      [...odinTools({ store, agentName, ...run }), ...(memory?.tools ?? [])],
+      [
+        ...odinTools({
+          store,
+          agentName,
+          displayName: saved.identity.name,
+          ...run,
+          catalog: scheduleCatalog(connections),
+        }),
+        ...(memory?.tools ?? []),
+      ],
       gathered.tools,
     );
     for (const warning of [...gathered.warnings, ...warnings]) {
@@ -903,8 +914,13 @@ export function respondToThreads(request: Request): Effect.Effect<Response> {
     return Response.json(
       {
         topics: view.topics,
-        threads: view.threads.map((row) => ({ ...row, latest: liveStatus(row.latest) })),
+        threads: view.threads.map((row) =>
+          row.latest === undefined ? row : { ...row, latest: liveStatus(row.latest) },
+        ),
         transcript: view.transcript.map(liveStatus),
+        reports: view.reports,
+        // Executions waiting for the owner, which the list's Schedules entry counts.
+        schedulesWaiting: yield* waitingExecutions(store),
       },
       { headers },
     );

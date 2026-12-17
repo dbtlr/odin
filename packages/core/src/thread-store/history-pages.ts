@@ -13,29 +13,30 @@ type Failure = SqlError | Schema.SchemaError;
 export const unfiledTopic = 'Unfiled';
 
 /**
- * A Thread's title, as SQL: the title it was given, else its first Input's
- * text, or the name of that Input's first attachment when it has no text.
+ * A given title takes precedence. Otherwise the first Input or report
+ * supplies the title, just as it does in the owner's Thread list.
  * `threadId` is a column of the query that uses it.
  */
 export function titleOfThread(sql: SqlClient.SqlClient, threadId: 'h.thread_id' | 't.id') {
   return sql`COALESCE(
     (SELECT g.title FROM threads g WHERE g.id = ${sql.literal(threadId)}),
-    (SELECT CASE WHEN m.text = '' THEN json_extract(m.attachments, '$[0].name') ELSE m.text END
-     FROM messages m WHERE m.thread_id = ${sql.literal(threadId)} AND m.role = 'user'
+    (SELECT CASE WHEN m.role = 'report' THEN json_extract(m.report, '$.scheduleName')
+                 WHEN m.text = '' THEN json_extract(m.attachments, '$[0].name') ELSE m.text END
+     FROM messages m WHERE m.thread_id = ${sql.literal(threadId)} AND m.role IN ('user', 'report')
      ORDER BY m.sequence LIMIT 1),
     '')`;
 }
 
 /**
- * Who wrote a Thread's title: the kind of Principal of its first Input. A
+ * The title author comes from the Thread's first Input or report. A
  * given title keeps this author, so a title the Agent wrote from text that
  * came from outside Odin is still marked as outside text.
  */
 export function titleAuthorOfThread(sql: SqlClient.SqlClient, threadId: 'h.thread_id' | 't.id') {
   return sql`COALESCE(
-    (SELECT COALESCE(json_extract(e.payload, '$.principal.kind'), 'owner')
+    (SELECT CASE WHEN m.role = 'report' THEN 'schedule' ELSE json_extract(e.payload, '$.principal.kind') END
      FROM messages m JOIN events e ON e.sequence = m.sequence
-     WHERE m.thread_id = ${sql.literal(threadId)} AND m.role = 'user'
+     WHERE m.thread_id = ${sql.literal(threadId)} AND m.role IN ('user', 'report')
      ORDER BY m.sequence LIMIT 1),
     'owner')`;
 }

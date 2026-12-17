@@ -152,7 +152,8 @@ export type {
 } from './thread-store/events.ts';
 export type { ThreadFiling } from './thread-store/store.ts';
 export { changedWhileWaiting } from './filing-tools/index.ts';
-export type { ExchangeApproval } from './thread-store/chat-view.ts';
+export type { ExchangeApproval, ReportLine, TranscriptReport } from './thread-store/chat-view.ts';
+export { capitalized, describeRule } from './schedules/describe.ts';
 // The Judge, which reviews the calls the Policy marks review (ADR-0003).
 export { configuredJudge, judgeInstructions, type Judge } from './judge.ts';
 export { configuredProviders, JudgeConfig } from './agent-config.ts';
@@ -171,6 +172,7 @@ export {
   ScheduleDefinition,
   ScheduleWork,
   approvalCovers,
+  ScheduleProposal,
   canonicalJson,
   type ExecutionOutcome,
   type ExecutionScope,
@@ -229,3 +231,18 @@ export { isPrivateHistory } from './thread-store/schedules.ts';
 export { snapshotMessages, reportText } from './thread-store/model-messages.ts';
 export { connectionMeta } from './connections/tools.ts';
 export type { DeliveredReport, RunToolCall } from './thread-store/store.ts';
+export {
+  actionOf,
+  addedPermissions,
+  advanceApprovalFor,
+  catalogProblem,
+  createManagedSchedule,
+  editManagedSchedule,
+  sameApproval,
+  scopeOf,
+  type CatalogTool,
+  type Permission,
+  type ScheduleCatalog,
+  type ScheduleScope,
+} from './schedules/manage.ts';
+export { scheduleGuidance, scheduleTools, type ScheduleToolsOptions } from './schedules/tools.ts';

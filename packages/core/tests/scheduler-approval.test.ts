@@ -172,16 +172,22 @@ test('without an approval the consequential action waits for the owner, who can 
         });
         expect(Option.isSome(continued)).toBe(true);
         yield* schedulerFor(server).drive('x1');
-        return yield* readBack('x1', 'prune-thread');
+        const store = yield* ThreadStore;
+        return {
+          ...(yield* readBack('x1', 'prune-thread')),
+          approvals: yield* store.approvals('x1'),
+        };
       }),
     ),
   );
   expect(server.ran).toEqual(['2']);
   expect(Option.getOrThrow(answered.execution)).toMatchObject({ outcome: 'reported' });
-  // The report says when the owner approved the call, then what it did.
-  expect(answered.reports.map(({ text }) => text)).toEqual([
-    'The owner approved this tool call at 2027-01-04T08:00:00.000Z, 30 minutes after it was asked, and Odin ran it.\nRemoved 1 old files.',
-  ]);
+  expect(answered.approvals[0].state).toMatchObject({
+    kind: 'answered',
+    answer: 'approved',
+    answeredAt: '2027-01-04T08:00:00.000Z',
+  });
+  expect(answered.reports.map(({ text }) => text)).toEqual(['Removed 1 old files.']);
 });
 
 test('a changed version, a changed argument or another Schedule cannot use the approval', async () => {

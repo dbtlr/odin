@@ -104,6 +104,8 @@ export interface OdinTool {
    * enforces none, which can never carry an advance approval (ADR-0012).
    */
   readonly version?: string;
+  /** A name for people, such as “Check disk usage”, that a Connection's server gave the tool. */
+  readonly title?: string;
   /**
    * Reads a call's arguments, the JSON text the model wrote (empty for none),
    * and prepares the call, or fails with why the arguments do not fit.

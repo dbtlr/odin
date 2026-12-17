@@ -296,6 +296,7 @@ test('the list and transcript agree on a Run cut off twice and only show this Ag
         topics: [],
         threads: [],
         transcript: [],
+        reports: [],
       });
       return yield* store.chatView('Odin', 't1');
     }),

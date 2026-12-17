@@ -207,7 +207,7 @@ test('a waiting Run shows as waiting, with the Approval it waits on, in the list
     liveOutput: 'r1',
     approvals: [{ ...askedApproval, state: 'waiting' }],
   });
-  expect(view.threads[0]?.latest.endedAt).toBeUndefined();
+  expect(view.threads[0]?.latest?.endedAt).toBeUndefined();
   expect(view.transcript[0]).toMatchObject({
     status: 'waiting',
     approvals: [{ ...askedApproval, state: 'waiting' }],

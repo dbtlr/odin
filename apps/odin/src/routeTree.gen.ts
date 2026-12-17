@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as SwDotjsRouteImport } from './routes/sw[.]js'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
+import { Route as ApiSchedulesRouteImport } from './routes/api/schedules'
 import { Route as ApiThreadsRouteImport } from './routes/api/threads'
 import { Route as ApiAgentAvatarRouteImport } from './routes/api/agent.avatar'
 import { Route as ApiAgentModelsRouteImport } from './routes/api/agent.models'
@@ -39,6 +40,11 @@ const SwDotjsRoute = SwDotjsRouteImport.update({
 const ApiChatRoute = ApiChatRouteImport.update({
   id: '/api/chat',
   path: '/api/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSchedulesRoute = ApiSchedulesRouteImport.update({
+  id: '/api/schedules',
+  path: '/api/schedules',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiThreadsRoute = ApiThreadsRouteImport.update({
@@ -82,6 +88,7 @@ export interface FileRoutesByFullPath {
   '/chat': typeof ChatRoute
   '/sw.js': typeof SwDotjsRoute
   '/api/chat': typeof ApiChatRouteWithChildren
+  '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
   '/api/agent/models': typeof ApiAgentModelsRoute
@@ -95,6 +102,7 @@ export interface FileRoutesByTo {
   '/chat': typeof ChatRoute
   '/sw.js': typeof SwDotjsRoute
   '/api/chat': typeof ApiChatRouteWithChildren
+  '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
   '/api/agent/models': typeof ApiAgentModelsRoute
@@ -109,6 +117,7 @@ export interface FileRoutesById {
   '/chat': typeof ChatRoute
   '/sw.js': typeof SwDotjsRoute
   '/api/chat': typeof ApiChatRouteWithChildren
+  '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
   '/api/agent/models': typeof ApiAgentModelsRoute
@@ -124,6 +133,7 @@ export interface FileRouteTypes {
     | '/chat'
     | '/sw.js'
     | '/api/chat'
+    | '/api/schedules'
     | '/api/threads'
     | '/api/agent/avatar'
     | '/api/agent/models'
@@ -137,6 +147,7 @@ export interface FileRouteTypes {
     | '/chat'
     | '/sw.js'
     | '/api/chat'
+    | '/api/schedules'
     | '/api/threads'
     | '/api/agent/avatar'
     | '/api/agent/models'
@@ -150,6 +161,7 @@ export interface FileRouteTypes {
     | '/chat'
     | '/sw.js'
     | '/api/chat'
+    | '/api/schedules'
     | '/api/threads'
     | '/api/agent/avatar'
     | '/api/agent/models'
@@ -164,6 +176,7 @@ export interface RootRouteChildren {
   ChatRoute: typeof ChatRoute
   SwDotjsRoute: typeof SwDotjsRoute
   ApiChatRoute: typeof ApiChatRouteWithChildren
+  ApiSchedulesRoute: typeof ApiSchedulesRoute
   ApiThreadsRoute: typeof ApiThreadsRoute
   ApiAgentAvatarRoute: typeof ApiAgentAvatarRoute
   ApiAgentModelsRoute: typeof ApiAgentModelsRoute
@@ -199,6 +212,13 @@ declare module '@tanstack/react-router' {
       path: '/api/chat'
       fullPath: '/api/chat'
       preLoaderRoute: typeof ApiChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/schedules': {
+      id: '/api/schedules'
+      path: '/api/schedules'
+      fullPath: '/api/schedules'
+      preLoaderRoute: typeof ApiSchedulesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/threads': {
@@ -271,6 +291,7 @@ const rootRouteChildren: RootRouteChildren = {
   ChatRoute: ChatRoute,
   SwDotjsRoute: SwDotjsRoute,
   ApiChatRoute: ApiChatRouteWithChildren,
+  ApiSchedulesRoute: ApiSchedulesRoute,
   ApiThreadsRoute: ApiThreadsRoute,
   ApiAgentAvatarRoute: ApiAgentAvatarRoute,
   ApiAgentModelsRoute: ApiAgentModelsRoute,

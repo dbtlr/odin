@@ -12,6 +12,7 @@ import {
   activeState,
   Glyph,
   needsOwner,
+  rowEntry,
   outcome,
   settledGroup,
   settledGroups,
@@ -44,9 +45,10 @@ interface ListProps {
 }
 
 function listGroup(row: ThreadSummary) {
-  return needsOwner(row.latest)
+  const entry = rowEntry(row);
+  return needsOwner(entry)
     ? 'Needs you'
-    : activeState(row.latest)
+    : activeState(entry)
       ? 'Working'
       : row.pinned
         ? 'Pinned'
@@ -105,9 +107,12 @@ export function ThreadList({
             <section key={title} className={title === 'Needs you' ? 'needs' : undefined}>
               <h2>{title}</h2>
               {group.map((row) => {
-                const { threadId, latest } = row;
+                const { threadId } = row;
+                const latest = rowEntry(row);
                 const topic = !settled && topics.find((t) => t.id === row.topicId);
                 const action = !settled && needsOwner(latest);
+                // A report is posted by a Schedule: its row says so, before the time.
+                const reported = row.report !== undefined || latest === undefined;
                 const error = settled ? undefined : errors.get(threadId);
                 return (
                   <div
@@ -127,6 +132,11 @@ export function ThreadList({
                         ) : (
                           <span>{row.title}</span>
                         )}
+                        {reported && !settled && (
+                          <span className="row-kind" role="img" aria-label="from a Schedule">
+                            <TopicIcon name="calendar" />
+                          </span>
+                        )}
                         {row.pinned && !settled && title !== 'Pinned' && (
                           <span className="active-pin" aria-label="Pinned">
                             <TopicIcon name="pin" />
@@ -140,19 +150,19 @@ export function ThreadList({
                       </span>
                       {(!error || !action) && (
                         <span className="row-status" data-action={action}>
-                          <Glyph entry={latest} />
-                          {outcome(latest)}
+                          <Glyph entry={latest ?? { status: 'completed' }} />
+                          {latest ? outcome(latest) : 'Reported'}
                           {topic && <span className="row-topic">· {topic.name}</span>}
                         </span>
                       )}
                       {error && (
                         <span className="row-status" data-action={action} role="alert">
-                          <Glyph entry={{ ...latest, status: 'failed' }} />
+                          <Glyph entry={{ status: 'failed' }} />
                           {error}
                         </span>
                       )}
                     </Link>
-                    {action && latest.status === 'waiting' && answer && (
+                    {action && latest?.status === 'waiting' && answer && (
                       <AnswerAction
                         row={row}
                         name={name ?? 'the Agent'}
@@ -160,7 +170,7 @@ export function ThreadList({
                         answer={answer}
                       />
                     )}
-                    {action && latest.status !== 'waiting' && (
+                    {action && latest?.status !== 'waiting' && (
                       <Button
                         className="row-action"
                         aria-label={'Send again in ' + row.title}

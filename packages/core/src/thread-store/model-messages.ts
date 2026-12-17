@@ -233,8 +233,8 @@ export function threadModelMessages(
 /**
  * A Thread's history as it stood at message `through`, for a Schedule that
  * may read it (ADR-0012): the working brief and messages of the Thread then,
- * with Attachments as references. A tool call with no result by then, and a
- * result whose call is not shown, are left out, so the snapshot is whole.
+ * with small text files inline and other Attachments by reference. Omit
+ * calls without a result by then and results whose call is not shown.
  * Nothing recorded after `through` enters it.
  */
 export function snapshotMessages(

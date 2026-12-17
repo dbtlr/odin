@@ -63,6 +63,39 @@ function snapshot(status: string = 'stopped', details: Pick<TranscriptEntry, 'co
 async function openChat(firstUse = false) {
   return (await open({ firstUse })).user;
 }
+test.each([200, 50])(
+  'a delivered report follows the reader only at the bottom (scrollTop %s)',
+  async (top) => {
+    let delivered = false;
+    const report = {
+      scheduleId: 'check',
+      scheduleName: 'Disk check',
+      executionId: 'x1',
+      author: 'scheduler',
+      deliveredAt: stamp,
+      ranAt: stamp,
+      rule: null,
+      text: 'Cache result',
+      afterInput: latest.inputId,
+    };
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ ...(await snapshot().json()), reports: delivered ? [report] : [] }),
+    );
+    await openChat();
+    const reading = (await screen.findByText('First answer')).closest('.reading')!;
+    Object.defineProperties(reading, {
+      scrollHeight: { get: () => (delivered ? 800 : 600) },
+      clientHeight: { value: 400 },
+    });
+    reading.scrollTop = top;
+    reading.dispatchEvent(new Event('scroll'));
+    delivered = true;
+    window.dispatchEvent(new Event('focus'));
+    await screen.findByText('Cache result');
+    expect(reading.scrollTop).toBe(top === 200 ? reading.scrollHeight : top);
+  },
+);
+
 test('switching keeps navigation and a locked composer while the new transcript loads', async () => {
   const pending = new Promise<Response>(() => {});
   vi.stubGlobal('fetch', async (url: string) =>
@@ -170,7 +203,9 @@ test('the inbox gives attention priority over pins and exposes the pinned Thread
     'Needs you',
     'Pinned',
   ]);
-  expect(screen.getAllByRole('link')).toHaveLength(2);
+  expect(
+    within(screen.getByRole('navigation', { name: 'Threads' })).getAllByRole('link'),
+  ).toHaveLength(2);
   expect(screen.getByRole('link', { name: /First question/ }).textContent).toContain('Fleet');
   await user.click(screen.getByRole('button', { name: 'Unpin' }));
   expect(edits).toEqual([{ action: 'pin', threadId: 'one', pinned: false }]);

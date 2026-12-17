@@ -72,7 +72,8 @@ function formatterFor(timeZone: string): Intl.DateTimeFormat {
   return formatter;
 }
 
-function isTimeZone(timeZone: string): boolean {
+/** Whether `timeZone` names a zone this runtime knows. */
+export function isTimeZone(timeZone: string): boolean {
   try {
     formatterFor(timeZone);
     return true;

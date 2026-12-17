@@ -9,7 +9,7 @@ import { Effect, Option } from 'effect';
 import { createServer } from 'vite-plus';
 import type { ViteDevServer } from 'vite-plus';
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vite-plus/test';
-import { ntfyChannel, threadLink } from '../src/server/notifications.ts';
+import { executionLink, ntfyChannel, threadLink } from '../src/server/notifications.ts';
 
 // A notification when an Approval is recorded (docs/configuration.md,
 // "Notifications"). The configuration pins search_history to ask and points
@@ -387,4 +387,11 @@ test('the link opens the Thread at the public address, and there is no link with
   );
   expect(threadLink(undefined, 'a1')).toBeUndefined();
   expect(threadLink('', 'a1')).toBeUndefined();
+});
+
+test('an execution’s Approval links to its run page under Schedules, never to its private history', () => {
+  expect(executionLink('https://odin.example.ts.net', 'disk-check', 'x1')).toBe(
+    'https://odin.example.ts.net/chat?schedules=true&schedule=disk-check&page=run&run=x1',
+  );
+  expect(executionLink(undefined, 'disk-check', 'x1')).toBeUndefined();
 });

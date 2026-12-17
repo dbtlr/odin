@@ -1,0 +1,508 @@
+/* Schedules (DESIGN.md, "Schedules"): the way in, the list, a Schedule's
+   pages and forms, reports in a Thread, and a proposal's slip. */
+
+/* The way in: Schedules and Settled, peers on one row at the list's foot. */
+.foot-entries {
+  display: flex;
+  align-items: center;
+}
+.foot-entries .settled-entry {
+  flex: none;
+}
+.foot-entries .settled-entry:last-child:not(:first-child) {
+  margin-left: auto;
+}
+.schedules-entry svg:first-child {
+  width: 16px;
+  height: 16px;
+}
+.chat .schedules-entry svg:last-child {
+  margin-left: 0;
+}
+.schedules-entry .count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding-inline: 4px;
+  margin-left: 1px;
+  background: var(--color-count);
+  color: var(--color-on-count);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The list of Schedules. */
+.schedule-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 46px;
+  padding: 0 var(--side);
+}
+.chat .schedule-title h2 {
+  padding: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.chat .new-schedule {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: -12px;
+}
+.schedule-list .row-status .rule-glyph {
+  display: inline-flex;
+  width: 18px;
+  justify-content: center;
+  flex: none;
+}
+.schedule-list .row-status svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* A Schedule's pages. */
+.schedule-page .back-link {
+  margin-bottom: 20px;
+}
+.schedule-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.chat .schedule-menu {
+  flex: none;
+  margin: -6px -12px 0 0;
+  color: var(--color-ink-muted);
+}
+.schedule-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.schedule-line > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.schedule-facts {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 14px 0;
+  margin-top: 30px;
+  align-items: baseline;
+}
+.schedule-facts dt {
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.schedule-facts dd {
+  font-size: var(--text-base);
+}
+.schedule-facts .tabular {
+  font-variant-numeric: tabular-nums;
+}
+.chat .text-link {
+  color: var(--color-action);
+  font-weight: 500;
+  min-height: 0;
+  min-width: 0;
+}
+.schedule-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 18px 0 0 -12px;
+}
+.schedule-actions .text-action,
+.runs-head .text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.schedule-actions svg,
+.runs-head svg {
+  width: 16px;
+  height: 16px;
+}
+.runs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 34px;
+}
+.runs-head .text-action {
+  margin-right: -12px;
+  font-size: var(--text-sm);
+}
+.chat .runs-head h2,
+.chat .run-day h2,
+.chat .run-section h2,
+.chat .access-group h2 {
+  padding: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.run-day {
+  margin-top: 30px;
+}
+.chat .run-day {
+  padding-top: 0;
+}
+.chat .run-day h2 {
+  color: var(--color-ink-muted);
+  font-weight: 500;
+}
+.runs {
+  margin-top: 8px;
+}
+/* Older runs load at the foot of the history, aligned with the run times. */
+.runs-earlier {
+  margin: 18px 0 0 -12px;
+}
+.runs-earlier .text-action {
+  font-size: var(--text-sm);
+}
+.run-row a {
+  display: grid;
+  grid-template-columns: 56px 18px minmax(0, 1fr) 18px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  min-height: 56px;
+}
+.run-row time {
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+.run-row .outcome,
+.run-outcome .outcome {
+  display: inline-flex;
+  color: var(--color-ink);
+}
+.run-row .outcome svg,
+.run-outcome .outcome svg {
+  width: 18px;
+  height: 18px;
+}
+.run-row .dots {
+  animation: none;
+}
+.run-label {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.run-label small {
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.run-row a > svg:last-child {
+  color: var(--color-ink-muted);
+}
+.run-outcome {
+  color: var(--color-ink);
+}
+.run-section {
+  margin-top: 18px;
+}
+.run-section p,
+.run-section ul {
+  margin-top: 4px;
+}
+.run-section .direct-report {
+  white-space: pre-wrap;
+}
+.run-calls code {
+  background: var(--color-code);
+  border-radius: var(--radius-sm);
+  padding: 1px 7px;
+  font: var(--text-sm) / 1.5 var(--font-mono);
+}
+.run-approval {
+  margin-top: 24px;
+}
+.chat .run-stop {
+  margin-top: 14px;
+}
+.runs-empty {
+  margin-top: 24px;
+}
+
+/* Forms: navigation fields, the narrow limit, and checkbox rows. */
+.nav-field {
+  gap: 8px;
+}
+.nav-label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.chat .nav-select {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.nav-select > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-select svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.nav-select svg:last-child {
+  color: var(--color-ink-muted);
+}
+/* A short choice is a 160px control; its hint keeps the form's width. */
+.setting.narrow > [data-slot='select-trigger'],
+.setting.narrow > input {
+  max-width: 160px;
+}
+.access-fields {
+  gap: 30px;
+}
+.access-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.access-group h2 + * {
+  margin-top: 8px;
+}
+/* Chosen weekdays sit under Days as checks in two columns, closer than a new field. */
+.weekday-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 16px;
+  max-width: 408px;
+  margin-top: -14px;
+}
+.weekday-group > :not(.check-row) {
+  grid-column: 1 / -1;
+}
+/* Which and Weekday read as one phrase, "First Monday", on one line. */
+.nth-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  max-width: 408px;
+}
+.nth-fields .setting:not(.narrow) {
+  flex: 1 1 160px;
+}
+.nth-fields .setting.narrow {
+  flex: 0 1 160px;
+}
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 44px;
+  padding-block: 10px;
+}
+.check-box {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border: 1.5px solid var(--color-edge-control);
+  border-radius: var(--radius-check);
+  background: var(--color-raised);
+  color: var(--color-on-action);
+}
+/* The box is 20px; the whole row, label included, is the 44px target. */
+.chat .check-box {
+  min-width: 20px;
+  min-height: 20px;
+}
+.check-box[data-checked] {
+  background: var(--color-action);
+  border-color: var(--color-action);
+}
+.check-box[data-disabled] {
+  background: var(--color-control-off);
+}
+.chat .check-box:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 6px 5px var(--color-focus-halo);
+}
+.check-tick {
+  display: inline-flex;
+}
+.check-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.check-text [data-slot='field-label'] {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-ink);
+  cursor: pointer;
+}
+.check-text [data-slot='field-description'] {
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.chat .action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  max-width: 408px;
+}
+.action-row > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.action-row strong {
+  font-weight: 500;
+}
+.action-row small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.action-row svg {
+  width: 14px;
+  height: 14px;
+}
+.action-row > svg:last-child {
+  width: 16px;
+  height: 16px;
+  color: var(--color-ink-muted);
+}
+
+/* A report in a Thread: the Schedule's fold, then the report. */
+.report-entry .input-fold {
+  align-self: flex-start;
+  max-width: 100%;
+}
+.report-entry .fold {
+  min-height: 44px;
+  max-width: 100%;
+}
+.report-entry .fold .kind {
+  display: inline-flex;
+  color: var(--color-ink-muted);
+}
+.report-entry .fold-sentence {
+  display: flex;
+  gap: 0.28em;
+  min-width: 0;
+  white-space: nowrap;
+}
+.report-entry .fold-source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.report-entry .fold-source,
+.report-entry .fold-when {
+  font-size: var(--text-base);
+}
+.report-entry .fold-when {
+  flex: none;
+  white-space: pre;
+}
+.report-entry .source-line {
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.report-entry .source-line + .source-line {
+  margin-top: 4px;
+}
+.direct-report {
+  white-space: pre-wrap;
+  font-size: var(--text-base);
+}
+.report-entry .reply .prose {
+  margin-top: 18px;
+}
+
+/* A proposal's grants in its Approval slip. */
+.slip-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 20px;
+  margin-top: 14px;
+  align-items: baseline;
+}
+.slip-facts dt {
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.slip-facts dd {
+  font-size: var(--text-base);
+}
+.slip-facts code {
+  background: var(--color-raised);
+  border-radius: var(--radius-sm);
+  padding: 1px 7px;
+  font: var(--text-sm) / 1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.slip-off {
+  margin-top: 12px;
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+
+@media (width < 1024px) {
+  .chat[data-schedules='list'] aside {
+    flex: 1;
+  }
+  .chat[data-schedules='page'] aside {
+    display: none;
+  }
+  .chat[data-schedules='page'] .page {
+    flex: 1;
+  }
+  .chat[data-schedules='page'] {
+    background: var(--color-column);
+  }
+  .schedule-facts {
+    grid-template-columns: 110px minmax(0, 1fr);
+  }
+  .check-text [data-slot='field-label'] {
+    font-size: var(--text-base);
+  }
+  .slip-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .slip-facts dd + dt {
+    margin-top: 8px;
+  }
+}
+
+/* A row whose newest entry is a report: the calendar before the pin and the time. */
+.row-label > .row-kind {
+  flex: none;
+  display: inline-flex;
+  overflow: visible;
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--color-ink-muted);
+}
+.row-label .row-kind + .active-pin,
+.row-label .row-kind + time {
+  margin-left: 0;
+}

@@ -1,6 +1,8 @@
 import type { FilingEdit } from '../../filing.ts';
 import type { MessageContent } from './draft-attachments.ts';
 import { fetchServerSentEvents } from '@tanstack/ai-react';
+import { ScheduleProposal } from '@odin/core/schedules/model';
+import { ScheduleRule } from '@odin/core/schedules/rules';
 import { Effect, Schema } from 'effect';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -30,7 +32,7 @@ const approval = Schema.Struct({
     Schema.Struct({ source: Schema.Literal('judge'), reason: Schema.String }),
     Schema.Struct({
       source: Schema.Literal('owner-choice'),
-      choice: Schema.Literals(['title', 'topic']),
+      choice: Schema.Literals(['title', 'topic', 'schedule']),
     }),
   ]),
   requestedAt: Schema.String,
@@ -38,6 +40,7 @@ const approval = Schema.Struct({
   state: Schema.Literals(['waiting', 'approved', 'declined', 'retired']),
   answeredAt: Schema.optional(Schema.String),
   waitedMs: Schema.optional(Schema.Number),
+  proposal: Schema.optionalKey(ScheduleProposal),
 });
 const exchange = {
   inputId: Schema.String,
@@ -60,6 +63,13 @@ const exchange = {
   ]),
   approvals: Schema.optional(Schema.Array(approval)),
 };
+const reportLine = {
+  scheduleId: Schema.String,
+  scheduleName: Schema.String,
+  executionId: Schema.String,
+  author: Schema.Literals(['scheduler', 'agent']),
+  deliveredAt: Schema.String,
+};
 const decodeView = Schema.decodeUnknownSync(
   Schema.Struct({
     topics: Schema.Array(
@@ -75,9 +85,22 @@ const decodeView = Schema.decodeUnknownSync(
         title: Schema.String,
         titleFromAttachment: Schema.Boolean,
         activityAt: Schema.String,
-        latest: Schema.Struct(exchange),
+        latest: Schema.optionalKey(Schema.Struct(exchange)),
+        report: Schema.optionalKey(Schema.Struct(reportLine)),
       }),
     ),
+    // A server from before Schedules sends none.
+    // Executions waiting for the owner, which the Schedules entry counts.
+    schedulesWaiting: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+    reports: Schema.Array(
+      Schema.Struct({
+        ...reportLine,
+        text: Schema.String,
+        afterInput: Schema.NullOr(Schema.String),
+        ranAt: Schema.String,
+        rule: Schema.NullOr(ScheduleRule),
+      }),
+    ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     transcript: Schema.Array(
       Schema.Struct({
         ...exchange,
@@ -262,6 +285,7 @@ export function useThreads(selected?: string) {
     view: snapshot?.selected === selected ? snapshot : undefined,
     rows: snapshot?.threads,
     topics: snapshot?.topics ?? [],
+    schedulesWaiting: snapshot?.schedulesWaiting ?? 0,
     error,
     refresh,
   };

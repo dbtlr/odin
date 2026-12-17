@@ -493,6 +493,7 @@ export type RejectionRule =
   | 'InvalidSchedule'
   | 'StaleSchedule'
   | 'SchedulePaused'
+  | 'ScheduleBusy'
   | 'ScheduleAtLimit'
   | 'ApprovalScope'
   | 'FiringClaimed'

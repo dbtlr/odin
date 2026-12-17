@@ -7,6 +7,7 @@ import { expect, test } from 'vite-plus/test';
 import { threadModelMessages } from '../src/thread-store/model-messages.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { agent, inForce, modelSelection, openTurn, owner, tempStoreRunner } from './fixtures.ts';
+import { compactThread } from './fixtures/compaction.ts';
 
 const withStore = tempStoreRunner();
 const run = promisify(execFile);
@@ -106,6 +107,77 @@ test("a Context reproduces the request byte for byte and names the image's bytes
   );
 });
 
+test('reopening a covered Attachment keeps its bytes out of the stored Context', async () => {
+  const body = requestBody([imageMessage]);
+  await withStore(
+    Effect.gen(function* () {
+      yield* turnWithImage;
+      const store = yield* ThreadStore;
+      yield* store.executeAll([
+        { _tag: 'CompleteRun', runId: 'r1' },
+        {
+          _tag: 'ReceiveInput',
+          threadId: 't1',
+          inputId: 'i2',
+          principal: owner,
+          input: { kind: 'chat', text: 'Look again.' },
+        },
+        { _tag: 'StartRun', threadId: 't1', runId: 'r2', inputId: 'i2', inForce },
+      ]);
+      yield* compactThread({
+        _tag: 'CompactThread',
+        runId: 'r2',
+        modelCallId: 'c1',
+        through: 3,
+        next: 6,
+        summary: 'The owner sent a.png.',
+      });
+      yield* store.executeAll([
+        {
+          _tag: 'RecordAssistantMessage',
+          runId: 'r2',
+          step: 1,
+          modelCallId: 'c2',
+          messageId: 'm1',
+          text: '',
+          toolCalls: [
+            { id: 'read', name: 'read_attachment', arguments: JSON.stringify({ id: pngId }) },
+          ],
+        },
+        {
+          _tag: 'EndToolCall',
+          runId: 'r2',
+          step: 2,
+          toolCallId: 'read',
+          outcome: 'returned',
+          content: JSON.stringify({ reopenedAttachment: pngId }),
+          durationMs: 1,
+        },
+      ]);
+      expect(yield* store.threadAttachments('t1')).toMatchObject([
+        { sequence: 3, attachments: [{ id: pngId, name: 'a.png' }] },
+      ]);
+      expect(yield* store.returnedAttachmentReads('t1')).toEqual([
+        { id: 'read', contentId: pngId },
+      ]);
+      yield* store.startModelCall({
+        id: 'c3',
+        runId: 'r2',
+        threadId: 't1',
+        step: 3,
+        purpose: 'reply',
+        ...modelSelection,
+        startedAt: '2026-12-17T12:00:00Z',
+      });
+      yield* store.recordContext({ modelCallId: 'c3', threadId: 't1', body });
+      expect(yield* store.contextRequest('c3')).toEqual(Option.some(body));
+      expect(JSON.stringify((yield* records).parts)).not.toContain(
+        Buffer.from(pngBytes).toString('base64'),
+      );
+    }),
+  );
+});
+
 test('each distinct part is stored once, whichever Model calls sent it', async () => {
   const first = requestBody([imageMessage]);
   const second = requestBody([imageMessage, { role: 'assistant', content: 'Seen.' }]);
@@ -158,7 +230,7 @@ test('rebuilding the projections leaves the Model call and Context tables unchan
   );
 
   expect(before.modelCalls).toHaveLength(1);
-  expect(before.pointers).toEqual([{ thread_id: 't1', sequence: 2 }]);
+  expect(before.pointers).toEqual([{ thread_id: 't1', sequence: 2, summary: null }]);
   expect(after).toEqual(before);
 });
 
@@ -171,7 +243,6 @@ test("a Thread's context pointer starts at its first event, and the model's cont
       const pointer = yield* store.contextPointer('t1');
       const opened = (yield* store.events).find(({ event }) => event._tag === 'ThreadOpened');
       const fromStart = yield* threadModelMessages('t1');
-      // A later Compaction moves the pointer; until one exists, move it by hand.
       yield* store.execute({ _tag: 'CompleteRun', runId: 'r1' });
       yield* store.executeAll([
         {
@@ -183,11 +254,14 @@ test("a Thread's context pointer starts at its first event, and the model's cont
         },
         { _tag: 'StartRun', threadId: 't1', runId: 'r2', inputId: 'i2', inForce },
       ]);
-      const second = (yield* store.events).find(
-        ({ event }) => event._tag === 'InputReceived' && event.inputId === 'i2',
-      );
-      const sql = yield* SqlClient.SqlClient;
-      yield* sql`UPDATE context_pointers SET sequence = ${second?.sequence ?? 0} WHERE thread_id = 't1'`;
+      yield* compactThread({
+        _tag: 'CompactThread',
+        runId: 'r2',
+        modelCallId: 'c1',
+        through: 3,
+        next: 6,
+        summary: 'The owner said hello.',
+      });
       return {
         pointer,
         opened: opened?.sequence,
@@ -200,7 +274,10 @@ test("a Thread's context pointer starts at its first event, and the model's cont
 
   expect(result.pointer).toEqual(Option.some(result.opened));
   expect(result.fromStart).toEqual([{ role: 'user', content: 'Hello?' }]);
-  expect(result.fromPointer).toEqual([{ role: 'user', content: 'And now?' }]);
+  expect(result.fromPointer).toEqual([
+    { role: 'assistant', content: expect.stringContaining('The owner said hello.') },
+    { role: 'user', content: 'And now?' },
+  ]);
   // The history itself keeps every message.
   expect(result.shown).toEqual(['Hello?', 'And now?']);
 });

@@ -5,15 +5,15 @@ import type { Scope } from 'effect';
 import { SqlClient } from 'effect/sql';
 import type { SqlError } from 'effect/sql/SqlError';
 import type { AttachmentRef } from '../attachments.ts';
+import { inlineTextLimit, textContentType } from '../attachments.ts';
 import { chatViewOf } from './chat-view.ts';
 import type { ChatView } from './chat-view.ts';
-import { decide } from './decider.ts';
+import { CommandRejected, decide } from './decider.ts';
 import type {
   AgentRecord,
   ApprovalState,
   AttachmentInput,
   Command,
-  CommandRejected,
   DecisionState,
   HeldContent,
   InputRecord,
@@ -149,6 +149,17 @@ export class ThreadStore extends Context.Service<
     readonly threadMessages: (
       threadId: string,
     ) => Effect.Effect<ReadonlyArray<ThreadMessage>, StoreError>;
+    /** All Inputs with Attachments in log order, including those covered by Compaction. */
+    readonly threadAttachments: (
+      threadId: string,
+    ) => Effect.Effect<ReadonlyArray<Pick<ThreadMessage, 'sequence' | 'attachments'>>, StoreError>;
+    /** The latest Run's read_attachment tool call ids with a returned result. */
+    readonly returnedAttachmentReads: (
+      threadId: string,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly id: string; readonly contentId: string }>,
+      StoreError
+    >;
     /** The Thread's messages from its context pointer on: the history the model's context is built from. */
     readonly contextMessages: (
       threadId: string,
@@ -177,6 +188,8 @@ export class ThreadStore extends Context.Service<
     readonly runPrincipal: (runId: string) => Effect.Effect<Option.Option<Principal>, StoreError>;
     /** The sequence of the event the Thread's context pointer is at. */
     readonly contextPointer: (threadId: string) => Effect.Effect<Option.Option<number>, StoreError>;
+    /** The Thread's latest working brief, or null before its first Compaction. */
+    readonly workingBrief: (threadId: string) => Effect.Effect<string | null, StoreError>;
     /** Writes a Model call's record as it begins (ADR-0009). Not an event. */
     readonly startModelCall: (call: ModelCallStart) => Effect.Effect<void, StoreError>;
     /**
@@ -191,7 +204,7 @@ export class ThreadStore extends Context.Service<
     /**
      * Ends a Model call: in one transaction, decides and commits `commands`,
      * the history events the call produced, and records the call's end with
-     * the ids of the replies it recorded.
+     * the ids of the events it produced.
      */
     readonly endModelCall: (
       call: ModelCallEnd,
@@ -601,6 +614,28 @@ export const makeThreadStore = Effect.gen(function* () {
       ([row]) => filingOf(row),
     );
 
+  // Inputs predate their Runs. Replies and tool results name their Runs directly.
+  const compactionContext = (threadId: string) =>
+    rows(
+      Schema.Struct({
+        sequence: Schema.Number,
+        role: MessageRow.fields.role,
+        runId: Schema.NullOr(Schema.String),
+        status: Schema.NullOr(RunRow.fields.status),
+        open: Schema.Number,
+      }),
+      sql`
+        SELECT m.sequence, m.role, r.id AS runId, r.status,
+          EXISTS (SELECT 1 FROM tool_calls WHERE run_id = r.id AND ended_step IS NULL) AS open
+        FROM messages m
+        JOIN context_pointers p ON p.thread_id = m.thread_id AND m.sequence >= p.sequence
+        JOIN events e ON e.sequence = m.sequence
+        LEFT JOIN inputs i ON m.role = 'user' AND i.id = json_extract(e.payload, '$.inputId')
+        LEFT JOIN runs r ON r.id = COALESCE(i.run_id, json_extract(e.payload, '$.runId'))
+        WHERE m.thread_id = ${threadId} ORDER BY m.sequence
+      `,
+    );
+
   /** Loads the records a command names into a decision state. */
   const loadState = (command: Command): Effect.Effect<DecisionState, StoreError> =>
     Effect.gen(function* () {
@@ -670,6 +705,10 @@ export const makeThreadStore = Effect.gen(function* () {
         ),
       );
       return {
+        context:
+          command._tag === 'CompactThread' && Option.isSome(runRecord)
+            ? yield* compactionContext(runRecord.value.threadId)
+            : [],
         toolCalls: runId === undefined ? [] : yield* toolCallsOf(runId),
         policyTable:
           command._tag === 'RecordPolicyTable' || command._tag === 'DecideToolCall'
@@ -777,6 +816,11 @@ export const makeThreadStore = Effect.gen(function* () {
           sql`INSERT INTO threads (id, agent_name) VALUES (${event.threadId}, ${event.agentName})`,
           sql`INSERT INTO context_pointers (thread_id, sequence) VALUES (${event.threadId}, ${sequence})`,
         ]).pipe(Effect.asVoid);
+      case 'ThreadCompacted':
+        return sql`
+          UPDATE context_pointers SET sequence = ${event.next}, summary = ${event.summary}
+          WHERE thread_id = ${event.threadId}
+        `.pipe(Effect.asVoid);
       case 'InputReceived':
         return Effect.all([
           sql`
@@ -986,22 +1030,54 @@ export const makeThreadStore = Effect.gen(function* () {
       return yield* Effect.forEach(decision.success, append);
     });
 
-  /**
-   * Decides and records `commands` in one transaction, runs `alongside` with
-   * the events they recorded in the same transaction, and publishes the events
-   * once it commits.
-   */
+  /** Only a successful Compaction call can write the working brief, in its own transaction. */
+  const checkCompaction = (stored: ReadonlyArray<StoredEvent>, call?: ModelCallEnd) =>
+    Effect.gen(function* () {
+      for (const { event } of stored) {
+        if (event._tag !== 'ThreadCompacted') {
+          continue;
+        }
+        const matching = yield* sql`
+          SELECT id FROM model_calls WHERE id = ${event.modelCallId}
+            AND run_id = ${event.runId} AND thread_id = ${event.threadId}
+            AND purpose = 'compaction' AND ended_at IS NULL
+        `;
+        const summary = call?.response
+          .map(({ text }) => text)
+          .join('')
+          .trim();
+        if (
+          matching.length !== 1 ||
+          stored.length !== 1 ||
+          call?.id !== event.modelCallId ||
+          call.outcome !== 'finished' ||
+          summary !== event.summary
+        ) {
+          return yield* new CommandRejected({
+            rule: 'InvalidCompaction',
+            message:
+              'Only the successful end of this Run’s Compaction call can set its working brief.',
+          });
+        }
+      }
+    });
+
+  /** Record the commands and any Model call end together, then publish the committed events. */
   const recordInTransaction = (
     commands: ReadonlyArray<Command>,
-    alongside: (
-      stored: ReadonlyArray<StoredEvent>,
-    ) => Effect.Effect<void, SqlError | Schema.SchemaError> = () => Effect.void,
+    call?: ModelCallEnd,
   ): Effect.Effect<ReadonlyArray<StoredEvent>, CommandRejected | StoreError> =>
     sql
       .withTransaction(
         Effect.gen(function* () {
           const stored = (yield* Effect.forEach(commands, decideAndRecord)).flat();
-          yield* alongside(stored).pipe(Effect.mapError(toStoreError));
+          yield* checkCompaction(stored, call);
+          if (call !== undefined) {
+            const events = stored.flatMap(({ event, eventId }) =>
+              'modelCallId' in event && event.modelCallId === call.id ? [eventId] : [],
+            );
+            yield* modelCallRecords.end(call, events);
+          }
           yield* sql.afterCommit(PubSub.publishAll(committed, stored).pipe(Effect.asVoid));
           return stored;
         }),
@@ -1051,14 +1127,53 @@ export const makeThreadStore = Effect.gen(function* () {
       }),
     );
 
-  /** The Attachment content of the Thread's messages in view, which a request may carry. */
-  const heldInContext = (threadId: string) =>
+  const threadAttachments = (threadId: string) =>
+    rows(
+      Schema.Struct({
+        sequence: Schema.Number,
+        attachments: Schema.fromJsonString(AttachmentRefs),
+      }),
+      sql`
+        SELECT sequence, attachments FROM messages
+        WHERE thread_id = ${threadId} AND attachments <> '[]' ORDER BY sequence
+      `,
+    );
+
+  const returnedAttachmentReads = (threadId: string) =>
+    rows(
+      Schema.Struct({ id: Schema.String, contentId: Schema.String }),
+      sql`
+        SELECT id, json_extract(arguments, '$.id') AS contentId FROM tool_calls
+        WHERE run_id = (SELECT id FROM runs WHERE thread_id = ${threadId} ORDER BY rowid DESC LIMIT 1)
+          AND name = 'read_attachment' AND outcome = 'returned'
+          AND CASE WHEN json_valid(arguments) THEN json_type(arguments, '$.id') = 'text' ELSE 0 END
+        ORDER BY ended_step
+      `,
+    );
+
+  /** Only replies send originals. Even a covered Attachment can be reopened by the current Run. */
+  const heldInContext = (threadId: string, modelCallId: string) =>
     Effect.gen(function* () {
-      const ids = new Set(
-        (yield* contextMessages(threadId)).flatMap(({ attachments }) =>
-          attachments.map(({ id }) => id),
-        ),
-      );
+      const replies =
+        yield* sql`SELECT id FROM model_calls WHERE id = ${modelCallId} AND purpose = 'reply'`.pipe(
+          Effect.mapError(toStoreError),
+        );
+      if (replies.length === 0) {
+        return [];
+      }
+      const messages = yield* contextMessages(threadId);
+      const latest = messages.findLast((m) => m.role === 'user');
+      const ids = new Set((yield* returnedAttachmentReads(threadId)).map((read) => read.contentId));
+      for (const message of messages) {
+        for (const ref of message.attachments) {
+          if (
+            message === latest ||
+            (ref.contentType === textContentType && ref.size <= inlineTextLimit)
+          ) {
+            ids.add(ref.id);
+          }
+        }
+      }
       const held = yield* Effect.forEach([...ids], (id) =>
         rows(
           Schema.Struct({ id: Schema.String, ...ContentRow.fields }),
@@ -1189,6 +1304,8 @@ export const makeThreadStore = Effect.gen(function* () {
         sql`SELECT content_type AS contentType, bytes FROM attachment_content WHERE id = ${id}`,
       ),
     threadMessages: (threadId) => messagesQuery(threadId, 0),
+    threadAttachments,
+    returnedAttachmentReads,
     contextMessages,
     ownerMessages,
     openToolCalls: (runId) => toolCallsOf(runId, true),
@@ -1226,23 +1343,20 @@ export const makeThreadStore = Effect.gen(function* () {
         Option.map((row) => row.principal),
       ),
     contextPointer,
+    workingBrief: (threadId) =>
+      Effect.map(
+        rows(
+          Schema.Struct({ summary: Schema.NullOr(Schema.String) }),
+          sql`SELECT summary FROM context_pointers WHERE thread_id = ${threadId}`,
+        ),
+        ([row]) => row?.summary ?? null,
+      ),
     startModelCall: (call) => modelCallRecords.start(call).pipe(Effect.mapError(toStoreError)),
     recordContext: ({ modelCallId, threadId, body }) =>
-      Effect.flatMap(heldInContext(threadId), (held) =>
+      Effect.flatMap(heldInContext(threadId, modelCallId), (held) =>
         modelCallRecords.recordContext(modelCallId, body, held).pipe(Effect.mapError(toStoreError)),
       ),
-    endModelCall: (call, commands) =>
-      recordInTransaction(commands, (stored) =>
-        modelCallRecords.end(
-          call,
-          stored.flatMap(({ event, eventId }) =>
-            (event._tag === 'AssistantMessageRecorded' || event._tag === 'JudgeVerdictRecorded') &&
-            event.modelCallId === call.id
-              ? [eventId]
-              : [],
-          ),
-        ),
-      ),
+    endModelCall: (call, commands) => recordInTransaction(commands, call),
     modelCalls: (runId) => modelCallRecords.ofRun(runId).pipe(Effect.mapError(toStoreError)),
     contextRequest: (modelCallId) =>
       modelCallRecords.request(modelCallId).pipe(Effect.mapError(toStoreError)),

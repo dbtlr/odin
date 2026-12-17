@@ -69,6 +69,7 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 | `policy`             | object          | Optional. The [Policy](#the-policy)'s table: what each Principal may do with each tool.                        |
 | `notification`       | object          | Optional. Where Odin sends a [notification](#notifications) when an Approval waits for the owner.              |
 | `memory`             | object or false | Optional. [Shared memory](#memory) across Threads, enabled by default.                                         |
+| `compaction`         | object          | Optional. [Model context windows and working brief model](#compaction).                                        |
 | `judge`              | object          | Optional. The [Judge](#the-judge)'s model and timeout.                                                         |
 | `connections`        | array           | Optional. The external MCP servers Odin can reach, as [Connections](#connections).                             |
 | `agent.connections`  | array of text   | Optional. The names of the [Connections](#connections) the Agent may use. With none, it uses none.             |
@@ -83,7 +84,7 @@ From then on, use the gear in the Thread list. Each section saves independently.
 
 Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup. See [ADR-0007](decisions/0007-agent-settings.md).
 
-The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `memory`, `policy`, `notification` and `connections` sections are exceptions. Invalid [memory](#memory) settings warn and disable only the memory provider. For the others, a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)), and a Connection it cannot read warns and is left out (see [Connections](#connections)).
+The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `compaction`, `memory`, `policy`, `notification` and `connections` sections are exceptions. Invalid [Compaction](#compaction) settings warn and fall back to defaults. Invalid [memory](#memory) settings warn and disable only the memory provider. For the others, a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)), and a Connection it cannot read warns and is left out (see [Connections](#connections)).
 
 `connections` and `agent.connections` are server configuration, like `providers`: the server reads them on every boot, and editing them takes effect at the next restart. They are not a section of the Agent's saved settings.
 
@@ -186,6 +187,27 @@ Both Markdown fields are optional. To use Hindsight instead, configure the API r
 ```
 
 `baseURL` is an HTTP or HTTPS URL without credentials, query or fragment. Odin appends `/v1/default/banks/<bank>` and the operation path. Use letters, digits, underscores or hyphens for `bank`. Omit `apiKeyEnv` for an unauthenticated server. Otherwise set the named environment variable to the bearer token. A missing key or invalid setting warns and disables the provider until corrected and restarted. There is no fallback to another bank or provider. Hindsight uses its own models. Omit `memory.model` when using Hindsight. Setting it disables the provider.
+
+## Compaction
+
+Odin automatically [compacts a long Thread](thread-store.md#compaction). The optional top-level `compaction` object is read on startup. For example, this gives the Agent’s model a known window and pins a separate model to write the working brief.
+
+```json
+{
+  "compaction": {
+    "fallbackWindow": 128000,
+    "windows": [
+      { "provider": "Default", "model": "claude-sonnet-5-5", "tokens": 200000 },
+      { "provider": "Default", "model": "brief-model", "tokens": 128000 }
+    ],
+    "model": { "provider": "Default", "model": "brief-model" }
+  }
+}
+```
+
+Use the exact provider name and model id. Set each window to the total context capacity in tokens for that endpoint. The catalog supplies no limits. An unknown window uses `fallbackWindow` (128,000 by default) with a server warning. At that default, the estimated trigger is 96,000 input tokens and the target after Compaction is about 48,000. A lower limit may be needed for smaller models.
+
+Omit `model` to use the Agent’s current provider and model. An override sends the history to that provider. Choose a model with room for the earlier messages. A bad Compaction setting warns and falls back to defaults. A valid override whose model call fails follows the [failure rule](thread-store.md#compaction).
 
 ## The Judge
 
@@ -413,6 +435,6 @@ A request that cannot read the configuration fails, and its error says what to f
 - **The file is not valid JSON, or a field outside the exceptions below is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
 - **The Judge's selection names a provider that is not configured.** The error names the path, the provider and the configured providers.
 
-An unreadable [memory](#memory) section logs a warning and disables only the memory provider. Requests can still start Runs. An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes. Nor does a Connection that cannot be read or started: it logs a warning, and the Agent runs without its tools, as [Connections](#connections) describes.
+An unreadable [Compaction](#compaction) section logs a warning and uses defaults. An unreadable [memory](#memory) section logs a warning and disables only the memory provider. Requests can still start Runs. An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes. Nor does a Connection that cannot be read or started: it logs a warning, and the Agent runs without its tools, as [Connections](#connections) describes.
 
 A Run also does not start when the key variable is not set or is empty, and the error names the variable. The file has already been read successfully by then, so fixing this one takes a restart: set the variable in the server's environment, or change `apiKeyEnv` in the file, then restart the server.

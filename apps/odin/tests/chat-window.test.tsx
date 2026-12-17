@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { TranscriptEntry } from '@odin/core';
 import { createAgent } from '@ui-sdk/react/agent';
 import { within, screen, waitFor, cleanup } from '@testing-library/react';
 import { setupPopups } from './popup-fixture.ts';
@@ -23,7 +24,7 @@ const latest = {
   startedAt: stamp,
   endedAt: stamp,
 };
-function snapshot(status: string = 'stopped') {
+function snapshot(status: string = 'stopped', details: Pick<TranscriptEntry, 'compactions'> = {}) {
   const threads = [
     {
       threadId: 'one',
@@ -56,7 +57,7 @@ function snapshot(status: string = 'stopped') {
   return Response.json({
     topics: [{ id: 'fleet', name: 'Fleet', revision: 'r' }],
     threads,
-    transcript: [{ ...latest, replies: ['First answer'] }],
+    transcript: [{ ...latest, replies: ['First answer'], ...details }],
   });
 }
 async function openChat(firstUse = false) {
@@ -453,4 +454,19 @@ test('a reply’s details keep what a filing tool changed', async () => {
   const user = await openChat();
   await user.click(await screen.findByRole('button', { name: /Replied in/ }));
   expect(await screen.findByText(/: Renamed this Thread to “Fleet”$/)).toBeTruthy();
+});
+
+test('opening reply details reveals the working brief fetched with the Thread', async () => {
+  vi.stubGlobal('fetch', async () =>
+    snapshot('completed', {
+      compactions: [{ at: stamp, afterTools: 0, summary: 'Flag backups over 30 minutes.' }],
+    }),
+  );
+  const user = await openChat();
+  const fold = await screen.findByRole('button', { name: /Replied in/ });
+  expect(screen.queryByText('Flag backups over 30 minutes.')).toBeNull();
+  await user.click(fold);
+  await screen.findByText(/^Finished at/);
+  expect(screen.getByText(/^Summarized earlier messages at/)).toBeTruthy();
+  expect(screen.getByText('Flag backups over 30 minutes.')).toBeTruthy();
 });

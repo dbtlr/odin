@@ -231,6 +231,16 @@ export const RunContinued = Schema.TaggedStruct('RunContinued', {
   cause: Schema.Literals(['restart', 'answer']),
 });
 
+/** A working brief covers messages through `through`. `next` is the first retained Input. */
+export const ThreadCompacted = Schema.TaggedStruct('ThreadCompacted', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  through: Schema.Number,
+  next: Schema.Number,
+  summary: Schema.String,
+  modelCallId: Schema.String,
+});
+
 const assistantMessageV1 = Schema.TaggedStruct('AssistantMessageRecorded', {
   threadId: Schema.String,
   runId: Schema.String,
@@ -618,6 +628,7 @@ export const OdinEvent = Schema.Union([
   InputReceived,
   RunStarted,
   RunContinued,
+  ThreadCompacted,
   AssistantMessageRecorded,
   PolicyTableRecorded,
   ToolCallDecided,
@@ -650,6 +661,7 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   InputReceived: 2,
   RunStarted: 2,
   RunContinued: 2,
+  ThreadCompacted: 1,
   AssistantMessageRecorded: 3,
   PolicyTableRecorded: 1,
   ToolCallDecided: 2,

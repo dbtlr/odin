@@ -207,3 +207,34 @@ test('a tool line with no change has no colon', async () => {
     `Ran rename_thread at ${clockOf('2026-12-12T11:00:02Z')} in 1s`,
   );
 });
+
+test('a working brief is only visible in the reply details, at the time it was written', async () => {
+  const summary = 'Check <em>Monday</em>.\nKeep Friday free.';
+  render(
+    <Reply
+      identity={identity}
+      entry={{
+        ...entry,
+        status: 'completed',
+        toolCalls: [
+          { id: 'a', name: 'search_history', startedAt: entry.startedAt, outcome: 'returned' },
+          { id: 'b', name: 'read_thread', startedAt: entry.startedAt, outcome: 'returned' },
+        ],
+        compactions: [{ at: entry.startedAt, summary, afterTools: 1 }],
+      }}
+    />,
+  );
+  const fold = screen.getByRole('button', { name: /Replied in/ });
+  expect(screen.queryByText('Working brief')).toBeNull();
+  await userEvent.setup().click(fold);
+  const lines = screen.getAllByRole('listitem').map((li) => li.textContent);
+  expect(lines).toEqual([
+    expect.stringContaining('Started'),
+    expect.stringContaining('search_history'),
+    expect.stringContaining(summary),
+    expect.stringContaining('read_thread'),
+    expect.stringContaining('Finished'),
+  ]);
+  expect(screen.getByText('Working brief')).toBeTruthy();
+  expect(document.querySelector('em')).toBeNull();
+});

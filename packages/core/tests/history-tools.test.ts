@@ -1,6 +1,6 @@
 import { convertSchemaToJsonSchema } from '@tanstack/ai';
 import { Effect, Exit } from 'effect';
-import { SqlClient } from 'effect/sql';
+import type { SqlClient } from 'effect/sql';
 import { expect, test } from 'vite-plus/test';
 import {
   historyTools,
@@ -13,7 +13,8 @@ import {
 } from '../src/history-tools/index.ts';
 import type { Command } from '../src/thread-store/decider.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
-import { agent, owner, tempStoreRunner } from './fixtures.ts';
+import { compactThread } from './fixtures/compaction.ts';
+import { agent, openTurn, owner, tempStoreRunner } from './fixtures.ts';
 import {
   call,
   otherAgent,
@@ -278,10 +279,16 @@ test('read caps a page and the length of each entry', async () => {
 test('read includes the entries before the Thread’s context pointer', async () => {
   const [read, inContext] = await withStore(
     Effect.gen(function* () {
-      const store = yield* record(...planning);
-      const sql = yield* SqlClient.SqlClient;
-      // Nothing moves a Thread's context pointer yet; a Compaction will.
-      yield* sql`UPDATE context_pointers SET sequence = (SELECT MAX(sequence) - 3 FROM messages)`;
+      const store = yield* record(...planning, openTurn);
+      const rows = yield* store.contextMessages('t1');
+      yield* compactThread({
+        _tag: 'CompactThread',
+        runId: 'r1',
+        modelCallId: 'brief',
+        through: rows.at(-2)!.sequence,
+        next: rows.at(-1)!.sequence,
+        summary: 'The five questions were answered.',
+      });
       const tools = yield* toolsOf();
       return [
         yield* call(tools, 'read_thread', { threadId: 't1' }, ThreadPage),
@@ -290,8 +297,9 @@ test('read includes the entries before the Thread’s context pointer', async ()
     }),
   );
 
-  expect(inContext.length).toBeLessThan(10);
-  expect(read.entries).toHaveLength(10);
+  expect(inContext.map((m) => m.text)).toEqual(['Hello?']);
+  expect(read.entries).toHaveLength(11);
+  expect(read.entries[0]?.text).toBe('Question 1');
 });
 
 test('a Thread id of another Agent reads as not found, as an unknown id does', async () => {

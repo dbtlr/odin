@@ -358,4 +358,14 @@ export const threadStoreMigrations = Migrator.fromRecord({
       PRIMARY KEY(agent, day)
     )`;
   }),
+
+  // Earlier logs contain no Compactions, so their working briefs start empty.
+  '0016_working_briefs': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const columns =
+      yield* sql`SELECT name FROM pragma_table_info('context_pointers') WHERE name = 'summary'`;
+    if (columns.length === 0) {
+      yield* sql`ALTER TABLE context_pointers ADD COLUMN summary TEXT`;
+    }
+  }),
 });

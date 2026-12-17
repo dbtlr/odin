@@ -5,6 +5,7 @@
 export const maxAttachments = 4;
 export const maxImageBytes = 5 * 1024 * 1024;
 export const maxTextBytes = 200 * 1024;
+export const inlineTextLimit = 8192;
 export type ImageContentType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif';
 export const textContentType = 'text/plain; charset=utf-8';
 

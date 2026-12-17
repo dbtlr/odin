@@ -447,6 +447,19 @@
 .reply .details {
   padding: 12px 18px;
 }
+.working-brief {
+  margin-block: 12px;
+  color: var(--color-ink);
+}
+.working-brief strong {
+  font-weight: 600;
+}
+.working-brief p {
+  margin-top: 4px;
+  font: var(--text-base) / 1.5 var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 /* An identifier chip on a fold's line or in an opened fold's body: a slip
    fold's tool name, and each tool's name in a reply's details. */
 .fold code,

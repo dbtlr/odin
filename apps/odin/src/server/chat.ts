@@ -6,6 +6,7 @@ import {
   answerApproval,
   runInProgress,
   configuredJudge,
+  configuredCompaction,
   configuredNotification,
   configuredPolicy,
   connectionPool,
@@ -17,7 +18,6 @@ import {
   startRun,
   storeFilePath,
   textAdapterFor,
-  threadModelMessages,
   threadStoreLayer,
   toolRegistry,
   toolsBeside,
@@ -222,6 +222,7 @@ function openAndRecover(config: OdinConfig, file: string) {
           startContinuation({
             agent,
             policy,
+            config,
             judge: agent === undefined ? undefined : judgeOf(config, agent, saved.model.provider),
             provider: saved.model.provider,
             continued: run,
@@ -256,6 +257,7 @@ function startContinuation({
   agent,
   policy,
   judge,
+  config,
   provider,
   continued,
   storeContext,
@@ -263,6 +265,7 @@ function startContinuation({
 }: {
   readonly agent: AgentConfig | undefined;
   readonly policy: PolicyInForce;
+  readonly config: OdinConfig;
   /** The Judge of the Run's reviewed calls, when the Agent can run. */
   readonly judge: Judge | undefined;
   readonly provider: string;
@@ -304,6 +307,7 @@ function startContinuation({
       adapter,
       policy,
       judge,
+      config,
       provider,
       threadId: retry.threadId,
       runId: retry.id,
@@ -368,6 +372,7 @@ function streamRun({
   adapter,
   policy,
   judge,
+  config,
   provider,
   threadId,
   runId,
@@ -381,6 +386,7 @@ function streamRun({
   readonly adapter: AnyTextAdapter;
   /** The Policy table in force, which decides each tool call. */
   readonly policy: PolicyInForce;
+  readonly config: OdinConfig;
   /** The Judge of the calls the Policy marks review. */
   readonly judge: Judge;
   /** The configured name of the provider the Agent's model is reached through. */
@@ -413,22 +419,20 @@ function streamRun({
       tools: serverTools,
       policy,
       judge,
-      // Each Model call is sent the Thread's stored messages as they are then,
-      // with the tool calls and results recorded so far.
-      chunks: (wrapFetch) =>
-        Stream.unwrap(
-          Effect.map(threadModelMessages(threadId), (messages) =>
-            startRun({
-              agent: replyAgent,
-              adapter,
-              messages,
-              threadId,
-              runId,
-              tools: serverTools,
-              wrapFetch,
-            }),
-          ),
-        ),
+      compaction: {
+        ...configuredCompaction({ config, agent, provider, env: process.env }),
+        instructions: replyAgent.instructions,
+      },
+      chunks: (wrapFetch, messages) =>
+        startRun({
+          agent: replyAgent,
+          adapter,
+          messages,
+          threadId,
+          runId,
+          tools: serverTools,
+          wrapFetch,
+        }),
       stop,
     }).pipe(
       Stream.map((chunk) => {
@@ -524,6 +528,7 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
           agent,
           adapter,
           policy: configuredPolicy(config),
+          config,
           judge: judgeOf(config, agent, saved.model.provider),
           provider: saved.model.provider,
           threadId,
@@ -776,6 +781,7 @@ export function respondToApproval(request: Request): Effect.Effect<Response> {
       yield* startContinuation({
         agent,
         policy: configuredPolicy(config),
+        config,
         judge: judgeOf(config, agent, saved.model.provider),
         provider: saved.model.provider,
         continued: continued.value,

@@ -87,6 +87,24 @@ function start({
   return { _tag: 'StartRun', threadId, runId, inputId, inForce };
 }
 
+test('only a running Run can make a Compaction', () => {
+  const command = {
+    _tag: 'CompactThread',
+    runId: 'r1',
+    through: 8,
+    next: 11,
+    summary: 'Brief.',
+    modelCallId: 'c1',
+  } as const;
+  expect(rejection(stateWith(), command)).toBe('RunNotFound');
+  expect(rejection(stateWith({ run: { ...running, status: 'waiting' } }), command)).toBe(
+    'RunWaitingForOwner',
+  );
+  expect(rejection(stateWith({ run: { ...running, status: 'stopped' } }), command)).toBe(
+    'RunEnded',
+  );
+});
+
 describe('Configure Agent', () => {
   test('records a new Agent', () => {
     expect(events(emptyDecisionState, { _tag: 'ConfigureAgent', agent })).toEqual([

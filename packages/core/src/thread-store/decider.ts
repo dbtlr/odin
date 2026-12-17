@@ -154,6 +154,14 @@ export interface ToolCallRecord {
  * recovered Run's Input, and for Answer Approval, the Run of the Approval.
  */
 export interface DecisionState {
+  /** For Compact Thread, the messages still in view with the Run each belongs to. */
+  readonly context: ReadonlyArray<{
+    readonly sequence: number;
+    readonly role: 'user' | 'assistant' | 'tool';
+    readonly runId: string | null;
+    readonly status: RunStatus | null;
+    readonly open: number;
+  }>;
   readonly topics: ReadonlyArray<Topic>;
   readonly filing: Filing;
   /** For Rename Thread, the title the Thread shows now: the given one, or the one from its first Input. */
@@ -176,6 +184,7 @@ export interface DecisionState {
 }
 
 export const emptyDecisionState: DecisionState = {
+  context: [],
   topics: [],
   filing: { topicId: null, pinned: false, settledAt: null },
   threadTitle: '',
@@ -272,6 +281,14 @@ export type Command =
       readonly runId: string;
       readonly inputId: string;
       readonly inForce: RunInForce;
+    }
+  | {
+      readonly _tag: 'CompactThread';
+      readonly runId: string;
+      readonly through: number;
+      readonly next: number;
+      readonly summary: string;
+      readonly modelCallId: string;
     }
   | {
       readonly _tag: 'RecordAssistantMessage';
@@ -433,6 +450,7 @@ export type RejectionRule =
   | 'ThreadSettled'
   | 'RunNotFound'
   | 'RunEnded'
+  | 'InvalidCompaction'
   | 'ToolCallNotFound'
   | 'ToolCallNotOpen'
   | 'ToolCallNotAllowed'
@@ -723,6 +741,7 @@ export function decide(state: DecisionState, command: Command): Decision {
         inForce: command.inForce,
       });
     }
+    case 'CompactThread':
     case 'RecordAssistantMessage':
     case 'CompleteRun':
     case 'StopRun':
@@ -743,6 +762,15 @@ export function decide(state: DecisionState, command: Command): Decision {
       }
       if (command._tag === 'CompleteRun') {
         return completeRun(run, state);
+      }
+      if (command._tag === 'CompactThread') {
+        if (command.summary.trim() === '' || !coversWholeRuns(state.context, command)) {
+          return reject(
+            'InvalidCompaction',
+            'A Compaction needs a working brief and must cover whole ended Runs up to the next Input.',
+          );
+        }
+        return accept({ ...command, _tag: 'ThreadCompacted', threadId: run.threadId });
       }
       // A Run that ends early leaves no tool call without a result, so its
       // Thread's next Context has a result for every call (ADR-0009).
@@ -1137,6 +1165,26 @@ function continuedAt(run: RunRecord, runs: ReadonlyMap<string, RunRecord>): numb
     (other) => other.inputId === run.inputId && other.id !== run.id,
   );
   return retry ? 0 : null;
+}
+
+/** Only message sequences count. Intervening events can belong to any Thread. */
+function coversWholeRuns(
+  messages: DecisionState['context'],
+  { next, through }: Extract<Command, { _tag: 'CompactThread' }>,
+): boolean {
+  const cut = messages.findIndex((m) => m.sequence === next && m.role === 'user');
+  if (cut <= 0 || messages[cut - 1]?.sequence !== through) {
+    return false;
+  }
+
+  const covered = new Set<string>();
+  for (const { runId, status, open } of messages.slice(0, cut)) {
+    if (runId === null || status === null || runInProgress(status) || open) {
+      return false;
+    }
+    covered.add(runId);
+  }
+  return !messages.slice(cut).some(({ runId }) => runId !== null && covered.has(runId));
 }
 
 function completeRun(run: RunRecord, state: DecisionState) {

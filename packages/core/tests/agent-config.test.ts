@@ -174,6 +174,14 @@ test('a store section without a file loads, keeping the default', async () => {
   expect(config.store).toEqual({});
 });
 
+test('a bad Compaction section leaves the rest of the file available', async () => {
+  const path = await writeConfig(JSON.stringify({ ...validConfig, compaction: 'invalid' }));
+
+  const config = await Effect.runPromise(loadOdinConfig(path));
+
+  expect(config.agent).toEqual(validConfig.agent);
+});
+
 test('a policy section loads, and the Policy reads its rules', async () => {
   const policy = { rules: [{ principal: 'owner', toolClass: 'consequential', outcome: 'allow' }] };
   const path = await writeConfig(JSON.stringify({ ...validConfig, policy }));

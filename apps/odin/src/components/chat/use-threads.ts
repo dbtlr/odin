@@ -82,6 +82,15 @@ const decodeView = Schema.decodeUnknownSync(
       Schema.Struct({
         ...exchange,
         replies: Schema.Array(Schema.String),
+        compactions: Schema.optionalKey(
+          Schema.Array(
+            Schema.Struct({
+              at: Schema.String,
+              afterTools: Schema.Number,
+              summary: Schema.String,
+            }),
+          ),
+        ),
         // A server from before tool calls sends none.
         toolCalls: Schema.Array(
           Schema.Struct({

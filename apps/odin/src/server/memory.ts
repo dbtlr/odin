@@ -1,4 +1,11 @@
-import { configuredMemory, consolidate, markdownMemory, profileModel } from '@odin/core';
+import {
+  agentBriefs,
+  hindsightTools,
+  configuredMemory,
+  consolidate,
+  markdownMemory,
+  profileModel,
+} from '@odin/core';
 import type { OdinConfig, ThreadStore, MemoryProvider } from '@odin/core';
 import { Clock, Effect, Schedule } from 'effect';
 import type { Scope } from 'effect';
@@ -10,14 +17,25 @@ export function openMemory(
   file: string,
   store: typeof ThreadStore.Service,
   agentId: string,
-): Effect.Effect<MemoryProvider | undefined, never, Scope.Scope> {
+): Effect.Effect<MemoryProvider<never>, never, Scope.Scope> {
   return Effect.gen(function* () {
+    const briefs = agentBriefs(file, agentId);
     const { settings, warning } = configuredMemory(config);
     if (warning) {
       console.error(warning);
     }
     if (!settings) {
-      return undefined;
+      return briefs;
+    }
+    if (settings.provider === 'hindsight') {
+      const key = settings.apiKeyEnv ? process.env[settings.apiKeyEnv]?.trim() : undefined;
+      if (settings.apiKeyEnv && !key) {
+        console.error(
+          'Hindsight disabled. Set the variable named by memory.apiKeyEnv and restart Odin.',
+        );
+        return briefs;
+      }
+      return { tools: [...briefs.tools, ...hindsightTools(settings, key)], recall: briefs.recall };
     }
     const memory = markdownMemory(file, agentId);
     const check = Effect.gen(function* () {
@@ -38,6 +56,20 @@ export function openMemory(
       ),
     );
     yield* Effect.forkScoped(Effect.repeat(check, Schedule.spaced('1 hour')));
-    return memory;
+    return {
+      tools: [...briefs.tools, ...memory.tools],
+      recall: Effect.gen(function* () {
+        const context = yield* briefs.recall;
+        const index = yield* memory.recall.pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              console.error('Could not load memory index:', error.message);
+              return '';
+            }),
+          ),
+        );
+        return [context, index].filter(Boolean).join('\n\n');
+      }),
+    };
   });
 }

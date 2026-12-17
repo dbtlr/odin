@@ -83,7 +83,7 @@ From then on, use the gear in the Thread list. Each section saves independently.
 
 Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup. See [ADR-0007](decisions/0007-agent-settings.md).
 
-The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `memory`, `policy`, `notification` and `connections` sections are exceptions. Invalid [memory](#memory) settings warn and disable memory. For the others, a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)), and a Connection it cannot read warns and is left out (see [Connections](#connections)).
+The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `memory`, `policy`, `notification` and `connections` sections are exceptions. Invalid [memory](#memory) settings warn and disable only the memory provider. For the others, a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)), and a Connection it cannot read warns and is left out (see [Connections](#connections)).
 
 `connections` and `agent.connections` are server configuration, like `providers`: the server reads them on every boot, and editing them takes effect at the next restart. They are not a section of the Agent's saved settings.
 
@@ -159,9 +159,9 @@ The server reads the table when it starts and keeps it until it restarts. It rec
 
 ## Memory
 
-Omit `memory` for [Markdown memory](memory.md) beside the Thread store, including on upgrade. Set `"memory": false` to turn it off. Changes take effect on restart. The server needs write access beside the database. Include its sibling `.memory` directory in private backups.
+Omit `memory` for [Markdown memory](memory.md) beside the Thread store, including on upgrade. Set `"memory": false` to disable the provider, its tools and daily consolidation. The Agent still loads and can edit its [two local briefs](memory.md#agent-briefs). Changes take effect on restart. The server needs write access beside the database. Include its sibling `.memory` directory in private backups.
 
-On days when memory has changed, the background model receives saved notes and the profile for consolidation. By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
+With Markdown, on days when memory has changed, the background model receives saved notes and the profile for consolidation. By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
 
 ```json
 {
@@ -172,7 +172,20 @@ On days when memory has changed, the background model receives saved notes and t
 }
 ```
 
-Both fields are optional. An invalid memory setting warns and disables memory until corrected.
+Both Markdown fields are optional. To use Hindsight instead, configure the API root and a bank dedicated to this Agent. Use a different bank for each Agent. Keep the destination stable while calls are pending. Use HTTPS outside loopback.
+
+```json
+{
+  "memory": {
+    "provider": "hindsight",
+    "baseURL": "http://127.0.0.1:8888",
+    "bank": "chief-of-staff",
+    "apiKeyEnv": "HINDSIGHT_API_KEY"
+  }
+}
+```
+
+`baseURL` is an HTTP or HTTPS URL without credentials, query or fragment. Odin appends `/v1/default/banks/<bank>` and the operation path. Use letters, digits, underscores or hyphens for `bank`. Omit `apiKeyEnv` for an unauthenticated server. Otherwise set the named environment variable to the bearer token. A missing key or invalid setting warns and disables the provider until corrected and restarted. There is no fallback to another bank or provider. Hindsight uses its own models. Omit `memory.model` when using Hindsight. Setting it disables the provider.
 
 ## The Judge
 
@@ -400,6 +413,6 @@ A request that cannot read the configuration fails, and its error says what to f
 - **The file is not valid JSON, or a field outside the exceptions below is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
 - **The Judge's selection names a provider that is not configured.** The error names the path, the provider and the configured providers.
 
-An unreadable [memory](#memory) section logs a warning and disables memory. Requests can still start Runs. An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes. Nor does a Connection that cannot be read or started: it logs a warning, and the Agent runs without its tools, as [Connections](#connections) describes.
+An unreadable [memory](#memory) section logs a warning and disables only the memory provider. Requests can still start Runs. An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes. Nor does a Connection that cannot be read or started: it logs a warning, and the Agent runs without its tools, as [Connections](#connections) describes.
 
 A Run also does not start when the key variable is not set or is empty, and the error names the variable. The file has already been read successfully by then, so fixing this one takes a restart: set the variable in the server's environment, or change `apiKeyEnv` in the file, then restart the server.

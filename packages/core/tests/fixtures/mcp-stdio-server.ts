@@ -9,10 +9,15 @@ const noInput = fromJsonSchema({ type: 'object', properties: {} });
 
 // Vite+'s task runner (`vp run`) traces file access through a preload library,
 // which adds these to every process started beneath it, whatever environment
-// the process was given. They are the runner's, never the client's.
+// the process was given. macOS can also supply its text encoding even when
+// Node starts with an empty environment.
 const runnerVariables = new Set(['LD_PRELOAD', 'FSPY_PAYLOAD']);
+if (process.platform === 'darwin') {
+  runnerVariables.add('DYLD_INSERT_LIBRARIES');
+  runnerVariables.add('__CF_USER_TEXT_ENCODING');
+}
 
-/** This process's environment, without the task runner's own variables. */
+/** This process's environment, without variables supplied by the runner and OS. */
 const ownEnv = () =>
   Object.fromEntries(Object.entries(process.env).filter(([name]) => !runnerVariables.has(name)));
 

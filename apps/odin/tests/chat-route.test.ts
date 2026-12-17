@@ -2128,25 +2128,14 @@ test('a note saved under Policy reaches another Thread after restart, with detai
     }),
   );
   expect(conversationOf(modelRequests.at(-1)).at(-1)?.content).toContain('"saved":true');
-  const configFile = join(configDirectory, 'odin.config.json');
-  const original = await readFile(configFile, 'utf8');
-  const originalSettings = Schema.decodeUnknownSync(
-    Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
-  )(original);
-  const setMemory = async (memory: unknown) => {
-    await app.close();
-    await writeFile(
-      configFile,
-      JSON.stringify({
-        ...originalSettings,
-        memory,
-        policy: { rules: [{ tool: 'save_memory', outcome: 'deny' }] },
-      }),
-    );
-    app = await startApp();
-  };
-  await setMemory({ model: { provider: 'Default', model: 'summary-model' } });
-  scriptedToolCalls.push({ id: 'read', name: 'read_memory', arguments: '{"id":"brief"}' });
+  await restartWithMemory(
+    { model: { provider: 'Default', model: 'summary-model' } },
+    'save_memory',
+  );
+  scriptedToolCalls.push(
+    { id: 'profile', name: 'read_memory_profile', arguments: '{}' },
+    { id: 'read', name: 'read_memory', arguments: '{"id":"brief"}' },
+  );
   await (
     await postChat({
       threadId: 'memory-b',
@@ -2155,11 +2144,13 @@ test('a note saved under Policy reaches another Thread after restart, with detai
     })
   ).text();
   const requests = modelRequests.filter((r) => r.raw.includes('Prepare my brief.'));
-  expect(requests).toHaveLength(2);
-  expect(requests[0]?.raw).toContain(note.profile);
+  expect(requests).toHaveLength(3);
+  expect(requests[0]?.raw).not.toContain(note.profile);
+  expect(requests[1]?.raw).toContain(note.profile);
   expect(requests[0]?.raw).toContain(note.when);
   expect(requests[0]?.raw).not.toContain(note.text);
-  expect(requests[1]?.raw).toContain(note.text);
+  expect(requests[1]?.raw).not.toContain(note.text);
+  expect(requests[2]?.raw).toContain(note.text);
   const recorded = await readStore(
     Effect.flatMap(ThreadStore, (store) => store.modelCalls('recall')),
   );
@@ -2188,7 +2179,7 @@ test('a note saved under Policy reaches another Thread after restart, with detai
   expect(decisions.map((row) => row.event)).toContainEqual(
     expect.objectContaining({ _tag: 'ToolCallDecided', runId: 'deny-save', outcome: 'deny' }),
   );
-  await setMemory(false);
+  await restartWithMemory(false);
   await (
     await postChat({
       threadId: 'memory-c',
@@ -2198,7 +2189,135 @@ test('a note saved under Policy reaches another Thread after restart, with detai
   ).text();
   expect(modelRequests.at(-1)?.raw).not.toContain(note.profile);
   expect(modelRequests.at(-1)?.raw).not.toContain('save_memory');
+  await restartWithMemory(undefined);
+}, 45_000);
+
+async function memoryTurn(id: string, content: string, tool?: string, args?: unknown) {
+  if (tool) {
+    scriptedToolCalls.push({ id, name: tool, arguments: JSON.stringify(args) });
+  }
+  const response = await postChat({
+    threadId: 'thread-' + id,
+    runId: id,
+    messages: [{ role: 'user', content }],
+  });
+  await response.text();
+  expect(response.status).toBe(200);
+  return conversationOf(modelRequests.at(-1)).at(-1)?.content;
+}
+
+async function restartWithMemory(memory: unknown, deny?: string) {
+  const configFile = join(configDirectory, 'odin.config.json');
+  const original = Schema.decodeUnknownSync(
+    Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
+  )(await readFile(configFile, 'utf8'));
   await app.close();
-  await writeFile(configFile, original);
+  await writeFile(
+    configFile,
+    JSON.stringify({
+      ...original,
+      memory,
+      policy: deny ? { rules: [{ tool: deny, outcome: 'deny' }] } : undefined,
+    }),
+  );
   app = await startApp();
+}
+
+test('briefs can be edited without a provider and follow instructions in order across restarts', async () => {
+  await restartWithMemory(false);
+  const owner = 'Taylor is my editor.';
+  const decision = 'Use house style for reviews.';
+  for (const [brief, text] of [
+    ['memory', decision],
+    ['user', owner],
+  ]) {
+    const read = await memoryTurn('check-' + brief, 'Check my brief', 'read_brief', { brief });
+    const { revision } = Schema.decodeUnknownSync(
+      Schema.fromJsonString(Schema.Struct({ revision: Schema.String })),
+    )(read);
+    expect(
+      await memoryTurn('set-' + brief, text, 'update_brief', { brief, revision, text }),
+    ).toContain('"saved":true');
+  }
+  await memoryTurn('provider-off', 'What do you know?');
+  expect(modelRequests.at(-1)?.raw).not.toContain('save_memory');
+  expect(modelRequests.at(-1)?.raw).toContain(owner);
+  await restartWithMemory({ provider: 'markdown' });
+  await memoryTurn('provider-back', 'Who edits my reports?');
+  const system = String(modelRequests.at(-1)?.body.messages[0]?.content);
+  expect(system).toContain(instructions);
+  expect(system).toContain(owner);
+  expect(system.indexOf(owner)).toBeGreaterThan(system.indexOf(instructions));
+  expect(system.indexOf(decision)).toBeGreaterThan(system.indexOf(owner));
+  expect(modelRequests.at(-1)?.raw).toContain('save_memory');
+}, 45_000);
+
+test('Hindsight receives only chosen calls across restarts and Policy can deny a save', async () => {
+  const received: Array<string> = [];
+  let saved = '';
+  const bank = 'test-agent';
+  const server = createHttpServer((request, response) => {
+    void readBody(request).then((body) => {
+      received.push(body);
+      response.setHeader('content-type', 'application/json');
+      if (request.url === '/v1/default/banks/test-agent/memories') {
+        saved = Schema.decodeUnknownSync(
+          Schema.fromJsonString(
+            Schema.Struct({ items: Schema.Array(Schema.Struct({ content: Schema.String })) }),
+          ),
+        )(body).items[0].content;
+        response.end(
+          JSON.stringify({ success: true, bank_id: bank, items_count: 1, async: false }),
+        );
+      } else if (request.url === '/v1/default/banks/test-agent/memories/recall') {
+        response.end(JSON.stringify({ results: [{ text: saved }] }));
+      } else {
+        response.writeHead(503);
+        response.end('unavailable');
+      }
+    });
+  });
+  await new Promise<void>((resolve) => {
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('No test port');
+    }
+    const memory = { provider: 'hindsight', baseURL: 'http://127.0.0.1:' + address.port, bank };
+    await restartWithMemory(memory);
+    const text = 'The treasurer commutes by bicycle every morning.';
+    expect(
+      await memoryTurn('hs-save', 'Remember the commute.', 'hindsight_retain', { text }),
+    ).toContain('"saved":true');
+    expect(received).toHaveLength(1);
+    expect(received[0]).not.toContain('Remember the commute.');
+    await restartWithMemory(memory, 'hindsight_retain');
+    const query = 'How does our finance officer get to work?';
+    expect(
+      await memoryTurn('hs-query', 'Help with travel.', 'hindsight_recall', { query }),
+    ).toContain(text);
+    expect(modelRequests.at(-2)?.raw).not.toContain(text);
+    expect(modelRequests.at(-2)?.raw).not.toContain('save_memory');
+    expect(received[1]).toContain(query);
+    expect(
+      await memoryTurn('hs-deny', 'Remember this too.', 'hindsight_retain', {
+        text: 'Never stored.',
+      }),
+    ).toMatch(/Policy denies/i);
+    expect(received).toHaveLength(2);
+    expect(
+      await memoryTurn('hs-unavailable', 'Summarize travel.', 'hindsight_reflect', { query }),
+    ).toContain('Cannot read Hindsight');
+    expect(received).toHaveLength(3);
+    await restartWithMemory({ ...memory, apiKeyEnv: 'ODIN_TEST_ABSENT_BANK_KEY' });
+    await memoryTurn('hs-no-key', 'Hi.');
+    expect(modelRequests.at(-1)?.raw).not.toContain('hindsight_recall');
+    expect(modelRequests.at(-1)?.raw).toContain('read_brief');
+    expect(received).toHaveLength(3);
+  } finally {
+    server.close();
+    await restartWithMemory(undefined);
+  }
 }, 45_000);

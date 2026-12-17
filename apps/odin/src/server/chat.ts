@@ -55,7 +55,7 @@ import { serverVersion } from './server-version.ts';
 
 // The Thread store stays open for the life of the server process.
 const serverScope = Scope.makeUnsafe();
-let memory: MemoryProvider | undefined;
+let memory: MemoryProvider<never> | undefined;
 let openedStore: Promise<Context.Context<ThreadStore>> | undefined;
 
 // The Runs this server process started. Recovery at boot never settles them,
@@ -401,16 +401,7 @@ function streamRun({
       { threadId, runId },
       connections,
     );
-    const recalled = memory
-      ? yield* memory.recall.pipe(
-          Effect.catch((error) =>
-            Effect.sync(() => {
-              console.error('Could not recall shared memory:', error.message);
-              return '';
-            }),
-          ),
-        )
-      : '';
+    const recalled = memory ? yield* memory.recall : '';
     const replyAgent = recalled
       ? { ...agent, instructions: agent.instructions + '\n\n' + recalled }
       : agent;

@@ -1,11 +1,24 @@
 import { Option, Schema } from 'effect';
-import { configuredProviders, ProviderModel } from '../agent-config.ts';
+import {
+  configuredProviders,
+  isEnvVarName,
+  isPlainHttpUrl,
+  ProviderModel,
+} from '../agent-config.ts';
 import type { OdinConfig } from '../agent-config.ts';
 
-const MemorySettings = Schema.Struct({
+const Markdown = Schema.Struct({
   provider: Schema.optionalKey(Schema.Literal('markdown')),
   model: Schema.optionalKey(ProviderModel),
 });
+const Hindsight = Schema.Struct({
+  provider: Schema.Literal('hindsight'),
+  baseURL: Schema.String.check(isPlainHttpUrl, Schema.isPattern(/^[^?#]+$/u)),
+  bank: Schema.String.check(Schema.isPattern(/^[a-zA-Z0-9_-]+$/u)),
+  apiKeyEnv: Schema.optionalKey(Schema.String.check(isEnvVarName)),
+});
+export type HindsightSettings = typeof Hindsight.Type;
+const MemorySettings = Schema.Union([Markdown, Hindsight]);
 const decode = Schema.decodeUnknownOption(MemorySettings, { onExcessProperty: 'error' });
 
 interface ConfiguredMemory {
@@ -18,6 +31,9 @@ export function configuredMemory(config: OdinConfig): ConfiguredMemory {
     return {};
   }
   const settings = Option.getOrUndefined(decode(config.memory === undefined ? {} : config.memory));
+  if (settings?.provider === 'hindsight') {
+    return { settings };
+  }
   if (
     !settings ||
     (settings.model &&
@@ -25,7 +41,7 @@ export function configuredMemory(config: OdinConfig): ConfiguredMemory {
   ) {
     return {
       warning:
-        'Memory is disabled. Check memory.provider (markdown) and memory.model (a configured provider and model id) and restart Odin.',
+        'Memory provider disabled. Check memory.provider, Markdown model or Hindsight baseURL, bank and apiKeyEnv, then restart Odin.',
     };
   }
   return { settings: { provider: 'markdown', ...settings } };

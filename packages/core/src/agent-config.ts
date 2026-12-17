@@ -90,7 +90,7 @@ const isNtfyTopic = Schema.makeFilter<string>(
 
 // An ntfy server's address carries no secret: a user name, a password or
 // ntfy's `?auth=` query would be written to the log with each failed send.
-const isPlainHttpUrl = Schema.makeFilter<string>((value) => {
+export const isPlainHttpUrl = Schema.makeFilter<string>((value) => {
   const url = URL.parse(value);
   return (
     (url !== null &&

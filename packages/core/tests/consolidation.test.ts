@@ -18,6 +18,12 @@ beforeEach(() => {
   return () => rmSync(dir, { recursive: true });
 });
 const memory = () => markdownMemory(file, 'Odin');
+const profile = async () =>
+  (
+    await Effect.runPromise(
+      call(memory().tools, 'read_memory_profile', {}, Schema.Struct({ profile: Schema.String })),
+    )
+  ).profile;
 function daily(answers: Array<string | ScriptedReply>) {
   const scripted = scriptedCompletions(
     answers.map((answer) => (typeof answer === 'string' ? { text: answer } : answer)),
@@ -63,7 +69,7 @@ test('one recorded call per changed UTC day, across restarts, without a Run or a
   });
   expect(record?.request).toContain('Include deadlines for travel');
   expect(record?.request).not.toContain('Bearer');
-  expect(await Effect.runPromise(memory().recall)).toContain('Track deadlines.');
+  expect(await profile()).toContain('Track deadlines.');
   await run('2026-01-02');
   expect(state.requests).toBe(1);
   await save('food');
@@ -71,7 +77,7 @@ test('one recorded call per changed UTC day, across restarts, without a Run or a
   await save('weather');
   await run('2026-01-02');
   expect(state.requests).toBe(2);
-  expect(await Effect.runPromise(memory().recall)).toContain('Track two subjects.');
+  expect(await profile()).toContain('Track two subjects.');
 });
 
 test('an invalid summary keeps the last good profile and leaves the same notes eligible tomorrow', async () => {
@@ -84,11 +90,11 @@ test('an invalid summary keeps the last good profile and leaves the same notes e
   await run('2026-01-03');
   await save('brief');
   expect(await run('2026-01-04')).toMatchObject({ outcome: 'failed', answer: '{"profile":"  "}' });
-  expect(await Effect.runPromise(memory().recall)).toContain('Keep this.');
+  expect(await profile()).toContain('Keep this.');
   await run('2026-01-04');
   expect(state.requests).toBe(2);
   expect(await run('2026-01-05')).toMatchObject({ outcome: 'finished' });
-  expect(await Effect.runPromise(memory().recall)).toContain('Now current.');
+  expect(await profile()).toContain('Now current.');
 });
 
 test.each(['content_filter', 'length'] as const)(
@@ -104,8 +110,8 @@ test.each(['content_filter', 'length'] as const)(
     await run('2026-01-01');
     await save('brief');
     expect(await run('2026-01-02')).toMatchObject({ outcome: 'failed', answer: text });
-    expect(await Effect.runPromise(memory().recall)).toContain('Original.');
+    expect(await profile()).toContain('Original.');
     expect(await run('2026-01-03')).toMatchObject({ outcome: 'finished' });
-    expect(await Effect.runPromise(memory().recall)).toContain('Updated.');
+    expect(await profile()).toContain('Updated.');
   },
 );

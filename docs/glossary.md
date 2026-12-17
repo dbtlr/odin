@@ -56,7 +56,7 @@ One request that Odin sends to a model, with the response to it. A Run makes one
 _Avoid_: Completion, generation, LLM call
 
 **Context**:
-Exactly what one Model call was sent. For a reply, that is the Agent's instructions with its briefs and any recalled memory, the part of the Thread's history in view, and the tools offered. For a Judge's verdict, that is the Judge's instructions, the one call it reads, the Principal, and the owner's chat messages in the Thread, with each Attachment named. For daily memory consolidation, it includes the instructions, profile and source notes.
+Exactly what one Model call was sent. For a reply, that is the Agent's instructions with its briefs and any recalled memory, the Thread’s working brief when present, the history in view, and the tools offered. For Compaction, it includes the instructions, any previous working brief and the newly covered history. For a Judge's verdict, that is the Judge's instructions, the one call it reads, the Principal, and the owner's chat messages in the Thread, with each Attachment named. For daily memory consolidation, it includes the instructions, profile and source notes.
 _Avoid_: Prompt, window, payload
 
 **Compaction**:

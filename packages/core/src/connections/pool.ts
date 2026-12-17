@@ -189,8 +189,8 @@ function listedSchema(tool: { readonly inputSchema?: SchemaInput }): JSONSchema 
  */
 async function versionsOf(client: {
   readonly request: Awaited<ReturnType<typeof createMCPClient>>['request'];
-}): Promise<ReadonlyMap<string, string>> {
-  const versions = new Map<string, string>();
+}): Promise<ReadonlyMap<string, { readonly version?: string; readonly title?: string }>> {
+  const listed = new Map<string, { version?: string; title?: string }>();
   let cursor: string | undefined;
   do {
     const page = await client.request({
@@ -199,13 +199,16 @@ async function versionsOf(client: {
     });
     for (const tool of page.tools) {
       const version: unknown = tool._meta?.[connectionMeta.version];
-      if (typeof version === 'string' && version !== '') {
-        versions.set(tool.name, version);
-      }
+      // The server's name for people, shown beside the tool's own name; never trusted for more.
+      const title: unknown = tool.title ?? tool.annotations?.title;
+      listed.set(tool.name, {
+        ...(typeof version === 'string' && version !== '' && { version }),
+        ...(typeof title === 'string' && title.trim() !== '' && { title: title.trim() }),
+      });
     }
     cursor = page.nextCursor;
   } while (cursor !== undefined);
-  return versions;
+  return listed;
 }
 
 /** Starts a Connection's server through the MCP client of TanStack AI (ADR-0011). */
@@ -228,12 +231,13 @@ export const connectMcp: ConnectClient = async (connection, { env, cwd, onClose 
       const listed = await client.tools();
       const versions = await versionsOf(client);
       return listed.map((tool) => {
-        const version = versions.get(tool.metadata.mcp.serverToolName);
+        const { version, title } = versions.get(tool.metadata.mcp.serverToolName) ?? {};
         return {
           name: tool.name,
           description: tool.description,
           inputSchema: listedSchema(tool),
           ...(version !== undefined && { version }),
+          ...(title !== undefined && { title }),
         };
       });
     },

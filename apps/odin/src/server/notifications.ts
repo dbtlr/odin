@@ -116,6 +116,25 @@ export function threadLink(origin: string | undefined, threadId: string): string
     : new URL(`/chat${defaultStringifySearch({ thread: threadId })}`, base).href;
 }
 
+/**
+ * The chat page's address for one execution of a Schedule at `origin`: its
+ * run page, where the owner answers its Approval. An execution's private
+ * history is never opened as a Thread.
+ */
+export function executionLink(
+  origin: string | undefined,
+  scheduleId: string,
+  executionId: string,
+): string | undefined {
+  const base = origin === undefined || origin === '' ? null : URL.parse(origin);
+  return base === null || !['http:', 'https:'].includes(base.protocol)
+    ? undefined
+    : new URL(
+        `/chat${defaultStringifySearch({ schedules: true, schedule: scheduleId, page: 'run', run: executionId })}`,
+        base,
+      ).href;
+}
+
 /** The notice for one Approval: the Agent by name, the Thread's title and the request sentence. */
 export function approvalNotice({
   agentName,
@@ -174,7 +193,10 @@ export function notifyApprovals({
             agentName: saved.identity.name,
             threadTitle: execution?.scope.definition.name ?? filing?.title ?? '',
             request: event.request,
-            link: threadLink(origin, event.threadId),
+            link:
+              execution === undefined
+                ? threadLink(origin, event.threadId)
+                : executionLink(origin, execution.scheduleId, execution.id),
           }),
         );
       }).pipe(

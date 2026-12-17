@@ -29,6 +29,7 @@
   --color-focus-halo: color-mix(in srgb, var(--focus) 22%, transparent);
 }
 @theme static {
+  --radius-check: 5px;
   --radius-xs: 8px;
   --text-xs: 12px;
   --text-sm: 13.5px;

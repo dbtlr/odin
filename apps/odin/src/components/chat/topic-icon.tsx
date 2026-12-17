@@ -12,6 +12,15 @@ const paths = {
   settle: 'M3 14v6h18v-6M8 10l3 3 6-7',
   return: 'M3 14v6h18v-6M12 15V4M7.5 8.5 12 4l4.5 4.5',
   chevron: 'M9 6l6 6-6 6',
+  // Schedules (DESIGN.md, "Schedules").
+  calendar:
+    'M4.5 7a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2zM4.5 10h15M8.5 3v4m7-4v4',
+  flag: 'M5 21V4m0 1h11l-2 4 2 4H5',
+  pause: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM10 9v6m4-6v6',
+  resume: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM10.5 8.5l5 3.5-5 3.5z',
+  clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2',
+  lock: 'M6 11h12v10H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  diamond: 'M12 3.2 20.8 12 12 20.8 3.2 12Z',
 };
 export function TopicIcon({ name }: { readonly name: keyof typeof paths }) {
   return (

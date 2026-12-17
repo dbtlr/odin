@@ -338,7 +338,7 @@ function Menu({ controls, initial, label, children, disabled, className }: MenuP
             </Button>
             {filing}
             <SettleItem
-              running={!!activeState(row.latest) || row.latest.status === 'waiting'}
+              running={!!activeState(row.latest) || row.latest?.status === 'waiting'}
               pending={pending}
               settle={() =>
                 void save(async () => {

@@ -18,7 +18,7 @@ import { isPrivateHistory } from '../thread-store/schedules.ts';
 import { StoreError, ThreadStore } from '../thread-store/store.ts';
 import type { OwnerMessage, RunToolCall, ThreadMessage } from '../thread-store/store.ts';
 import type { ExecutionRecord, ScheduleRecord } from './decide.ts';
-import { scheduleHistoryTool } from './history-tool.ts';
+import { scheduleHistoryName, scheduleHistoryTool } from './history-tool.ts';
 import { canonicalJson } from './model.ts';
 import type {
   AdvanceApproval,
@@ -92,7 +92,7 @@ interface Access {
  * The access an execution keeps when it starts or continues: its scope as it
  * started, less anything the owner revoked since. A resumed execution never
  * gains access. History needs the Schedule to still read the same
- * destination, and a deleted Schedule grants nothing.
+ * destination. Active executions prevent deletion of the Schedule.
  */
 export function accessNow(execution: ExecutionRecord, current: ScheduleRecord | undefined): Access {
   const started = execution.scope.definition.access;
@@ -507,11 +507,26 @@ export function makeScheduler(options: SchedulerOptions) {
         step,
         model: model?.model ?? unknownModel,
         tools,
+        canInvoke: (tool) =>
+          Effect.map(store.schedule(execution.scheduleId), (saved) => {
+            const latest = accessNow(execution, Option.getOrUndefined(saved)).access;
+            if (granted.includes(tool)) {
+              return latest.tools.includes(tool.name);
+            }
+            return memory?.tools.includes(tool)
+              ? latest.memory
+              : tool.name === scheduleHistoryName && latest.ownExecutions;
+          }),
         policy: yield* options.policy,
         stop,
         ...(options.judge !== undefined && { judge: options.judge }),
         ...(fixedId !== undefined && {
-          fixedCall: { id: fixedId, tool: fixedTool, approval },
+          fixedCall: {
+            id: fixedId,
+            tool: fixedTool,
+            approval,
+            direct: work.kind === 'action' && work.report === 'direct',
+          },
         }),
         modelAfterTools,
         contextPrefix:

@@ -1,13 +1,20 @@
-import type { Exchange } from '@odin/core';
+import type { Exchange, ThreadSummary } from '@odin/core';
 import { StateGlyph } from '../settings/glyphs.tsx';
 
-export const activeState = (entry?: Exchange) =>
+export const activeState = (entry?: Pick<Exchange, 'status'>) =>
   entry?.status === 'thinking' || entry?.status === 'replying' ? entry.status : undefined;
-export const needsOwner = (entry: Exchange) =>
-  entry.status === 'waiting' ||
-  entry.status === 'stopped' ||
-  entry.status === 'failed' ||
-  entry.status === 'cut-off';
+export const needsOwner = (entry?: Exchange) =>
+  entry?.status === 'waiting' ||
+  entry?.status === 'stopped' ||
+  entry?.status === 'failed' ||
+  entry?.status === 'cut-off';
+/**
+ * The exchange whose state a row shows, or none when a report is the
+ * Thread's newest entry: a report ends what an earlier Run asked of the
+ * owner, as anything newer does.
+ */
+export const rowEntry = (row: Pick<ThreadSummary, 'latest' | 'report'>) =>
+  row.report === undefined ? row.latest : undefined;
 export function clock(iso: string) {
   return new Date(iso).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
@@ -102,7 +109,7 @@ export function outcome(entry: Exchange) {
       return 'Replied';
   }
 }
-export function Glyph({ entry }: { readonly entry: Exchange }) {
+export function Glyph({ entry }: { readonly entry: Pick<Exchange, 'status'> }) {
   if (entry.status === 'waiting') {
     return <StateGlyph list="waiting.approval" />;
   }
@@ -147,13 +154,19 @@ export function Status({
   entry,
   phrase,
   settledAt,
+  reportedAt,
 }: {
   readonly entry?: Exchange;
   readonly phrase?: string;
   readonly settledAt?: string | null;
+  /** When a Schedule's report, the Thread's newest entry, arrived; a live Run comes first. */
+  readonly reportedAt?: string;
 }) {
   if (settledAt) {
     return <span className="status">Settled at {clock(settledAt)}</span>;
+  }
+  if (reportedAt !== undefined && !activeState(entry) && entry?.status !== 'waiting') {
+    return <span className="status">Last report at {clock(reportedAt)}</span>;
   }
   if (!entry) {
     return <span className="status" />;

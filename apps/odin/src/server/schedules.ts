@@ -12,6 +12,7 @@ import type {
   OdinConfig,
   RunInForce,
   RunStop,
+  ScheduleCatalog,
   ScheduledModel,
   Scheduler,
 } from '@odin/core';
@@ -24,6 +25,28 @@ import type { SavedSettings } from './settings-store.ts';
 // store, with no client attached, and keeps running for the life of the
 // process. It claims due firings, runs each execution in its Schedule's
 // private history, and delivers reports to Threads as they become free.
+
+/**
+ * The tools a Schedule may be granted or approved to call: those the
+ * Connections list now, with each one's display name and enforced version.
+ * The owner's UI and the Agent's Schedule tools read the same list.
+ */
+export function scheduleCatalog(connections: ConnectionPool): Effect.Effect<ScheduleCatalog> {
+  return Effect.map(connections.tools, ({ tools }) =>
+    tools.flatMap((tool) =>
+      tool.connection === undefined
+        ? []
+        : [
+            {
+              name: tool.name,
+              connection: tool.connection,
+              ...(tool.title !== undefined && { title: tool.title }),
+              ...(tool.version !== undefined && { version: tool.version }),
+            },
+          ],
+    ),
+  );
+}
 
 /** Logs what the scheduler could not do; the server keeps running. */
 const report = (what: string) => (error: { readonly message: string }) =>
@@ -160,5 +183,19 @@ export function serverScheduler({
     yield* inStore(scheduler.watch.pipe(Scope.provide(scope))).pipe(Effect.forkIn(scope));
     yield* Effect.forever(look).pipe(Effect.forkIn(scope));
     return { scheduler, agentName, continueExecution };
+  });
+}
+
+/** How many executions of every Schedule wait for the owner's answer to an Approval. */
+export function waitingExecutions(store: typeof ThreadStore.Service) {
+  return Effect.gen(function* () {
+    let waiting = 0;
+    for (const execution of yield* store.activeExecutions) {
+      const run = Option.getOrUndefined(yield* store.run(execution.id));
+      if (run?.status === 'waiting') {
+        waiting += 1;
+      }
+    }
+    return waiting;
   });
 }

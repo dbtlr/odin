@@ -12,6 +12,7 @@ import { CommandRejected, decide, emptyDecisionState } from './decider.ts';
 import type { ExecutionRecord, ScheduleCommand, ScheduleRecord } from '../schedules/decide.ts';
 import { makeScheduleRecords } from './schedules.ts';
 import { AdvanceApproval } from '../schedules/model.ts';
+import { ScheduleRule } from '../schedules/rules.ts';
 import type {
   AgentRecord,
   ApprovalState,
@@ -385,6 +386,12 @@ const ShownTitleRow = Schema.Struct({
   topicByOwner: Schema.Number,
 });
 const GivenTitleRow = Schema.Struct({ threadId: Schema.String, title: Schema.String });
+/** The execution's start and the rule it ran under, for a report in the transcript. */
+const ReportRunRow = Schema.Struct({
+  id: Schema.String,
+  startedAt: Schema.String,
+  rule: Schema.fromJsonString(ScheduleRule),
+});
 const ThreadRow = Schema.Struct({ id: Schema.String, agent_name: Schema.String });
 const InputRow = Schema.Struct({
   id: Schema.String,
@@ -1401,20 +1408,40 @@ export const makeThreadStore = Effect.gen(function* () {
     WITH visible AS (
       SELECT id, 'thread:' || id AS stream,
         (SELECT MIN(sequence) FROM messages WHERE thread_id = threads.id AND role = 'user') AS first_input,
-        (SELECT MAX(sequence) FROM messages WHERE thread_id = threads.id AND role = 'user') AS last_input
+        (SELECT MAX(sequence) FROM messages WHERE thread_id = threads.id AND role = 'user') AS last_input,
+        (SELECT MIN(sequence) FROM messages WHERE thread_id = threads.id AND role = 'report') AS first_report,
+        (SELECT MAX(sequence) FROM messages WHERE thread_id = threads.id AND role = 'report') AS last_report
       FROM threads WHERE agent_name = ${name}
     )
     SELECT e.* FROM visible v JOIN events e ON e.stream_id = v.stream
     WHERE v.id = ${selected ?? null} OR e.sequence = v.first_input
-      OR (e.sequence >= v.last_input AND e.type != 'AssistantMessageRecorded')
+      OR e.sequence = v.first_report OR e.sequence = v.last_report
+      OR (e.sequence >= v.last_input AND e.type NOT IN ('AssistantMessageRecorded', 'ReportDelivered'))
     ORDER BY e.sequence
   `);
+          // The execution keeps its rule even if the Schedule changes before delivery.
+          const ran = new Map(
+            selected === undefined
+              ? []
+              : (yield* rows(
+                  ReportRunRow,
+                  sql`SELECT id, started_at AS startedAt, json_extract(scope, '$.definition.rule') AS rule
+                      FROM schedule_executions WHERE destination = ${selected} AND delivered_at IS NOT NULL`,
+                )).map((row) => [row.id, row]),
+          );
           return chatViewOf(
             log,
             selected,
             directory,
             new Map(filings.map((row) => [row.threadId, filingOf(row)])),
             new Map(given.map((row) => [row.threadId, row.title])),
+            ({ executionId, deliveredAt }) => {
+              const found = ran.get(executionId);
+              return {
+                ranAt: found?.startedAt ?? deliveredAt,
+                rule: found?.rule ?? null,
+              };
+            },
           );
         }),
       )

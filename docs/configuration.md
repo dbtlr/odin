@@ -435,8 +435,8 @@ When a Run waits for the owner's Approval, Odin can tell the owner on their phon
 Odin sends one notification for each Approval, from the server, when the Approval is recorded. Odin writes every word of it:
 
 - **The title** says the Agent needs your approval, by the Agent's name: "Odin needs your approval".
-- **The body** is the Thread's title, then on the next line the Approval's request sentence, such as "Move this Thread to Fleet?". The title is set apart as isolated text as a whole. In the request sentence, each argument the model chose is set apart as isolated text, and the words Odin wrote around them are not, so text the model chose cannot disguise the sentence (see [the Thread store](thread-store.md#waiting-for-the-owner)).
-- **The link** opens the Thread in the chat page, where the slip waits. Odin builds it from the public address in `ODIN_ORIGIN` (see [Phone access](#phone-access)). With no `ODIN_ORIGIN`, the notification has no link.
+- **The body** starts with the Thread's title or, for a scheduled execution, the Schedule's name. The next line gives the Approval's request, such as "Move this Thread to Fleet?". The title is set apart as isolated text as a whole. In the request sentence, each argument the model chose is set apart as isolated text, and the words Odin wrote around them are not, so text the model chose cannot disguise the sentence (see [the Thread store](thread-store.md#waiting-for-the-owner)).
+- **The link** opens the Approval slip in the Thread. For a scheduled execution, it opens the run page under Schedules instead. Odin builds it from the public address in `ODIN_ORIGIN` (see [Phone access](#phone-access)). With no `ODIN_ORIGIN`, the notification has no link.
 
 Sending never holds up a Run. A send that fails, that ntfy refuses or that takes longer than 10 seconds logs a warning that names the Approval, the ntfy server by its origin alone, and the reason, and changes nothing else: the Run still waits for the owner, who can answer in the chat page. A `tokenEnv` whose variable is not set logs the same warning and sends nothing. With no `notification` section, Odin sends nothing and logs nothing.
 

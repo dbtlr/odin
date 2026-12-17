@@ -1,9 +1,14 @@
 // A Schedule's fixed action reported directly, with no Agent and no model
 // (ADR-0012): firing on time, quiet and unclear results, delivery to a busy
 // Thread, and delivery exactly once across restarts.
-import { Effect, Option } from 'effect';
+import { Effect, Exit, Option } from 'effect';
 import { expect, test } from 'vite-plus/test';
-import { createSchedule, editSchedule } from '../src/schedules/operations.ts';
+import {
+  createSchedule,
+  deleteSchedule,
+  editSchedule,
+  pauseSchedule,
+} from '../src/schedules/operations.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { defaultPolicy } from '../src/policy.ts';
 import type { ScheduleDefinition } from '../src/schedules/model.ts';
@@ -351,4 +356,35 @@ test('a firing runs on time while its destination waits for the owner’s Approv
     deliveredAt: null,
   });
   expect(result.reports).toEqual([]);
+});
+
+test('deleting a Schedule cannot strand a running execution or a pending Approval', async () => {
+  const { tool } = countingTool('fleet_disk_usage', 'consequential');
+  const { scheduler } = testScheduler({ tools: [tool] });
+  await withStore(
+    at(
+      '2027-01-04T06:00:00.000Z',
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        yield* setUp();
+        yield* setTime('2027-01-04T07:30:00.000Z');
+        const [execution] = yield* scheduler.claim('Odin');
+        const remove = deleteSchedule('disk-check');
+        expect(Exit.isFailure(yield* Effect.exit(remove))).toBe(true);
+        yield* scheduler.drive(execution.id);
+        yield* pauseSchedule('disk-check');
+        expect(Exit.isFailure(yield* Effect.exit(remove))).toBe(true);
+        expect(Option.getOrThrow(yield* store.schedule('disk-check')).status).toBe('paused');
+        expect((yield* store.approvals(execution.id))[0].state.kind).toBe('waiting');
+        yield* store.execute({
+          _tag: 'StopRun',
+          runId: execution.id,
+          principal: { kind: 'owner' },
+        });
+        yield* scheduler.settle(execution.id);
+        yield* remove;
+        expect(Option.isNone(yield* store.schedule('disk-check'))).toBe(true);
+      }),
+    ),
+  );
 });

@@ -196,6 +196,97 @@ test('the scheduled Agent calls only granted tools, under the Schedule’s own P
   expect(result.reports).toEqual([]);
 });
 
+test('a grant revoked during the Model call stops the offered tool before invocation', async () => {
+  const { tool, calls } = df();
+  const result = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      let revoked = false;
+      const fired = yield* fire({
+        access: { tools: [tool.name] },
+        tools: [tool],
+        replies: [
+          { toolCalls: [{ id: 'p1', name: tool.name, arguments: '{}' }] },
+          { text: 'The tool is no longer available.' },
+        ],
+      }).pipe(
+        Effect.provideService(ThreadStore, {
+          ...store,
+          endModelCall: (...args) =>
+            Effect.gen(function* () {
+              if (!revoked) {
+                yield* editSchedule('brief', (current) => ({
+                  ...current,
+                  access: { ...current.access, tools: [] },
+                })).pipe(Effect.provideService(ThreadStore, store));
+                revoked = true;
+              }
+              return yield* store.endModelCall(...args);
+            }),
+        }),
+      );
+      return { offered: fired.contexts[0]?.tools, records: yield* store.runToolCalls('x1') };
+    }),
+  );
+  expect(result.offered).toEqual([tool.name]);
+  expect(calls).toEqual([]);
+  expect(result.records[0]?.content).toContain('no longer granted');
+});
+
+test('revocation during Judge review records the verdict and failure without a tool start', async () => {
+  const { tool, calls } = countingTool('fleet_tag', 'reversible-scoped');
+  const { judge } = standInJudge([judgeAnswer('run', 'Apply the tag.')]);
+  const { scheduler } = testScheduler({
+    tools: [tool],
+    judge,
+    replies: [
+      { toolCalls: [{ id: 'p1', name: tool.name, arguments: '{}' }] },
+      { text: 'The tag was not applied.' },
+    ],
+  });
+  const result = await withStore(
+    at(
+      '2027-01-04T05:00:00.000Z',
+      Effect.gen(function* () {
+        yield* ownerConversation;
+        yield* createSchedule({
+          scheduleId: 'brief',
+          agentName: 'Odin',
+          definition: {
+            ...brief({ tools: [tool.name] }),
+            destination: { kind: 'thread', threadId: 't1' },
+          },
+        });
+        yield* setTime('2027-01-04T06:00:00.000Z');
+        const store = yield* ThreadStore;
+        yield* scheduler.tick('Odin').pipe(
+          Effect.provideService(ThreadStore, {
+            ...store,
+            startModelCall: (call) =>
+              Effect.gen(function* () {
+                yield* store.startModelCall(call);
+                if (call.purpose === 'judge') {
+                  yield* editSchedule('brief', (current) => ({
+                    ...current,
+                    access: { ...current.access, tools: [] },
+                  })).pipe(Effect.provideService(ThreadStore, store), Effect.orDie);
+                }
+              }),
+          }),
+        );
+        return {
+          events: (yield* store.events).map(({ event }) => event._tag),
+          records: yield* store.runToolCalls('x1'),
+        };
+      }),
+    ),
+  );
+  expect(calls).toEqual([]);
+  expect(result.records).toMatchObject([{ verdict: 'run', outcome: 'failed', durationMs: null }]);
+  expect(result.records[0]?.content).toContain('no longer granted');
+  expect(result.events).not.toContain('ToolCallStarted');
+});
+
 test('a history snapshot is taken at the start: later messages never enter the firing, and the report waits for the busy Thread', async () => {
   const { tool } = df();
   const { scheduler } = testScheduler({ tools: [tool], replies: [{ text: 'Brief done.' }] });

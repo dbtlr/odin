@@ -6,7 +6,10 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./attachments": "./src/attachments.ts"
+    "./attachments": "./src/attachments.ts",
+    "./schedules/describe": "./src/schedules/describe.ts",
+    "./schedules/model": "./src/schedules/model.ts",
+    "./schedules/rules": "./src/schedules/rules.ts"
   },
   "scripts": {
     "test": "vp test",

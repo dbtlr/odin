@@ -9,6 +9,7 @@
 @import './topics.css';
 @import './attachments.css';
 @import './approval.css';
+@import '../schedules/schedules.css';
 
 .chat {
   @apply grid bg-column font-ui text-ink;

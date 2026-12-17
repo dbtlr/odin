@@ -162,6 +162,20 @@ test('an execution waiting for Approval continues when the owner answers over HT
     () => withStore(Effect.flatMap(ThreadStore, (store) => store.approvals(executionId))),
     (found) => found.length > 0,
   );
+  const page = await fetch(appUrl('/api/schedules?scheduleId=asks'));
+  expect(await page.json()).toMatchObject({
+    executions: [{ id: executionId, state: 'waiting', waitingSince: approvals[0]?.requestedAt }],
+  });
+  // A refused deletion must leave this execution reachable for the same answer.
+  const deletion = await fetch(appUrl('/api/schedules'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'delete', scheduleId: 'asks' }),
+  });
+  expect(deletion.status).toBe(409);
+  expect(await deletion.json()).toEqual({
+    error: 'A run is still active. Finish or stop active runs before deleting this Schedule.',
+  });
   const response = await fetch(appUrl('/api/chat/approval'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -183,4 +197,6 @@ test('an execution waiting for Approval continues when the owner answers over HT
     (found) => typeof found?.deliveredAt === 'string',
   );
   expect(ended).toMatchObject({ outcome: 'reported' });
+  expect(ended?.report?.text).toContain('PATH');
+  expect(ended?.report?.text).not.toContain('The owner approved this tool call');
 });

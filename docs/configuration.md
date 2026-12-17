@@ -69,6 +69,7 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 | `policy`             | object          | Optional. The [Policy](#the-policy)'s table: what each Principal may do with each tool.                        |
 | `notification`       | object          | Optional. Where Odin sends a [notification](#notifications) when an Approval waits for the owner.              |
 | `memory`             | object or false | Optional. [Shared memory](#memory) across Threads, enabled by default.                                         |
+| `compaction`         | object          | Optional. [Model context windows and working brief model](#compaction).                                        |
 | `judge`              | object          | Optional. The [Judge](#the-judge)'s model and timeout.                                                         |
 | `connections`        | array           | Optional. The external MCP servers Odin can reach, as [Connections](#connections).                             |
 | `agent.connections`  | array of text   | Optional. The names of the [Connections](#connections) the Agent may use. With none, it uses none.             |
@@ -186,6 +187,27 @@ Both Markdown fields are optional. To use Hindsight instead, configure the API r
 ```
 
 `baseURL` is an HTTP or HTTPS URL without credentials, query or fragment. Odin appends `/v1/default/banks/<bank>` and the operation path. Use letters, digits, underscores or hyphens for `bank`. Omit `apiKeyEnv` for an unauthenticated server. Otherwise set the named environment variable to the bearer token. A missing key or invalid setting warns and disables the provider until corrected and restarted. There is no fallback to another bank or provider. Hindsight uses its own models. Omit `memory.model` when using Hindsight. Setting it disables the provider.
+
+## Compaction
+
+Odin automatically [compacts a long Thread](thread-store.md#compaction). The optional top-level `compaction` object is read on startup. For example, this gives the Agent’s model a known window and pins a separate model to write the working brief.
+
+```json
+{
+  "compaction": {
+    "fallbackWindow": 128000,
+    "windows": [
+      { "provider": "Default", "model": "claude-sonnet-5-5", "tokens": 200000 },
+      { "provider": "Default", "model": "brief-model", "tokens": 128000 }
+    ],
+    "model": { "provider": "Default", "model": "brief-model" }
+  }
+}
+```
+
+Use the exact provider name and model id. Set each window to the total context capacity in tokens for that endpoint. The catalog supplies no limits. An unknown window uses `fallbackWindow` (128,000 by default) with a server warning. At that default, the estimated trigger is 96,000 input tokens and the target after Compaction is about 48,000. A lower limit may be needed for smaller models.
+
+Omit `model` to use the Agent’s current provider and model. An override sends the history to that provider. Choose a model with room for the earlier messages. A bad Compaction setting warns and falls back to defaults. A valid override whose model call fails follows the [failure rule](thread-store.md#compaction).
 
 ## The Judge
 

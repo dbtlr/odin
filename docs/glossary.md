@@ -44,7 +44,7 @@ Anything that starts a Run in a Thread. Its kinds are a chat message, a Request,
 _Avoid_: Message, event, prompt
 
 **Attachment**:
-An image or a text file that the owner sends with a chat Input. It belongs to that Input and stays with its Thread, and the model sees it on every later Run of the Thread.
+An image or a text file that the owner sends with a chat Input. It belongs to that Input and stays with its Thread, and the Agent can reopen it by reference after it leaves Context.
 _Avoid_: Upload, file, media
 
 **Run**:
@@ -60,7 +60,7 @@ Exactly what one Model call was sent. For a reply, that is the Agent's instructi
 _Avoid_: Prompt, window, payload
 
 **Compaction**:
-A point in a Thread's history where a summary stands in for everything before it in later Contexts. The history itself keeps every entry.
+A point in a Thread's history where a summary stands in for everything before it in later Contexts. The history itself keeps every entry. This Thread’s summary is its working brief, separate from the Agent’s shared memory briefs.
 _Avoid_: Truncation, pruning, summarization
 
 ### Permission

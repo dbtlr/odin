@@ -13,7 +13,7 @@ When a Run starts or continues after a wait or restart, each reply Model call in
 
 The briefs belong to the Agent. They stay active with either provider, with `"memory": false` and when a provider fails. An unreadable brief or index warns and leaves the other sections available. Treat briefs, the index and recalled text as background information. The owner's current words take precedence. None of this grants permissions. Odin records the exact request in the Context. The Judge receives no memory supplement.
 
-The [Policy](configuration.md#the-policy) decides each tool call. When the owner shares or corrects something important for future Threads, the Agent can update the relevant brief during the Run. Use `read_brief` (read) to get the latest text and revision of `user` or `memory`, then `update_brief` (reversible and scoped) with that revision and the complete replacement, up to 4,000 characters. An empty string clears the brief. A stale revision fails. Read again before retrying. A successful edit is visible on the next start or continuation. These tools cannot edit the Agent's instructions.
+The [Policy](configuration.md#the-policy) decides each tool call. When the owner shares or corrects something important for future Threads, the Agent can update the relevant brief during the Run. Use `read_brief` (read) to get the latest text and revision of `user` or `memory`, then `update_brief` (reversible and scoped) with that revision and the complete replacement, up to 4,000 UTF-16 code units. An empty string clears the brief. A stale revision fails. Read again before retrying. A successful edit is visible on the next start or continuation. These tools cannot edit the Agent's instructions.
 
 ## Provider and recall
 

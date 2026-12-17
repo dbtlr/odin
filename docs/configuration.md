@@ -185,7 +185,7 @@ Both Markdown fields are optional. To use Hindsight instead, configure the API r
 }
 ```
 
-`baseURL` is an HTTP or HTTPS URL without credentials, query or fragment. Odin appends `/v1/default/banks/<bank>` and the operation path. Use letters, digits, underscores or hyphens for `bank`. Omit `apiKeyEnv` for an unauthenticated server. Otherwise set the named environment variable to the bearer token. A missing key or invalid setting warns and disables the provider until corrected and restarted. There is no fallback to another bank or provider. Hindsight uses its own models, so `memory.model` applies only to Markdown.
+`baseURL` is an HTTP or HTTPS URL without credentials, query or fragment. Odin appends `/v1/default/banks/<bank>` and the operation path. Use letters, digits, underscores or hyphens for `bank`. Omit `apiKeyEnv` for an unauthenticated server. Otherwise set the named environment variable to the bearer token. A missing key or invalid setting warns and disables the provider until corrected and restarted. There is no fallback to another bank or provider. Hindsight uses its own models. Omit `memory.model` when using Hindsight. Setting it disables the provider.
 
 ## The Judge
 

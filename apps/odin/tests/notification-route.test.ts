@@ -160,6 +160,7 @@ async function startApp(notification?: unknown) {
         },
       },
       store: { file: join(directory, 'odin.db') },
+      compaction: { windows: [{ provider: 'Default', model: 'test-model', tokens: 128_000 }] },
       policy: { rules: [{ tool: 'search_history', outcome: 'ask' }] },
       notification,
     }),

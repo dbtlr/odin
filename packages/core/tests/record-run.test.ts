@@ -29,8 +29,11 @@ const unusedStore = {
   approvals: () => Effect.die('unused'),
   approval: () => Effect.die('unused'),
   threadMessages: () => Effect.die('unused'),
-  contextMessages: () => Effect.die('unused'),
+  threadAttachments: () => Effect.succeed([]),
+  returnedAttachmentReads: () => Effect.succeed([]),
+  contextMessages: () => Effect.succeed([]),
   contextPointer: () => Effect.die('unused'),
+  workingBrief: () => Effect.succeed(null),
   // A Run with no tool calls has none open when it starts or after a reply.
   openToolCalls: () => Effect.succeed([]),
   runPrincipal: () => Effect.die('unused'),

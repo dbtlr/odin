@@ -234,6 +234,7 @@ beforeAll(async () => {
           apiKeyEnv: 'ODIN_TEST_MODEL_KEY',
         },
       },
+      compaction: { windows: [{ provider: 'Default', model: 'test-model', tokens: 32_000 }] },
       store: { file: join(configDirectory, 'odin.db') },
     }),
   );
@@ -1753,7 +1754,10 @@ test('Send again reuses held content by its id, and an id the store does not hol
   await again.text();
   expect(again.status).toBe(200);
   expect(conversationOf(modelRequests.at(-1))).toEqual([
-    { role: 'user', content: [imageUrlPart] },
+    {
+      role: 'user',
+      content: `<attachment name="shot.png" id="${contentId(pngBytes)}" />`,
+    },
     { role: 'assistant', content: replyParts.join('') },
     { role: 'user', content: [imageUrlPart] },
   ]);
@@ -2321,3 +2325,46 @@ test('Hindsight receives only chosen calls across restarts and Policy can deny a
     await restartWithMemory(undefined);
   }
 }, 45_000);
+
+test('a follow-up compacts the oldest Input, then reopens its image on demand', async () => {
+  const threadId = 'compact-files';
+  const send = async (runId: string, content: unknown) => {
+    const reply = await postChat({ threadId, runId, messages: [{ role: 'user', content }] });
+    expect(reply.status).toBe(200);
+    await reply.text();
+  };
+  await send('upload-image', [
+    { type: 'text', content: 'Check the chart. ' + 'z'.repeat(96_000) },
+    newPart('image', 'chart.png', pngBytes),
+  ]);
+  const before = modelRequests.length;
+  scriptedToolCalls.push(undefined, {
+    id: 'open',
+    name: 'read_attachment',
+    arguments: JSON.stringify({ id: contentId(pngBytes) }),
+  });
+  await send('inspect-again', 'Check the figure again.');
+  const calls = modelRequests.slice(before);
+  expect(calls).toHaveLength(3);
+  expect(calls[0]?.raw).toContain('Check the chart.');
+  expect(calls[0]?.raw).not.toContain('data:image/');
+  expect(calls[1]?.raw).toContain('chart.png');
+  expect(calls[1]?.raw).not.toContain('Check the chart.');
+  expect(calls[1]?.raw).not.toContain('data:image/');
+  expect(conversationOf(calls[2]).at(-1)).toMatchObject({
+    role: 'user',
+    content: expect.arrayContaining([imageUrlPart]),
+  });
+  const receipts = await readStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const recorded = yield* store.modelCalls('inspect-again');
+      return yield* Effect.forEach(recorded, (c) =>
+        store.contextRequest(c.id).pipe(Effect.map(Option.getOrThrow)),
+      );
+    }),
+  );
+  expect(receipts).toEqual(calls.map((c) => c.raw));
+  await send('check-reference', 'What did you learn?');
+  expect(modelRequests.at(-1)?.raw).not.toContain('data:image/');
+});

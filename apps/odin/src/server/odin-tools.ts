@@ -1,5 +1,5 @@
-import { filingTools, historyTools } from '@odin/core';
-import type { FilingStore, HistoryStore, OdinTool } from '@odin/core';
+import { filingTools, historyTools, readAttachmentTool } from '@odin/core';
+import type { FilingStore, HistoryStore, OdinTool, ThreadStore } from '@odin/core';
 
 /**
  * Odin's own tools, the ones the server defines, for the Run `runId` in the
@@ -12,7 +12,9 @@ export function odinTools({
   threadId,
   runId,
 }: {
-  readonly store: HistoryStore & FilingStore;
+  readonly store: HistoryStore &
+    FilingStore &
+    Pick<typeof ThreadStore.Service, 'threadAttachments'>;
   readonly agentName: string;
   readonly threadId: string;
   readonly runId: string;
@@ -20,5 +22,6 @@ export function odinTools({
   return [
     ...historyTools({ store, agentName }),
     ...filingTools({ store, agentName, threadId, runId }),
+    readAttachmentTool({ store, threadId }),
   ];
 }

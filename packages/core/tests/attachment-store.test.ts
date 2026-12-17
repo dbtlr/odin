@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto';
 import { Effect, Exit, Option } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { expect, test } from 'vite-plus/test';
-import type { AttachmentInput } from '../src/thread-store/decider.ts';
-import { threadModelMessages } from '../src/thread-store/model-messages.ts';
+import { readAttachmentTool } from '../src/attachment-tool.ts';
+import type { AttachmentInput, Command } from '../src/thread-store/decider.ts';
+import { briefMessage, threadModelMessages } from '../src/thread-store/model-messages.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { agent, inForce, owner, tempStoreRunner } from './fixtures.ts';
+import { compactThread } from './fixtures/compaction.ts';
 
 const withStore = tempStoreRunner();
 
@@ -277,8 +279,19 @@ test('a Thread whose first Input has text takes its title from the text', async 
   expect(view.threads).toMatchObject([{ title: 'Look.', titleFromAttachment: false }]);
 });
 
-test('the model sees each message text, then its text files as named blocks, then its images', async () => {
-  const messages = await withStore(
+const textFile = (name: string, text: string) => {
+  const bytes = new TextEncoder().encode(text);
+  return {
+    kind: 'new' as const,
+    ref: { id: idOf(bytes), name, contentType: newLog.ref.contentType, size: bytes.length },
+    bytes,
+  };
+};
+
+test('the receiving Run gets text then images, later Runs get small text and references', async () => {
+  const small = textFile('small.log', 'Ω'.repeat(4096));
+  const large = textFile('large.log', 'Ω'.repeat(4096) + 'x');
+  const [receiving, later] = await withStore(
     Effect.gen(function* () {
       const store = yield* ThreadStore;
       yield* configure;
@@ -294,10 +307,16 @@ test('the model sees each message text, then its text files as named blocks, the
         },
         { _tag: 'CompleteRun', runId: 'r1' },
       ]);
-      yield* turn({ inputId: 'i2', runId: 'r2', text: 'Look.', attachments: [newImage, newLog] });
+      yield* turn({
+        inputId: 'i2',
+        runId: 'r2',
+        text: 'Look.',
+        attachments: [newImage, small, large],
+      });
+      const current = yield* threadModelMessages('t1');
       yield* store.execute({ _tag: 'CompleteRun', runId: 'r2' });
       yield* turn({ inputId: 'i3', runId: 'r3', attachments: [newLog] });
-      return yield* threadModelMessages('t1');
+      return [current, yield* threadModelMessages('t1')] as const;
     }),
   );
 
@@ -313,10 +332,155 @@ test('the model sees each message text, then its text files as named blocks, the
     type: 'text',
     content: '<attachment name="cliproxy.log">\none\ntwo\n\n</attachment>',
   };
-  expect(messages).toEqual([
+  const look = { type: 'text', content: 'Look.' };
+  const smallBlock = {
+    type: 'text',
+    content: `<attachment name="small.log">\n${'Ω'.repeat(4096)}\n</attachment>`,
+  };
+  const largeBlock = {
+    type: 'text',
+    content: `<attachment name="large.log">\n${'Ω'.repeat(4096)}x\n</attachment>`,
+  };
+  expect(receiving.at(-1)).toEqual({
+    role: 'user',
+    content: [look, smallBlock, largeBlock, image],
+  });
+  expect(later).toEqual([
     { role: 'user', content: 'Hi.' },
     { role: 'assistant', content: 'Hello.' },
-    { role: 'user', content: [{ type: 'text', content: 'Look.' }, logBlock, image] },
+    {
+      role: 'user',
+      content: [
+        look,
+        smallBlock,
+        { type: 'text', content: `<attachment name="large.log" id="${large.ref.id}" />` },
+        { type: 'text', content: `<attachment name="shot.png" id="${newImage.ref.id}" />` },
+      ],
+    },
     { role: 'user', content: [logBlock] },
   ]);
+});
+
+test('the working brief gives the Agent background and escaped references even when the summary omits them', () => {
+  const message = briefMessage('Kept the red one.', [
+    { ...newImage.ref, name: 'a&"<b>.png' },
+    newLog.ref,
+  ]);
+  expect(message.role).toBe('assistant');
+  expect(message.content).toContain('background');
+  expect(message.content).toContain('Kept the red one.');
+  expect(message.content).toContain(`name="a&amp;&quot;&lt;b&gt;.png" id="${newImage.ref.id}"`);
+  expect(message.content).toContain(`name="cliproxy.log" id="${newLog.ref.id}"`);
+});
+
+test('read_attachment returns only a reference in this Thread and hides whether other content exists', async () => {
+  const result = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* configure;
+      yield* turn({ inputId: 'i1', runId: 'r1', attachments: [newLog] });
+      yield* turn({ threadId: 't2', inputId: 'i2', runId: 'r2', attachments: [newImage] });
+      const tool = readAttachmentTool({ store, threadId: 't1' });
+      const read = (id: string) =>
+        Effect.flatMap(tool.prepare(JSON.stringify({ id, threadId: 't2' })), (call) => call.run);
+      return {
+        name: tool.name,
+        toolClass: tool.toolClass,
+        result: yield* read(newLog.ref.id),
+        foreign: yield* Effect.flip(read(newImage.ref.id)),
+        missing: yield* Effect.flip(read('0'.repeat(64))),
+      };
+    }),
+  );
+  expect(result).toMatchObject({ name: 'read_attachment', toolClass: 'read' });
+  expect(result.result).toEqual({ reopenedAttachment: newLog.ref.id });
+  expect(result.foreign.message).toEqual(result.missing.message);
+});
+
+function resultOf(
+  step: number,
+  toolCallId: string,
+  content: string,
+  outcome: 'returned' | 'failed' = 'returned',
+): Command {
+  return { _tag: 'EndToolCall', runId: 'r2', step, toolCallId, outcome, content, durationMs: 1 };
+}
+
+test('continuation supplies only successful reads after the whole tool exchange, for this Run only', async () => {
+  await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* configure;
+      yield* turn({ inputId: 'i1', runId: 'r1', attachments: [newImage, newLog] });
+      yield* store.execute({ _tag: 'CompleteRun', runId: 'r1' });
+      yield* turn({ inputId: 'i2', runId: 'r2', text: 'Look again.', attachments: [] });
+      yield* compactThread({
+        _tag: 'CompactThread',
+        runId: 'r2',
+        through: 3,
+        next: 6,
+        summary: 'The initial review is complete.',
+        modelCallId: 'summary',
+      });
+      const [brief] = yield* threadModelMessages('t1');
+      expect(brief.content).toContain('The initial review is complete.');
+      expect(brief.content).toContain(newLog.ref.id);
+      expect(brief.content).not.toContain('one\ntwo');
+      const tool = readAttachmentTool({ store, threadId: 't1' });
+      const logArgs = JSON.stringify({ id: newLog.ref.id });
+      const readLog = yield* tool.prepare(logArgs);
+      const args = JSON.stringify({ id: newImage.ref.id });
+      const result = JSON.stringify({ reopenedAttachment: newImage.ref.id });
+      yield* store.executeAll([
+        {
+          _tag: 'RecordAssistantMessage',
+          runId: 'r2',
+          step: 1,
+          modelCallId: 'c1',
+          messageId: 'm1',
+          text: '',
+          toolCalls: [
+            { id: 'read', name: 'read_attachment', arguments: args },
+            { id: 'log', name: 'read_attachment', arguments: logArgs },
+            { id: 'failed', name: 'read_attachment', arguments: args },
+            { id: 'mismatch', name: 'read_attachment', arguments: logArgs },
+            { id: 'other', name: 'lookup', arguments: args },
+          ],
+        },
+        resultOf(2, 'read', `The owner approved this call.\n${result}`),
+        resultOf(3, 'log', JSON.stringify(yield* readLog.run)),
+        resultOf(4, 'failed', result, 'failed'),
+        resultOf(5, 'mismatch', result),
+      ]);
+      // One call is still open. Even a successful read must wait.
+      expect(yield* threadModelMessages('t1')).toHaveLength(7);
+      yield* store.execute(resultOf(6, 'other', result));
+      yield* store.rebuildProjections;
+      const messages = yield* threadModelMessages('t1');
+      expect(messages.slice(3)).toMatchObject([
+        { role: 'tool', toolCallId: 'read' },
+        { role: 'tool', toolCallId: 'log' },
+        { role: 'tool', toolCallId: 'failed' },
+        { role: 'tool', toolCallId: 'mismatch' },
+        { role: 'tool', toolCallId: 'other' },
+        {
+          role: 'user',
+          content: [
+            {
+              type: 'text',
+              content: '<attachment name="cliproxy.log">\none\ntwo\n\n</attachment>',
+            },
+            { type: 'image', source: { value: Buffer.from(pngBytes).toString('base64') } },
+          ],
+        },
+      ]);
+      expect(yield* store.ownerMessages('t1')).toHaveLength(2);
+      expect(yield* store.threadMessages('t1')).toHaveLength(8);
+      yield* store.execute({ _tag: 'CompleteRun', runId: 'r2' });
+      yield* turn({ inputId: 'i3', runId: 'r3', text: 'Next.', attachments: [] });
+      const later = JSON.stringify(yield* threadModelMessages('t1'));
+      expect(later).not.toContain(Buffer.from(pngBytes).toString('base64'));
+      expect(later).not.toContain(String.raw`one\ntwo`);
+    }),
+  );
 });

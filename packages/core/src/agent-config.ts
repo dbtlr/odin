@@ -205,6 +205,8 @@ export const OdinConfig = Schema.Struct({
   notification: Schema.optionalKey(Schema.Json),
   /** The Judge's model and timeout. See docs/configuration.md, "The Judge". */
   judge: Schema.optionalKey(JudgeConfig),
+  /** Invalid Compaction settings warn and use defaults in `configuredCompaction`. */
+  compaction: Schema.optionalKey(Schema.Json),
   /** Shared memory is optional. A bad setting disables it without blocking chat. */
   memory: Schema.optionalKey(Schema.Json),
   /**

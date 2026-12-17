@@ -93,15 +93,27 @@ function Details({
       </>
     );
   }
+  const timeline = entry.toolCalls.map((call) => <ToolCall key={call.id} call={call} />);
+  entry.compactions?.forEach(({ at, summary, afterTools }, index) => {
+    timeline.splice(
+      afterTools + index,
+      0,
+      <li key={`brief-${index}`}>
+        Summarized earlier messages at {clock(at)}
+        <div className="working-brief">
+          <strong>Working brief</strong>
+          <p>{summary}</p>
+        </div>
+      </li>,
+    );
+  });
   return (
     <ol>
       {entry.restartedAt && <li>Server restarted at {clock(entry.restartedAt)}</li>}
       <li>
         {entry.restartedAt ? 'Continued' : 'Started'} at {clock(entry.startedAt)}
       </li>
-      {entry.toolCalls.map((call) => (
-        <ToolCall key={call.id} call={call} />
-      ))}
+      {timeline}
       <li>
         {stopped ? 'You stopped the reply' : 'Finished'} at {end}
       </li>

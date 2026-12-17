@@ -90,7 +90,14 @@ export interface ToolCallLine {
    */
   readonly change?: string;
 }
+interface CompactionLine {
+  readonly at: string;
+  readonly afterTools: number;
+  readonly summary: string;
+}
+
 export interface TranscriptEntry extends Exchange {
+  readonly compactions?: ReadonlyArray<CompactionLine>;
   /** The texts of the Run's replies, in order; a reply that only called tools has none. */
   readonly replies: ReadonlyArray<string>;
   readonly toolCalls: ReadonlyArray<ToolCallLine>;
@@ -190,6 +197,7 @@ export function chatViewOf(
   const inputs = new Map<string, Pick<Exchange, 'text' | 'attachments'>>();
   const exchanges = new Map<string, Exchange>();
   const byRun = new Map<string, string>();
+  const compactions = new Map<string, Array<CompactionLine>>();
   const replies = new Map<string, Array<string>>();
   const toolCalls = new Map<string, Map<string, ToolCallLine>>();
   /** Each tool call's arguments, by its Run and its id, for what a filing tool changed. */
@@ -245,6 +253,16 @@ export function chatViewOf(
       continue;
     }
     const { runId } = event;
+    if (event._tag === 'ThreadCompacted') {
+      const lines = compactions.get(runId) ?? [];
+      lines.push({
+        at: recordedAt,
+        summary: event.summary,
+        afterTools: toolCalls.get(runId)?.size ?? 0,
+      });
+      compactions.set(runId, lines);
+      continue;
+    }
     if (event._tag === 'AssistantMessageRecorded') {
       const texts = replies.get(runId) ?? [];
       if (event.text !== '') {
@@ -383,6 +401,7 @@ export function chatViewOf(
     if (entry) {
       transcript.push({
         ...entry,
+        ...(compactions.has(entry.runId) && { compactions: compactions.get(entry.runId) }),
         replies: replies.get(entry.runId) ?? [],
         toolCalls: [...(toolCalls.get(entry.runId)?.values() ?? [])],
       });

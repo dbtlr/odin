@@ -131,6 +131,12 @@ const storedSamples: ReadonlyArray<{
     payload: `{"_tag":"RunStarted","threadId":"t1","runId":"r1","inputId":"i1","inForce":${inForceJson}}`,
   },
   {
+    type: 'ThreadCompacted',
+    version: 1,
+    payload:
+      '{"_tag":"ThreadCompacted","threadId":"t1","runId":"r2","through":4,"next":7,"summary":"Sent.","modelCallId":"c1"}',
+  },
+  {
     type: 'AssistantMessageRecorded',
     version: 1,
     payload:

@@ -1,0 +1,175 @@
+import { randomUUID } from 'node:crypto';
+import { convertSchemaToJsonSchema } from '@tanstack/ai';
+import type { FetchWrapper, ModelMessage } from '@tanstack/ai';
+import { Clock, Effect } from 'effect';
+import type { Compaction } from '../compaction.ts';
+import type { ToolRegistry } from '../tools.ts';
+import { briefMessage, replyContext } from './model-messages.ts';
+import { ThreadStore } from './store.ts';
+
+// A provider-independent estimate. Images consume visual tokens rather than
+// the tokens of their base64 encoding. Allow for framing on every message.
+const textTokens = (text: string) => Math.ceil(Buffer.byteLength(text) / 4);
+
+function messageTokens(message: ModelMessage): number {
+  const { content, ...metadata } = message;
+  const body =
+    typeof content === 'string'
+      ? textTokens(content)
+      : (content ?? []).reduce(
+          (size, part) => size + (part.type === 'image' ? 1600 : textTokens(JSON.stringify(part))),
+          0,
+        );
+  return textTokens(JSON.stringify(metadata)) + body + 4;
+}
+
+/** Indexes come from stored Inputs. A reopened image can add a user-role
+ * message to a request without starting another Run. */
+export function planCompaction(
+  messages: ReadonlyArray<ModelMessage>,
+  starts: ReadonlyArray<number>,
+  fixed: number,
+  window: number,
+) {
+  const sizes = messages.map(messageTokens);
+  const total = fixed + sizes.reduce((sum, size) => sum + size, 0);
+  if (total < window * 0.75 || starts.length < 2) {
+    return { total, keepFrom: 0 };
+  }
+  // Reserve space for the new brief before filling the remainder from the end.
+  let remaining = window * 0.375 - fixed - Math.min(2048, window * 0.04);
+  let keepFrom = messages.length;
+  for (let i = starts.length - 1; i > 0; i--) {
+    const start = starts[i];
+    for (let j = start; j < keepFrom; j++) {
+      remaining -= sizes[j];
+    }
+    if (remaining < 0 && i !== starts.length - 1) {
+      break;
+    }
+    keepFrom = start;
+  }
+  return { total, keepFrom };
+}
+
+export function fixedTokens(instructions: string, tools: ToolRegistry) {
+  const offered = tools.tools.map(({ name, description, inputSchema }) => ({
+    type: 'function',
+    function: { name, description, parameters: convertSchemaToJsonSchema(inputSchema) },
+  }));
+  return textTokens(instructions) + (offered.length ? textTokens(JSON.stringify(offered)) : 0);
+}
+
+interface Check {
+  readonly runId: string;
+  readonly threadId: string;
+  readonly step: number;
+  readonly fixed: number;
+  readonly model: Compaction;
+  readonly record: (id: string) => FetchWrapper;
+  readonly stopping: Effect.Effect<boolean>;
+}
+
+export const contextTooLarge =
+  'This Thread still exceeds the model’s context window. Start a new Thread with less material or choose a model with a larger window.';
+
+/** Called after all tool results are in, before starting the reply it prepares. */
+export function prepareReply(check: Check) {
+  return Effect.gen(function* () {
+    const { threadId, runId, model, fixed } = check;
+    const store = yield* ThreadStore;
+    const { history, summary, messages } = yield* replyContext(threadId);
+    const offset = summary === null ? 0 : 1;
+    const starts = history.flatMap((row, i) => (row.role === 'user' ? [i + offset] : []));
+    const { total, keepFrom } = planCompaction(messages, starts, fixed, model.window);
+    const unchanged = total < model.window ? messages : null;
+    if (!keepFrom) {
+      return unchanged;
+    }
+    // A failed attempt stays failed through Approval and restart continuations.
+    if (
+      (yield* store.modelCalls(runId)).some(
+        (c) => c.purpose === 'compaction' && c.outcome === 'failed',
+      )
+    ) {
+      return unchanged;
+    }
+    const cut = keepFrom - offset;
+    const through = history[cut - 1].sequence;
+    const next = history[cut].sequence;
+    const refs = (yield* store.threadAttachments(threadId)).flatMap((row) =>
+      row.sequence < next ? row.attachments : [],
+    );
+    const input = JSON.stringify({ previousBrief: summary, history: history.slice(0, cut) });
+    const id = randomUUID();
+    const startedAt = yield* Clock.currentTimeMillis;
+    yield* store.startModelCall({
+      id,
+      runId,
+      threadId,
+      step: check.step,
+      purpose: 'compaction',
+      provider: model.provider,
+      model: model.model,
+      startedAt: new Date(startedAt).toISOString(),
+    });
+    const heard = yield* model.summarize(input, check.record(id)).pipe(
+      Effect.onInterrupt(() =>
+        Effect.gen(function* () {
+          const stopped = yield* check.stopping;
+          yield* store
+            .endModelCall(
+              {
+                id,
+                endedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+                outcome: stopped ? 'stopped' : 'failed',
+                firstChunkMs: null,
+                error: stopped ? null : 'Compaction interrupted.',
+                finishReason: null,
+                usage: null,
+                response: [],
+              },
+              [],
+            )
+            .pipe(Effect.ignore);
+        }),
+      ),
+    );
+    const response = [...heard.texts].map(([messageId, text]) => ({ messageId, text }));
+    const brief = response
+      .map((m) => m.text)
+      .join('')
+      .trim();
+    const replacement = briefMessage(brief, refs);
+    const retained = messages.slice(keepFrom);
+    const reduced =
+      fixed + messageTokens(replacement) + retained.reduce((n, m) => n + messageTokens(m), 0);
+    const error =
+      heard.error ?? (reduced >= total ? 'The working brief did not reduce the Context.' : null);
+    yield* Effect.uninterruptible(
+      store.endModelCall(
+        {
+          id,
+          endedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
+          outcome: error === null ? 'finished' : 'failed',
+          firstChunkMs: heard.firstChunkAt === undefined ? null : heard.firstChunkAt - startedAt,
+          usage: heard.usage,
+          finishReason: heard.finishReason,
+          error,
+          response,
+        },
+        error === null
+          ? [{ _tag: 'CompactThread', runId, through, next, summary: brief, modelCallId: id }]
+          : [],
+      ),
+    );
+    if (error !== null) {
+      console.error(`Compaction failed for Run ${runId}: ${error}`);
+      return unchanged;
+    }
+    if (reduced >= model.window) {
+      return null;
+    }
+    return [replacement, ...retained];
+  });
+}

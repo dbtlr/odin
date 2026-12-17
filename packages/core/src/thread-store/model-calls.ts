@@ -10,11 +10,8 @@ import { RequestedToolCall } from './events.ts';
 // nor reads them, and the store never deletes a row. A provider key's value
 // and the request's headers are never recorded.
 
-/**
- * Why a Model call was made: a reply of the Agent, or a Judge's verdict on a
- * reviewed tool call. A Compaction adds a purpose later.
- */
-export const ModelCallPurpose = Schema.Literals(['reply', 'judge']);
+/** Why a Model call was made. */
+export const ModelCallPurpose = Schema.Literals(['reply', 'judge', 'compaction']);
 export type ModelCallPurpose = typeof ModelCallPurpose.Type;
 
 /** A Model call as it begins, before its request goes out. */
@@ -23,9 +20,8 @@ export interface ModelCallStart {
   readonly runId: string;
   readonly threadId: string;
   /**
-   * The step of the Run this call records when it finishes. A Judge's call
-   * records no step: it names the step of the reply that made the call it
-   * reviews.
+   * A reply records this step. A Judge names the reviewed reply's step,
+   * a Compaction the upcoming reply's step. Neither adds a step.
    */
   readonly step: number;
   readonly purpose: ModelCallPurpose;

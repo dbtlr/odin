@@ -1,7 +1,10 @@
+import { threadModelMessages } from './model-messages.ts';
+import { contextTooLarge, fixedTokens, prepareReply } from './compact.ts';
+import type { Compaction } from '../compaction.ts';
 import { bodyText } from '../model-answer.ts';
 import { randomUUID } from 'node:crypto';
 import { EventType } from '@tanstack/ai';
-import type { FetchWrapper, StreamChunk } from '@tanstack/ai';
+import type { FetchWrapper, ModelMessage, StreamChunk } from '@tanstack/ai';
 import type { AIError } from '@tanstack/ai-effect';
 import { Cause, Clock, Deferred, Effect, Exit, Option, Ref, Stream } from 'effect';
 import { ConfigError } from '../agent-config.ts';
@@ -379,6 +382,7 @@ export function recordRun({
   newToolCallId = odinToolCallId,
   newApprovalId = randomUUID,
   judge = unconfiguredJudge(model),
+  compaction,
 }: {
   readonly runId: string;
   readonly threadId: string;
@@ -388,6 +392,7 @@ export function recordRun({
   /** One Model call, on the Thread's stored messages as they are when it is made. */
   readonly chunks: (
     wrapFetch: FetchWrapper,
+    messages: Array<ModelMessage>,
   ) => Stream.Stream<StreamChunk, AIError | StoreError, ThreadStore>;
   /** The tools the Run can call. None by default. */
   readonly tools?: ToolRegistry;
@@ -402,6 +407,7 @@ export function recordRun({
   readonly newApprovalId?: () => string;
   /** The Judge that reviews the calls the Policy marks review. With none, each such call asks the owner. */
   readonly judge?: Judge;
+  readonly compaction?: Compaction & { readonly instructions: string };
 }): Stream.Stream<StreamChunk, AIError | StoreError | CommandRejected, ThreadStore> {
   return Stream.unwrap(
     Effect.gen(function* () {
@@ -641,11 +647,32 @@ export function recordRun({
         };
       };
 
+      const fixed = compaction ? fixedTokens(compaction.instructions, tools) : 0;
       // One Model call, with its record begun before its request goes out.
       const modelCall = Stream.unwrap(
-        Effect.map(startCall, (modelCallId) => {
+        Effect.gen(function* () {
+          const messages = compaction
+            ? yield* prepareReply({
+                threadId,
+                runId,
+                model: compaction,
+                fixed,
+                step: (yield* Ref.get(recording)).nextStep,
+                record: contextRecorder,
+                stopping: Deferred.isDone(control.requested),
+              })
+            : yield* threadModelMessages(threadId);
+          if (messages === null) {
+            yield* fail(contextTooLarge);
+            return Stream.make<Array<StreamChunk>>({
+              type: EventType.RUN_ERROR,
+              message: contextTooLarge,
+              timestamp: Date.now(),
+            });
+          }
+          const modelCallId = yield* startCall;
           const wrapFetch = contextRecorder(modelCallId);
-          return chunks(wrapFetch).pipe(
+          return chunks(wrapFetch, messages).pipe(
             Stream.mapEffect(passOn),
             Stream.takeUntil(({ last }) => last),
             Stream.flatMap(({ pass }) => Stream.fromIterable(pass)),

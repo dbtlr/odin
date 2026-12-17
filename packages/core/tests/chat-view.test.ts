@@ -122,6 +122,7 @@ test('a call the Policy refused is listed as not run, and its decision is not a 
         tableId: 'p1',
         raisedForUnreadableRule: false,
         ownerChoice: null,
+        advanceApproval: null,
       }),
       at(6, '2026-12-12T11:00:01.000Z', {
         _tag: 'ToolCallEnded',
@@ -132,6 +133,7 @@ test('a call the Policy refused is listed as not run, and its decision is not a 
         outcome: 'refused',
         content: 'The Policy denies this tool call.',
         durationMs: null,
+        nothingToReport: false,
       }),
     ],
     't1',
@@ -274,6 +276,7 @@ test('a waiting Run that the owner stops retires its Approval unanswered', () =>
         outcome: 'not-run',
         content: 'Retired.',
         durationMs: null,
+        nothingToReport: false,
       }),
       at(8, '2026-12-12T11:06:00.000Z', {
         _tag: 'RunStopped',
@@ -417,6 +420,7 @@ test('a returned filing tool that changed something says what changed, from its 
           outcome: 'returned',
           content: JSON.stringify(result),
           durationMs: 5,
+          nothingToReport: false,
         }),
       ),
       at(20, '2026-12-12T11:00:03.000Z', {
@@ -479,6 +483,7 @@ test('a filing tool that failed says nothing changed', () => {
         outcome: 'failed',
         content: 'Choose a single-line title of 1 to 80 characters.',
         durationMs: 1,
+        nothingToReport: false,
       }),
     ],
     't1',

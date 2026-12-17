@@ -15,6 +15,10 @@ The briefs belong to the Agent. They stay active with either provider, with `"me
 
 The [Policy](configuration.md#the-policy) decides each tool call. When the owner shares or corrects something important for future Threads, the Agent can update the relevant brief during the Run. Use `read_brief` (read) to get the latest text and revision of `user` or `memory`, then `update_brief` (reversible and scoped) with that revision and the complete replacement, up to 4,000 UTF-16 code units. An empty string clears the brief. A stale revision fails. Read again before retrying. A successful edit is visible on the next start or continuation. These tools cannot edit the Agent's instructions.
 
+## Scheduled work
+
+A Schedule's execution reads shared memory only when the owner opted that Schedule into it ([ADR-0012](decisions/0012-schedule-execution-and-delivery.md)). Without the opt-in its reply Model calls get the Agent's instructions and none of the briefs or the subject index, and it is offered neither the brief tools nor the provider's tools, so no lookup reaches memory either. With it, each reply Model call of the execution gets the briefs and index in the order above, after a short statement of what a scheduled firing is, and the execution is offered the brief and provider tools. The opt-in is separate from the destination Thread's history, and a move of the Schedule keeps it. An execution that continues after a wait or a restart keeps memory only when the Schedule still has the opt-in. Ordinary chat Runs are unchanged.
+
 ## Provider and recall
 
 Use the briefs to decide what to look up. The Agent should save durable facts, preferences and decisions the owner states, honor explicit requests to remember, and leave one-off instructions in the Thread. It should never treat a tool result as an owner's decision or save secrets. These are model instructions. Confirm only successful saves. There is no extra Model call to select memories after a Run.

@@ -53,6 +53,16 @@ const unusedStore = {
   events: Effect.die('unused'),
   rebuildProjections: Effect.die('unused'),
   subscribe: Effect.die('unused'),
+  schedule: () => Effect.die('unused'),
+  schedules: () => Effect.die('unused'),
+  execution: () => Effect.die('unused'),
+  executions: () => Effect.die('unused'),
+  skippedFirings: () => Effect.die('unused'),
+  activeExecutions: Effect.die('unused'),
+  pendingReports: Effect.die('unused'),
+  runToolCalls: () => Effect.die('unused'),
+  failureReason: () => Effect.die('unused'),
+  pointerAt: () => Effect.die('unused'),
 } as const;
 
 /** Starts Run r1 on Thread t1, then streams a reply from the fake model through `recordRun`. */

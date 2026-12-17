@@ -619,6 +619,7 @@ test('a stop during a Judge call ends the Run, ends the Judge call as stopped, a
       outcome: 'not-run',
       content: toolCallNotRun,
       durationMs: null,
+      nothingToReport: false,
     },
     { _tag: 'RunStopped', threadId: 't1', runId: 'r1', principal: owner },
   ]);

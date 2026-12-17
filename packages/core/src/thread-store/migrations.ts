@@ -368,4 +368,40 @@ export const threadStoreMigrations = Migrator.fromRecord({
       yield* sql`ALTER TABLE context_pointers ADD COLUMN summary TEXT`;
     }
   }),
+
+  // Schedules (ADR-0012). Earlier logs have no Schedule events, so the new
+  // tables start empty, no earlier message is a report, and no earlier call
+  // ran under an advance approval.
+  '0017_schedules': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE IF NOT EXISTS schedules (
+      id TEXT PRIMARY KEY, agent_name TEXT NOT NULL, definition TEXT NOT NULL,
+      status TEXT NOT NULL, cursor TEXT NOT NULL, approval TEXT, revision TEXT NOT NULL,
+      created_at TEXT NOT NULL, sequence INTEGER NOT NULL
+    )`;
+    yield* sql`CREATE TABLE IF NOT EXISTS schedule_executions (
+      id TEXT PRIMARY KEY, schedule_id TEXT NOT NULL, due_at TEXT NOT NULL,
+      started_at TEXT NOT NULL, catch_up INTEGER NOT NULL, destination TEXT NOT NULL,
+      snapshot INTEGER, scope TEXT NOT NULL, sequence INTEGER NOT NULL,
+      ended_at TEXT, outcome TEXT, report TEXT, delivered_at TEXT, delivered_sequence INTEGER
+    )`;
+    yield* sql`CREATE INDEX IF NOT EXISTS schedule_executions_by_schedule
+      ON schedule_executions (schedule_id, sequence)`;
+    yield* sql`CREATE TABLE IF NOT EXISTS schedule_skips (
+      schedule_id TEXT NOT NULL, due_at TEXT NOT NULL, sequence INTEGER NOT NULL,
+      recorded_at TEXT NOT NULL
+    )`;
+    const added = [
+      ['messages', 'report'],
+      ['tool_calls', 'advance_approval'],
+      ['tool_calls', 'nothing_to_report'],
+    ] as const;
+    for (const [table, column] of added) {
+      const present =
+        yield* sql`SELECT name FROM pragma_table_info(${table}) WHERE name = ${column}`;
+      if (present.length === 0) {
+        yield* sql`ALTER TABLE ${sql(table)} ADD COLUMN ${sql(column)} ${column === 'nothing_to_report' ? sql`INTEGER NOT NULL DEFAULT 0` : sql`TEXT`}`;
+      }
+    }
+  }),
 });

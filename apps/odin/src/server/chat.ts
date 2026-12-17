@@ -11,6 +11,7 @@ import {
   configuredPolicy,
   connectionPool,
   grantedConnections,
+  isPrivateHistory,
   makeRunStop,
   putPolicyInForce,
   recordRun,
@@ -51,11 +52,15 @@ import { loadConfig } from './config.ts';
 import { notifyApprovals, ntfyChannel } from './notifications.ts';
 import { openMemory } from './memory.ts';
 import { odinTools } from './odin-tools.ts';
+import { serverScheduler } from './schedules.ts';
+import type { ServerScheduler } from './schedules.ts';
 import { serverVersion } from './server-version.ts';
 
 // The Thread store stays open for the life of the server process.
 const serverScope = Scope.makeUnsafe();
 let memory: MemoryProvider<never> | undefined;
+// The scheduler, once the store is open (ADR-0012).
+let scheduling: ServerScheduler | undefined;
 let openedStore: Promise<Context.Context<ThreadStore>> | undefined;
 
 // The Runs this server process started. Recovery at boot never settles them,
@@ -216,8 +221,38 @@ function openAndRecover(config: OdinConfig, file: string) {
       for (const { run } of continued) {
         ownRuns.add(run.id);
       }
+      // A Run in a Schedule's private history continues under the scheduler.
+      const scheduled: Array<ContinuedRun> = [];
+      const chats: Array<ContinuedRun> = [];
+      for (const run of continued) {
+        const thread = Option.getOrUndefined(yield* store.thread(run.run.threadId));
+        (thread !== undefined && isPrivateHistory(thread.agentName) ? scheduled : chats).push(run);
+      }
+      scheduling = yield* serverScheduler({
+        bootConfig: config,
+        storeContext,
+        scope,
+        agentName: saved.id,
+        connections: connectionsFor(config),
+        memory,
+        inForceOf,
+        liveRuns: {
+          register: (runId, stop) => {
+            ownRuns.add(runId);
+            liveRuns.set(runId, stop);
+          },
+          forget: (runId, stop) => {
+            if (liveRuns.get(runId) === stop) {
+              liveRuns.delete(runId);
+            }
+          },
+        },
+      });
+      for (const { run } of scheduled) {
+        yield* scheduling.continueExecution(run.threadId);
+      }
       yield* Effect.forEach(
-        continued,
+        chats,
         (run) =>
           startContinuation({
             agent,
@@ -751,6 +786,25 @@ export function respondToApproval(request: Request): Effect.Effect<Response> {
       const saved = yield* readSettings(store);
       const approval = Option.getOrUndefined(yield* store.approval(approvalId));
       const thread = Option.getOrUndefined(yield* store.thread(threadId));
+      // An Approval of a Schedule's execution lives in its private history,
+      // and the scheduler continues the execution (ADR-0012).
+      const execution =
+        thread !== undefined && isPrivateHistory(thread.agentName)
+          ? Option.getOrUndefined(yield* store.execution(threadId))
+          : undefined;
+      if (approval?.threadId === threadId && execution !== undefined && scheduling !== undefined) {
+        const continued = yield* answerApproval({
+          approvalId,
+          answer,
+          principal: owner,
+          inForce: inForceOf(saved),
+          newLiveOutputId: () => randomUUID(),
+        });
+        if (Option.isSome(continued)) {
+          yield* scheduling.continueExecution(execution.id);
+        }
+        return Response.json({ activeRun: null, execution: execution.id });
+      }
       if (approval?.threadId !== threadId || thread?.agentName !== saved.id) {
         return Response.json(
           { error: `Thread ${threadId} has no Approval ${approvalId}.` },

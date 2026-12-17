@@ -57,6 +57,8 @@ export {
   offeredTools,
   toolRegistry,
   ToolError,
+  ToolOutput,
+  isToolOutput,
   type ApprovalText,
   type OdinTool,
   type PreparedCall,
@@ -159,3 +161,71 @@ export { markdownMemory, type MemoryProvider } from './memory/markdown.ts';
 export { consolidate, profileModel } from './memory/consolidation.ts';
 export { agentBriefs } from './memory/briefs.ts';
 export { hindsightTools } from './memory/hindsight.ts';
+// Schedules (ADR-0012): the stored model and operations the UI and the
+// Agent's tools share, the scheduler that runs executions and delivers
+// reports, and the read tool for private execution history.
+export {
+  AdvanceApproval,
+  FixedAction,
+  ScheduleAccess,
+  ScheduleDefinition,
+  ScheduleWork,
+  approvalCovers,
+  canonicalJson,
+  type ExecutionOutcome,
+  type ExecutionScope,
+  type MissedFirings,
+  type ScheduleReport,
+  type ScheduleReporting,
+} from './schedules/model.ts';
+export {
+  ScheduleRule,
+  firingsBetween,
+  nextFiring,
+  ruleProblem,
+  type CalendarDays,
+} from './schedules/rules.ts';
+export {
+  definitionProblem,
+  maxActiveLimit,
+  type ExecutionRecord,
+  type ScheduleCommand,
+  type ScheduleRecord,
+  type ScheduleStatus,
+} from './schedules/decide.ts';
+export {
+  createSchedule,
+  deleteSchedule,
+  editSchedule,
+  grantAdvanceApproval,
+  pauseSchedule,
+  resumeSchedule,
+  revokeAdvanceApproval,
+  type DestinationChoice,
+  type ScheduleInput,
+} from './schedules/operations.ts';
+export { approvalMatches, decideFixedCall } from './schedules/fixed-call.ts';
+export { planFirings, type FiringPlan, type PlannedFiring } from './schedules/plan.ts';
+export {
+  accessNow,
+  executionOutcome,
+  firingText,
+  makeScheduler,
+  nextDue,
+  nothingToReportMarker,
+  settle as settleExecution,
+  type LiveRuns,
+  type ScheduledModel,
+  type Scheduler,
+  type SchedulerOptions,
+} from './schedules/scheduler.ts';
+export {
+  scheduleHistoryName,
+  scheduleHistoryTool,
+  type HistoryScope,
+  type ScheduleHistoryStore,
+} from './schedules/history-tool.ts';
+export { isPrivateHistory } from './thread-store/schedules.ts';
+export { snapshotMessages, reportText } from './thread-store/model-messages.ts';
+export { connectionMeta } from './connections/tools.ts';
+export type { DeliveredReport, RunToolCall } from './thread-store/store.ts';

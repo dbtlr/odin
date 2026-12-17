@@ -92,7 +92,9 @@ const answer = Effect.gen(function* () {
       startRun({
         agent,
         adapter: model,
-        messages: history.map(({ role, text }) => ({ role, content: text })),
+        messages: history.flatMap(({ role, text }) =>
+          role === 'report' ? [] : [{ role, content: text }],
+        ),
         threadId: 't1',
         runId: 'r1',
         wrapFetch,
@@ -443,6 +445,7 @@ test('after a restart, a call that is not a read and was cut off is recorded as 
       outcome: 'cut-off',
       content: toolCallCutOff.restart,
       durationMs: null,
+      nothingToReport: false,
     },
   ]);
   // Recovery records the cut-off call in the transaction that continues the Run.

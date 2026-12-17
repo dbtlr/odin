@@ -3,7 +3,13 @@
 // MCP servers over loopback HTTP and stdio, and a stand-in for timing.
 import { Effect, Schema } from 'effect';
 import { afterEach, expect, test } from 'vite-plus/test';
-import { connectMcp, connectionPool, defaultStartTimeoutMs, toolsBeside } from '../src/index.ts';
+import {
+  isToolOutput,
+  connectMcp,
+  connectionPool,
+  defaultStartTimeoutMs,
+  toolsBeside,
+} from '../src/index.ts';
 import type { ConnectClient, ConnectionConfig, ConnectionPool, OdinTool } from '../src/index.ts';
 import { startHttpMcpServer, stdioServerPath } from './fixtures/mcp-servers.ts';
 import type { HttpMcpServer } from './fixtures/mcp-servers.ts';
@@ -73,7 +79,11 @@ async function call(tool: OdinTool | undefined, argumentsText = '{}'): Promise<s
   }
   const prepared = await Effect.runPromise(tool.prepare(argumentsText));
   const result = await Effect.runPromise(prepared.run);
-  return typeof result === 'string' ? result : JSON.stringify(result);
+  return isToolOutput(result)
+    ? result.text
+    : typeof result === 'string'
+      ? result
+      : JSON.stringify(result);
 }
 
 test('a granted http Connection offers its tools, and a call returns the server result', async () => {

@@ -2,6 +2,7 @@
 // the Agent sees"): the full name, the Tool class from configuration only, the
 // Approval Odin writes, and the result the model is sent.
 import { Cause, Effect, Exit, Fiber } from 'effect';
+import { isToolOutput } from '../src/tools.ts';
 import { expect, test } from 'vite-plus/test';
 import { connectionTool, offeredTools, toolRegistry } from '../src/index.ts';
 import type { ConnectionArguments, ConnectionCallResult, ListedTool } from '../src/index.ts';
@@ -35,8 +36,11 @@ function toolOf(
 
 const prepared = (argumentsText: string, tool = toolOf()) =>
   Effect.runPromise(tool.prepare(argumentsText));
+/** The call's exit, with a result read as the text the model is sent. */
 const ran = async (argumentsText: string, tool = toolOf()) =>
-  Effect.runPromiseExit((await prepared(argumentsText, tool)).run);
+  Exit.map(await Effect.runPromiseExit((await prepared(argumentsText, tool)).run), (result) =>
+    isToolOutput(result) ? result.text : result,
+  );
 const failure = (exit: Exit.Exit<unknown, { readonly message: string }>) =>
   Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
 

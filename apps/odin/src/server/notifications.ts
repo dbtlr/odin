@@ -1,4 +1,4 @@
-import { approvalArgument } from '@odin/core';
+import { approvalArgument, isPrivateHistory } from '@odin/core';
 import type { NtfyChannel, ThreadStore } from '@odin/core';
 import { defaultStringifySearch } from '@tanstack/react-router';
 import type { Scope } from 'effect';
@@ -163,11 +163,16 @@ export function notifyApprovals({
                   threadId: event.threadId,
                 }),
               );
+        // A Schedule's execution asks from its private history: name the Schedule.
+        const execution =
+          thread !== undefined && isPrivateHistory(thread.agentName)
+            ? Option.getOrUndefined(yield* store.execution(event.threadId))
+            : undefined;
         const saved = yield* readSettings(store);
         yield* channel.send(
           approvalNotice({
             agentName: saved.identity.name,
-            threadTitle: filing?.title ?? '',
+            threadTitle: execution?.scope.definition.name ?? filing?.title ?? '',
             request: event.request,
             link: threadLink(origin, event.threadId),
           }),

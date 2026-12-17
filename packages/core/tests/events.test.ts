@@ -184,12 +184,33 @@ const storedSamples: ReadonlyArray<{
     type: 'ToolCallEnded',
     version: 1,
     payload: String.raw`{"_tag":"ToolCallEnded","threadId":"t1","runId":"r1","step":3,"toolCallId":"call-1","outcome":"returned","content":"{\"found\":true}","durationMs":12}`,
+
+    // No tool said it had nothing to report before version 3.
+    decoded: {
+      ...JSON.parse(
+        String.raw`{"_tag":"ToolCallEnded","threadId":"t1","runId":"r1","step":3,"toolCallId":"call-1","outcome":"returned","content":"{\"found\":true}","durationMs":12}`,
+      ),
+      nothingToReport: false,
+    },
   },
   {
     type: 'ToolCallEnded',
     version: 2,
     payload:
       '{"_tag":"ToolCallEnded","threadId":"t1","runId":"r1","step":2,"toolCallId":"call-1","outcome":"refused","content":"The Policy denies this tool call, so Odin did not run it.","durationMs":null}',
+
+    decoded: {
+      ...JSON.parse(
+        '{"_tag":"ToolCallEnded","threadId":"t1","runId":"r1","step":2,"toolCallId":"call-1","outcome":"refused","content":"The Policy denies this tool call, so Odin did not run it.","durationMs":null}',
+      ),
+      nothingToReport: false,
+    },
+  },
+  {
+    type: 'ToolCallEnded',
+    version: 3,
+    payload:
+      '{"_tag":"ToolCallEnded","threadId":"x1","runId":"r9","step":2,"toolCallId":"call-1","outcome":"returned","content":"No disks over 80%.","durationMs":40,"nothingToReport":true}',
   },
   {
     type: 'ToolCallDecided',
@@ -202,6 +223,7 @@ const storedSamples: ReadonlyArray<{
         '{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-1","toolClass":"consequential","principal":{"kind":"owner"},"outcome":"ask","rule":{"source":"default","row":"owner-consequential"},"tableId":"p1","raisedForUnreadableRule":true}',
       ),
       ownerChoice: null,
+      advanceApproval: null,
     },
   },
   {
@@ -209,12 +231,104 @@ const storedSamples: ReadonlyArray<{
     version: 2,
     payload:
       '{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-1","toolClass":"reversible-scoped","principal":{"kind":"owner"},"outcome":"ask","rule":{"source":"default","row":"owner-reversible-scoped"},"tableId":"p1","raisedForUnreadableRule":false,"ownerChoice":{"choice":"topic","value":null,"byOwner":true,"raised":true}}',
+    decoded: {
+      ...JSON.parse(
+        '{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-1","toolClass":"reversible-scoped","principal":{"kind":"owner"},"outcome":"ask","rule":{"source":"default","row":"owner-reversible-scoped"},"tableId":"p1","raisedForUnreadableRule":false,"ownerChoice":{"choice":"topic","value":null,"byOwner":true,"raised":true}}',
+      ),
+      advanceApproval: null,
+    },
   },
   {
     type: 'ToolCallDecided',
     version: 2,
     payload:
       '{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-2","toolClass":"reversible-scoped","principal":{"kind":"owner"},"outcome":"allow","rule":{"source":"default","row":"owner-reversible-scoped"},"tableId":"p1","raisedForUnreadableRule":false,"ownerChoice":null}',
+    decoded: {
+      ...JSON.parse(
+        '{"_tag":"ToolCallDecided","threadId":"t1","runId":"r1","toolCallId":"call-2","toolClass":"reversible-scoped","principal":{"kind":"owner"},"outcome":"allow","rule":{"source":"default","row":"owner-reversible-scoped"},"tableId":"p1","raisedForUnreadableRule":false,"ownerChoice":null}',
+      ),
+      advanceApproval: null,
+    },
+  },
+  {
+    type: 'ToolCallDecided',
+    version: 3,
+    payload:
+      '{"_tag":"ToolCallDecided","threadId":"x1","runId":"r9","toolCallId":"call-1","toolClass":"consequential","principal":{"kind":"schedule","scheduleId":"disk-check"},"outcome":"allow","rule":{"source":"default","row":"schedule-consequential"},"tableId":"p1","raisedForUnreadableRule":false,"ownerChoice":null,"advanceApproval":{"tool":"fleet_prune","arguments":{"days":7},"version":"2"}}',
+  },
+  {
+    type: 'ToolCallStarted',
+    version: 2,
+    payload: String.raw`{"_tag":"ToolCallStarted","threadId":"x1","runId":"r9","step":2,"toolCallId":"call-1","name":"fleet_prune","toolClass":"consequential","principal":{"kind":"schedule","scheduleId":"disk-check"},"arguments":"{\"days\":7}"}`,
+  },
+  {
+    type: 'InputReceived',
+    version: 3,
+    payload:
+      '{"_tag":"InputReceived","threadId":"x1","inputId":"x1-firing","principal":{"kind":"schedule","scheduleId":"disk-check"},"input":{"kind":"firing","text":"Check the disks.","attachments":[]}}',
+  },
+  {
+    type: 'ScheduleCreated',
+    version: 1,
+    payload:
+      '{"_tag":"ScheduleCreated","scheduleId":"disk-check","agentName":"Odin","definition":{"name":"Disk check","instructions":"Check the disks.","rule":{"kind":"cron","expression":"30 2 * * *","timeZone":"Europe/Berlin"},"work":{"kind":"action","action":{"tool":"fleet_prune","arguments":{"days":7}},"report":"direct"},"reporting":"every-result","maxActive":1,"missed":"latest","destination":"t1","access":{"tools":[],"history":false,"memory":false,"ownExecutions":false}},"active":true,"from":"2027-01-04T06:00:00.000Z"}',
+  },
+  {
+    type: 'ScheduleEdited',
+    version: 1,
+    payload:
+      '{"_tag":"ScheduleEdited","scheduleId":"disk-check","definition":{"name":"Disk check","instructions":"Check the disks.","rule":{"kind":"calendar","timeZone":"Europe/Berlin","at":["07:00"],"on":{"kind":"weekdays","days":[1,2,3,4,5]}},"work":{"kind":"agent"},"reporting":"findings-and-failures","maxActive":3,"missed":"replay","destination":"t2","access":{"tools":["fleet_df"],"history":true,"memory":true,"ownExecutions":true}},"from":null}',
+  },
+  {
+    type: 'SchedulePaused',
+    version: 1,
+    payload: '{"_tag":"SchedulePaused","scheduleId":"disk-check"}',
+  },
+  {
+    type: 'ScheduleResumed',
+    version: 1,
+    payload:
+      '{"_tag":"ScheduleResumed","scheduleId":"disk-check","from":"2027-01-05T06:00:00.000Z"}',
+  },
+  {
+    type: 'ScheduleDeleted',
+    version: 1,
+    payload: '{"_tag":"ScheduleDeleted","scheduleId":"disk-check"}',
+  },
+  {
+    type: 'AdvanceApprovalGranted',
+    version: 1,
+    payload:
+      '{"_tag":"AdvanceApprovalGranted","scheduleId":"disk-check","approval":{"tool":"fleet_prune","arguments":{"days":7},"version":"2"}}',
+  },
+  {
+    type: 'AdvanceApprovalRevoked',
+    version: 1,
+    payload: '{"_tag":"AdvanceApprovalRevoked","scheduleId":"disk-check"}',
+  },
+  {
+    type: 'FiringsSkipped',
+    version: 1,
+    payload:
+      '{"_tag":"FiringsSkipped","scheduleId":"disk-check","dueAts":["2027-01-04T07:30:00.000Z"]}',
+  },
+  {
+    type: 'ExecutionStarted',
+    version: 1,
+    payload:
+      '{"_tag":"ExecutionStarted","scheduleId":"disk-check","executionId":"x1","dueAt":"2027-01-04T09:00:00.000Z","catchUp":true,"destination":"t1","snapshot":12,"scope":{"definition":{"name":"Disk check","instructions":"Check the disks.","rule":{"kind":"interval","minutes":90,"from":"2027-01-04T06:00:00.000Z"},"work":{"kind":"agent"},"reporting":"every-result","maxActive":1,"missed":"latest","destination":"t1","access":{"tools":[],"history":true,"memory":false,"ownExecutions":false}},"approval":null}}',
+  },
+  {
+    type: 'ExecutionEnded',
+    version: 1,
+    payload:
+      '{"_tag":"ExecutionEnded","scheduleId":"disk-check","executionId":"x1","outcome":"reported","report":{"text":"/var is 91% full.","author":"scheduler"}}',
+  },
+  {
+    type: 'ReportDelivered',
+    version: 1,
+    payload:
+      '{"_tag":"ReportDelivered","threadId":"t1","scheduleId":"disk-check","executionId":"x1","scheduleName":"Disk check","report":{"text":"/var is 91% full.","author":"scheduler"}}',
   },
   {
     type: 'PolicyTableRecorded',
@@ -300,7 +414,7 @@ test.each(storedSamples)('decodes stored $type version $version', ({ decoded, ..
   expect(event).toEqual(decoded ?? JSON.parse(sample.payload));
 });
 
-test('a new Input is written at version 2 with its attachments', () => {
+test('a new Input is written at version 3 with its attachments', () => {
   const event = {
     _tag: 'InputReceived',
     threadId: 't1',
@@ -314,7 +428,7 @@ test('a new Input is written at version 2 with its attachments', () => {
   } as const;
   const stored = encodeEventPayload(event);
 
-  expect(stored.version).toBe(2);
+  expect(stored.version).toBe(3);
   expect(Effect.runSync(decodeStoredEvent({ sequence: 1, ...stored }))).toEqual(event);
 });
 

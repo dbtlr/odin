@@ -8,6 +8,7 @@ import {
 import type {
   PolicyOutcome,
   PolicyRuleRef,
+  Principal,
   PolicyTable,
   PrincipalSelector,
   ToolClass,
@@ -31,6 +32,15 @@ export type PolicyPrincipal =
   | { readonly kind: 'owner' }
   | { readonly kind: 'caller' | 'schedule' | 'trigger'; readonly name: string };
 
+/**
+ * The Principal of a Run as the Policy matches it. A Schedule is named by its
+ * stable id, so a rule that names a Schedule follows it across renames and
+ * moves, and no other Schedule matches it.
+ */
+export function policyPrincipalOf(principal: Principal): PolicyPrincipal {
+  return principal.kind === 'owner' ? principal : { kind: 'schedule', name: principal.scheduleId };
+}
+
 /** What the Policy decided for one call, before the loop acts on it. */
 export interface PolicyDecision {
   readonly outcome: PolicyOutcome;
@@ -48,11 +58,14 @@ export interface PolicyInForce {
 const any = { match: 'any' } as const;
 const ofClass = (toolClass: ToolClass) => ({ match: 'class', toolClass }) as const;
 const owner = { match: 'kind', kind: 'owner' } as const;
+const schedule = { match: 'kind', kind: 'schedule' } as const;
 
 /**
  * The rows that decide when no rule in the file matches. The owner in chat may
  * read and make reversible and scoped calls, and a Judge reviews its
- * consequential ones; every other Principal may read and asks for the rest.
+ * consequential ones. A Schedule may read, a Judge reviews its reversible and
+ * scoped calls, and its consequential calls ask the owner. Every other
+ * Principal may read and asks for the rest.
  */
 export const defaultRows: PolicyTable['defaults'] = [
   { row: 'owner-read', principal: owner, tool: ofClass('read'), outcome: 'allow' },
@@ -67,6 +80,20 @@ export const defaultRows: PolicyTable['defaults'] = [
     principal: owner,
     tool: ofClass('consequential'),
     outcome: 'review',
+  },
+  // A Schedule acts with nobody present and never as the owner (ADR-0012).
+  { row: 'schedule-read', principal: schedule, tool: ofClass('read'), outcome: 'allow' },
+  {
+    row: 'schedule-reversible-scoped',
+    principal: schedule,
+    tool: ofClass('reversible-scoped'),
+    outcome: 'review',
+  },
+  {
+    row: 'schedule-consequential',
+    principal: schedule,
+    tool: ofClass('consequential'),
+    outcome: 'ask',
   },
   { row: 'any-read', principal: any, tool: ofClass('read'), outcome: 'allow' },
   { row: 'any-other', principal: any, tool: any, outcome: 'ask' },

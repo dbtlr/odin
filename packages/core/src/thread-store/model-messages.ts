@@ -21,6 +21,18 @@ function attributeValue(value: string): string {
     .replaceAll('>', '&gt;');
 }
 
+/**
+ * A delivered report as the model reads it (ADR-0012): quoted, with the
+ * Schedule that sent it and who wrote it, never as the owner's words. Its own
+ * `<` characters are replaced so it cannot close the quotation.
+ */
+export function reportText(message: Pick<ThreadMessage, 'text' | 'report'>): string {
+  const from = message.report;
+  const name = attributeValue(from?.scheduleName ?? '');
+  const by = from?.author === 'agent' ? 'agent' : 'scheduler';
+  return `<schedule-report schedule="${name}" by="${by}">\n${message.text.replaceAll('<', '‹')}\n</schedule-report>`;
+}
+
 /** A text file as a text part that names it. */
 function textFilePart(ref: AttachmentRef, content: AttachmentContent): ContentPart {
   return {
@@ -100,6 +112,9 @@ function attachmentParts(
  * its tool calls, and a tool call's result names the call.
  */
 function modelMessageOf(message: ThreadMessage, files: ReadonlyArray<ContentPart>): ModelMessage {
+  if (message.role === 'report') {
+    return { role: 'user', content: reportText(message) };
+  }
   if (message.role === 'tool') {
     return { role: 'tool', content: message.text, toolCallId: message.toolCallId ?? undefined };
   }
@@ -213,4 +228,56 @@ export function threadModelMessages(
   threadId: string,
 ): Effect.Effect<Array<ModelMessage>, StoreError, ThreadStore> {
   return Effect.map(replyContext(threadId), ({ messages }) => messages);
+}
+
+/**
+ * A Thread's history as it stood at message `through`, for a Schedule that
+ * may read it (ADR-0012): the working brief and messages of the Thread then,
+ * with Attachments as references. A tool call with no result by then, and a
+ * result whose call is not shown, are left out, so the snapshot is whole.
+ * Nothing recorded after `through` enters it.
+ */
+export function snapshotMessages(
+  threadId: string,
+  through: number,
+): Effect.Effect<Array<ModelMessage>, StoreError, ThreadStore> {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const { from, summary } = yield* store.pointerAt(threadId, through);
+    const history = (yield* store.threadMessages(threadId)).filter(
+      ({ sequence }) => sequence >= from && sequence <= through,
+    );
+    const answered = new Set(
+      history.flatMap(({ toolCallId }) => (toolCallId === null ? [] : [toolCallId])),
+    );
+    const asked = new Set(history.flatMap(({ toolCalls }) => toolCalls.map(({ id }) => id)));
+    const messages: Array<ModelMessage> = [];
+    if (summary !== null) {
+      const covered = (yield* store.threadAttachments(threadId)).flatMap((row) =>
+        row.sequence < from ? row.attachments : [],
+      );
+      messages.push(briefMessage(summary, covered));
+    }
+    for (const message of history) {
+      if (
+        message.role === 'tool' &&
+        (message.toolCallId === null || !asked.has(message.toolCallId))
+      ) {
+        continue;
+      }
+      const shown = {
+        ...message,
+        toolCalls: message.toolCalls.filter(({ id }) => answered.has(id)),
+      };
+      if (shown.role === 'assistant' && shown.text === '' && shown.toolCalls.length === 0) {
+        continue;
+      }
+      const parts =
+        shown.attachments.length === 0
+          ? []
+          : yield* attachmentParts(store, shown.attachments, false);
+      messages.push(modelMessageOf(shown, parts));
+    }
+    return messages;
+  });
 }

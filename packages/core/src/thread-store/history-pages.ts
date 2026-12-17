@@ -158,7 +158,7 @@ export function makeHistoryPages(sql: SqlClient.SqlClient) {
           SELECT ${titleOfThread(sql, 't.id')} AS title, ${titleAuthorOfThread(sql, 't.id')} AS titleBy,
             t.title_by_owner AS ownerTitled,
             COALESCE((SELECT f.topic_by_owner FROM thread_filing f WHERE f.thread_id = t.id), 0) AS ownerFiled,
-            (SELECT COUNT(*) FROM messages WHERE thread_id = t.id AND role IN ('user', 'assistant')) AS total
+            (SELECT COUNT(*) FROM messages WHERE thread_id = t.id AND role IN ('user', 'assistant', 'report')) AS total
           FROM threads t WHERE t.id = ${threadId} AND t.agent_name = ${agentName}
         `,
       );
@@ -169,11 +169,11 @@ export function makeHistoryPages(sql: SqlClient.SqlClient) {
         EntryRow,
         yield* sql`
           SELECT e.recorded_at AS at,
-            CASE m.role WHEN 'assistant' THEN 'agent'
+            CASE m.role WHEN 'assistant' THEN 'agent' WHEN 'report' THEN 'schedule'
               ELSE COALESCE(json_extract(e.payload, '$.principal.kind'), 'owner') END AS by,
             m.text AS text, json_extract(e.payload, '$.runId') AS runId, m.tool_calls AS toolCalls
           FROM messages m JOIN events e ON e.sequence = m.sequence
-          WHERE m.thread_id = ${threadId} AND m.role IN ('user', 'assistant')
+          WHERE m.thread_id = ${threadId} AND m.role IN ('user', 'assistant', 'report')
           ORDER BY m.sequence LIMIT ${limit} OFFSET ${skip}
         `,
       );

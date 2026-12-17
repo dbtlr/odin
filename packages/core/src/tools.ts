@@ -1,7 +1,7 @@
 import { toolDefinition } from '@tanstack/ai';
 import type { SchemaInput } from '@tanstack/ai';
 import { toolSchema } from '@tanstack/ai-effect';
-import { Data, Effect, Schema } from 'effect';
+import { Data, Effect, Predicate, Schema } from 'effect';
 import { invisible } from './invisible.ts';
 import type { ApprovalText, OwnerChoiceCheck, ToolClass } from './thread-store/events.ts';
 import type { StoreError } from './thread-store/store.ts';
@@ -66,6 +66,19 @@ export function approvalArgument(text: string, max = maxApprovalArgumentCharacte
   return `\u2068${shown}\u2069`;
 }
 
+/**
+ * A tool's result as text, with whether the tool itself said the result has
+ * nothing to report (ADR-0012). The text is what the model is sent.
+ */
+export class ToolOutput extends Data.TaggedClass('ToolOutput')<{
+  readonly text: string;
+  readonly nothingToReport: boolean;
+}> {}
+
+/** Whether a tool's result is a `ToolOutput`. */
+export const isToolOutput = (value: unknown): value is ToolOutput =>
+  Predicate.isTagged(value, 'ToolOutput');
+
 /** A tool call whose arguments the tool accepted: ready to run, and to ask about. */
 export interface PreparedCall {
   readonly run: Effect.Effect<unknown, ToolError>;
@@ -86,16 +99,25 @@ export interface OdinTool {
    */
   readonly connection?: string;
   /**
+   * The version the tool enforces when it runs: given the version a call
+   * expects, it refuses a mismatch before acting. None for a tool that
+   * enforces none, which can never carry an advance approval (ADR-0012).
+   */
+  readonly version?: string;
+  /**
    * Reads a call's arguments, the JSON text the model wrote (empty for none),
    * and prepares the call, or fails with why the arguments do not fit.
    * `recorded` is what the tool's check read when the call was decided: the
    * call runs against it and its Approval names it. None when the check did
    * not run. `approved` is true for a call the owner approved.
+   * `expectedVersion` is the version an advance approval names: a tool that
+   * enforces versions refuses to act under any other.
    */
   readonly prepare: (
     argumentsText: string,
     recorded?: OwnerChoiceCheck | null,
     approved?: boolean,
+    expectedVersion?: string,
   ) => Effect.Effect<PreparedCall, ToolError>;
   /**
    * The tool's check of the owner's choice (ADR-0003), run when the call is

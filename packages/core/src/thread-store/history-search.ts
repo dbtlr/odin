@@ -42,6 +42,10 @@ export function historyEntryOf({
   if (event._tag === 'AssistantMessageRecorded' && event.text !== '') {
     return { text: event.text, author: agentAuthor, threadId: event.threadId };
   }
+  // A delivered report is part of its destination's history, from its Schedule.
+  if (event._tag === 'ReportDelivered' && event.report.text !== '') {
+    return { text: event.report.text, author: 'schedule', threadId: event.threadId };
+  }
   return undefined;
 }
 

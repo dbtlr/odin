@@ -70,7 +70,7 @@ interface Check {
   readonly stopping: Effect.Effect<boolean>;
 }
 
-export const contextTooLarge =
+const contextTooLarge =
   'This Thread still exceeds the model’s context window. Start a new Thread with less material or choose a model with a larger window.';
 
 /** Called after all tool results are in, before starting the reply it prepares. */
@@ -82,17 +82,23 @@ export function prepareReply(check: Check) {
     const offset = summary === null ? 0 : 1;
     const starts = history.flatMap((row, i) => (row.role === 'user' ? [i + offset] : []));
     const { total, keepFrom } = planCompaction(messages, starts, fixed, model.window);
-    const unchanged = total < model.window ? messages : null;
+    const unchanged = (error?: string | null) => {
+      if (total < model.window) {
+        return messages;
+      }
+      return error
+        ? `Compaction failed. ${error} The unchanged Thread exceeds the model’s context window. Resolve the Compaction error and try again.`
+        : contextTooLarge;
+    };
     if (!keepFrom) {
-      return unchanged;
+      return unchanged();
     }
     // A failed attempt stays failed through Approval and restart continuations.
-    if (
-      (yield* store.modelCalls(runId)).some(
-        (c) => c.purpose === 'compaction' && c.outcome === 'failed',
-      )
-    ) {
-      return unchanged;
+    const priorFailure = (yield* store.modelCalls(runId)).find(
+      (c) => c.purpose === 'compaction' && c.outcome === 'failed',
+    );
+    if (priorFailure) {
+      return unchanged(priorFailure.error);
     }
     const cut = keepFrom - offset;
     const through = history[cut - 1].sequence;
@@ -165,10 +171,10 @@ export function prepareReply(check: Check) {
     );
     if (error !== null) {
       console.error(`Compaction failed for Run ${runId}: ${error}`);
-      return unchanged;
+      return unchanged(error);
     }
     if (reduced >= model.window) {
-      return null;
+      return contextTooLarge;
     }
     return [replacement, ...retained];
   });

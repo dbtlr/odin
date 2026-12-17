@@ -37,14 +37,19 @@ test('only the oldest whole Runs are covered, keeping the recent exchange and cu
 const withStore = tempStoreRunner();
 const large = 'Large fact. '.repeat(3100);
 
-function replyStream(id: string, brief: string, window = 12_000) {
+function replyStream(
+  id: string,
+  brief: string,
+  window = 12_000,
+  env: Record<string, string> = { TEST_KEY: 'test' },
+) {
   const summaryModel = scriptedCompletions([{ text: brief }]);
   const replyModel = scriptedCompletions([{ text: 'Done.' }]);
   const compaction = configuredCompaction({
     config: { agent, compaction: { windows: [{ ...modelSelection, tokens: window }] } },
     agent,
     provider: 'Default',
-    env: { TEST_KEY: 'test' },
+    env,
   });
   return recordRun({
     runId: id,
@@ -310,6 +315,20 @@ test('after an Approval and restart the whole tool exchange survives Compaction 
       expect(
         (yield* store.chatView(agent.name, 't1')).transcript.at(-1)?.compactions,
       ).toMatchObject([{ afterTools: 1 }]);
+    }),
+  );
+});
+
+test('a failed Compaction names the missing key when the Thread cannot fit unchanged', async () => {
+  await withStore(
+    Effect.gen(function* () {
+      const store = yield* history;
+      const chunks = yield* Stream.runCollect(replyStream('r1', 'unused', 8000, {}));
+      expect(chunks).toMatchObject([
+        { type: 'RUN_ERROR', message: expect.stringContaining('Compaction requires TEST_KEY') },
+      ]);
+      expect((yield* store.modelCalls('r1')).map((c) => c.outcome)).toEqual(['failed']);
+      expect(yield* store.workingBrief('t1')).toBeNull();
     }),
   );
 });

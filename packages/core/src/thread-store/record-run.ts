@@ -1,5 +1,5 @@
 import { threadModelMessages } from './model-messages.ts';
-import { contextTooLarge, fixedTokens, prepareReply } from './compact.ts';
+import { fixedTokens, prepareReply } from './compact.ts';
 import type { Compaction } from '../compaction.ts';
 import { bodyText } from '../model-answer.ts';
 import { randomUUID } from 'node:crypto';
@@ -662,11 +662,11 @@ export function recordRun({
                 stopping: Deferred.isDone(control.requested),
               })
             : yield* threadModelMessages(threadId);
-          if (messages === null) {
-            yield* fail(contextTooLarge);
+          if (typeof messages === 'string') {
+            yield* fail(messages);
             return Stream.make<Array<StreamChunk>>({
               type: EventType.RUN_ERROR,
-              message: contextTooLarge,
+              message: messages,
               timestamp: Date.now(),
             });
           }

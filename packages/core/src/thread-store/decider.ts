@@ -1,5 +1,8 @@
 import { Data, Result } from 'effect';
 import type { AttachmentRef } from '../attachments.ts';
+import { decideSchedule } from '../schedules/decide.ts';
+import type { ScheduleCommand, ScheduleState } from '../schedules/decide.ts';
+import type { AdvanceApproval } from '../schedules/model.ts';
 import { invisible } from '../invisible.ts';
 import type {
   AgentSection,
@@ -11,6 +14,7 @@ import type {
   MoveSource,
   OdinEvent,
   OwnerChoiceCheck,
+  OwnerPrincipal,
   PolicyOutcome,
   PolicyRuleRef,
   PolicyTable,
@@ -145,6 +149,8 @@ export interface ToolCallRecord {
   readonly verdict: JudgeVerdict | null;
   /** What the tool's check of the owner's choice read when the call was decided, if it ran. */
   readonly ownerChoice: OwnerChoiceCheck | null;
+  /** The Schedule's advance approval that let the scheduler's fixed call run, if one did. */
+  readonly advanceApproval: AdvanceApproval | null;
 }
 
 /**
@@ -157,7 +163,7 @@ export interface DecisionState {
   /** For Compact Thread, the messages still in view with the Run each belongs to. */
   readonly context: ReadonlyArray<{
     readonly sequence: number;
-    readonly role: 'user' | 'assistant' | 'tool';
+    readonly role: 'user' | 'assistant' | 'tool' | 'report';
     readonly runId: string | null;
     readonly status: RunStatus | null;
     readonly open: number;
@@ -181,6 +187,8 @@ export interface DecisionState {
   readonly toolCalls: ReadonlyArray<ToolCallRecord>;
   /** For Record Policy table and Decide tool call, the id of the last table recorded, or null. */
   readonly policyTable: string | null;
+  /** For a command about a Schedule, the records it is decided against. */
+  readonly scheduling: ScheduleState;
 }
 
 export const emptyDecisionState: DecisionState = {
@@ -196,6 +204,16 @@ export const emptyDecisionState: DecisionState = {
   heldContent: new Map(),
   toolCalls: [],
   policyTable: null,
+  scheduling: {
+    schedules: new Map(),
+    executions: new Map(),
+    threads: new Map(),
+    agents: new Set(),
+    destinationThrough: null,
+    destinationBusy: false,
+    destinationSettled: false,
+    executionRunInProgress: false,
+  },
 };
 
 export type Command =
@@ -238,8 +256,8 @@ export type Command =
       readonly _tag: 'RenameThread';
       readonly agentId: string;
       readonly threadId: string;
-      /** The owner for the owner's own rename, else the Principal of the Run's Input. */
-      readonly principal: Principal;
+      /** The owner: the owner's own rename, or the Agent's in the owner's chat. */
+      readonly principal: OwnerPrincipal;
       readonly title: string;
       /** The owner's own rename, or the Agent's `rename_thread`. */
       readonly source: RenameSource;
@@ -271,7 +289,8 @@ export type Command =
       readonly threadId: string;
       readonly inputId: string;
       readonly principal: Principal;
-      readonly input: { readonly kind: 'chat'; readonly text: string };
+      /** The owner's chat message, or a Schedule's firing in its private history. */
+      readonly input: { readonly kind: 'chat' | 'firing'; readonly text: string };
       /** In the order the owner added them. None when omitted. */
       readonly attachments?: ReadonlyArray<AttachmentInput>;
     }
@@ -295,7 +314,8 @@ export type Command =
       readonly runId: string;
       /** The step of the Run that the Model call `modelCallId` records. */
       readonly step: number;
-      readonly modelCallId: string;
+      /** Null only for the scheduler's own call in a Schedule's execution, which no model made. */
+      readonly modelCallId: string | null;
       readonly messageId: string;
       readonly text: string;
       /** The tool calls the message made. None when omitted. */
@@ -321,6 +341,8 @@ export type Command =
       readonly raisedForUnreadableRule: boolean;
       /** What the tool's check of the owner's choice read. None for a tool with no check, or a check that did not run. */
       readonly ownerChoice?: OwnerChoiceCheck | null;
+      /** The Schedule's advance approval that lets the scheduler's fixed call run. None when omitted. */
+      readonly advanceApproval?: AdvanceApproval | null;
     }
   | {
       readonly _tag: 'RecordJudgeVerdict';
@@ -354,9 +376,11 @@ export type Command =
       readonly outcome: 'returned' | 'failed' | 'cut-off' | 'refused';
       readonly content: string;
       readonly durationMs: number | null;
+      /** The tool said its result has nothing to report. False when omitted. */
+      readonly nothingToReport?: boolean;
     }
   | { readonly _tag: 'CompleteRun'; readonly runId: string }
-  | { readonly _tag: 'StopRun'; readonly runId: string; readonly principal: Principal }
+  | { readonly _tag: 'StopRun'; readonly runId: string; readonly principal: OwnerPrincipal }
   | { readonly _tag: 'FailRun'; readonly runId: string; readonly reason: string }
   | {
       readonly _tag: 'RecoverRun';
@@ -380,14 +404,15 @@ export type Command =
       readonly _tag: 'AnswerApproval';
       readonly approvalId: string;
       readonly answer: ApprovalAnswer;
-      readonly principal: Principal;
+      readonly principal: OwnerPrincipal;
       /** When the answer arrived, as an ISO time: the wait is measured to it. */
       readonly answeredAt: string;
       /** The new live output the Run streams to when this answer continues it. */
       readonly liveOutputId: string;
       /** What is in force when the Run continues. */
       readonly inForce: RunInForce;
-    };
+    }
+  | ScheduleCommand;
 
 /** Why Recover Run fails a Run that restarts cut off twice at the same step (docs/thread-store.md, Recovery at boot). */
 export const cutOffTwiceReason =
@@ -462,7 +487,22 @@ export type RejectionRule =
   | 'ApprovalNotFound'
   | 'ApprovalAnswered'
   | 'RunNotWaiting'
-  | 'RunWaitingForOwner';
+  | 'RunWaitingForOwner'
+  | 'ScheduleNotFound'
+  | 'ScheduleExists'
+  | 'InvalidSchedule'
+  | 'StaleSchedule'
+  | 'SchedulePaused'
+  | 'ScheduleAtLimit'
+  | 'ApprovalScope'
+  | 'FiringClaimed'
+  | 'ExecutionExists'
+  | 'ExecutionNotFound'
+  | 'ExecutionEnded'
+  | 'ExecutionRunning'
+  | 'InvalidReport'
+  | 'NothingToDeliver'
+  | 'ReportDelivered';
 
 /** A command the store refused. `message` says which rule it broke. */
 export class CommandRejected extends Data.TaggedError('CommandRejected')<{
@@ -503,6 +543,21 @@ export function isSingleLineName(name: string): boolean {
 /** Decides a command against the records it names. */
 export function decide(state: DecisionState, command: Command): Decision {
   switch (command._tag) {
+    case 'CreateSchedule':
+    case 'EditSchedule':
+    case 'PauseSchedule':
+    case 'ResumeSchedule':
+    case 'DeleteSchedule':
+    case 'GrantAdvanceApproval':
+    case 'RevokeAdvanceApproval':
+    case 'SkipFirings':
+    case 'StartExecution':
+    case 'EndExecution':
+    case 'DeliverReport':
+      return Result.mapError(
+        decideSchedule(state.scheduling, command),
+        (rejection) => new CommandRejected(rejection),
+      );
     case 'RemoveTopic': {
       const { agentId, topicId, revision } = command;
       if (state.topics.find((topic) => topic.id === topicId)?.revision !== revision) {
@@ -865,6 +920,7 @@ export function decide(state: DecisionState, command: Command): Decision {
             outcome: command.outcome,
             content: command.content,
             durationMs: command.durationMs,
+            nothingToReport: command.nothingToReport ?? false,
           });
     }
     case 'RecoverRun': {
@@ -937,8 +993,8 @@ function decideToolCall(
       `Tool call ${call.id} was decided from a Policy table that is not the last one recorded.`,
     );
   }
-  const { _tag, ownerChoice = null, ...decision } = command;
-  return accept({ _tag: 'ToolCallDecided', threadId, ...decision, ownerChoice });
+  const { _tag, ownerChoice = null, advanceApproval = null, ...decision } = command;
+  return accept({ _tag: 'ToolCallDecided', threadId, ...decision, ownerChoice, advanceApproval });
 }
 
 /**
@@ -1000,6 +1056,7 @@ function closeOpenToolCalls(
         ? toolCallRetired
         : toolCallNotRun,
     durationMs: null,
+    nothingToReport: false,
   }));
 }
 
@@ -1178,7 +1235,11 @@ function coversWholeRuns(
   }
 
   const covered = new Set<string>();
-  for (const { runId, status, open } of messages.slice(0, cut)) {
+  for (const { role, runId, status, open } of messages.slice(0, cut)) {
+    // A delivered report belongs to no Run of the Thread, and is always whole.
+    if (role === 'report') {
+      continue;
+    }
     if (runId === null || status === null || runInProgress(status) || open) {
       return false;
     }

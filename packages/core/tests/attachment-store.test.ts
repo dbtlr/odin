@@ -101,6 +101,7 @@ test('an Input with new attachments stores their bytes and names them in its mes
       attachments: refs,
       toolCalls: [],
       toolCallId: null,
+      report: null,
     },
   ]);
   expect(result.image).toEqual(Option.some({ contentType: 'image/png', bytes: pngBytes }));
@@ -135,6 +136,7 @@ test('an Input reuses content the store holds, from any Thread, by its id', asyn
     attachments: [{ ...newImage.ref, name: 'renamed.png' }],
     toolCalls: [],
     toolCallId: null,
+    report: null,
   });
 });
 
@@ -233,7 +235,15 @@ test('an Input with no attachments has a message with none', async () => {
   );
 
   expect(messages).toEqual([
-    { sequence: 3, role: 'user', text: 'Plain.', attachments: [], toolCalls: [], toolCallId: null },
+    {
+      sequence: 3,
+      role: 'user',
+      text: 'Plain.',
+      attachments: [],
+      toolCalls: [],
+      toolCallId: null,
+      report: null,
+    },
   ]);
 });
 

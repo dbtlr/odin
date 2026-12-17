@@ -1,6 +1,6 @@
 import { Clock, Effect, Option } from 'effect';
 import type { CommandRejected } from './decider.ts';
-import type { ApprovalAnswer, Principal, RunInForce } from './events.ts';
+import type { ApprovalAnswer, OwnerPrincipal, RunInForce } from './events.ts';
 import type { ContinuedRun } from './recovery.ts';
 import { ThreadStore } from './store.ts';
 import type { StoreError } from './store.ts';
@@ -23,7 +23,7 @@ export function answerApproval({
 }: {
   readonly approvalId: string;
   readonly answer: ApprovalAnswer;
-  readonly principal: Principal;
+  readonly principal: OwnerPrincipal;
   readonly inForce: RunInForce;
   readonly newLiveOutputId: () => string;
 }): Effect.Effect<Option.Option<ContinuedRun>, StoreError | CommandRejected, ThreadStore> {

@@ -557,6 +557,7 @@ test('Stop ends a waiting Run and retires its Approval unanswered, and the next 
       outcome: 'not-run',
       content: toolCallRetired,
       durationMs: null,
+      nothingToReport: false,
     },
     { _tag: 'RunStopped', threadId: 't1', runId: 'r1', principal: owner },
   ]);

@@ -8,7 +8,10 @@ import type { AttachmentRef } from '../attachments.ts';
 import { inlineTextLimit, textContentType } from '../attachments.ts';
 import { chatViewOf } from './chat-view.ts';
 import type { ChatView } from './chat-view.ts';
-import { CommandRejected, decide } from './decider.ts';
+import { CommandRejected, decide, emptyDecisionState } from './decider.ts';
+import type { ExecutionRecord, ScheduleCommand, ScheduleRecord } from '../schedules/decide.ts';
+import { makeScheduleRecords } from './schedules.ts';
+import { AdvanceApproval } from '../schedules/model.ts';
 import type {
   AgentRecord,
   ApprovalState,
@@ -35,6 +38,7 @@ import {
   Principal,
   RequestedToolCall,
   streamIdOf,
+  ToolCallOutcome,
   ToolClass,
 } from './events.ts';
 import type { ApprovalText, OdinEvent, StoredEvent } from './events.ts';
@@ -57,7 +61,7 @@ export class StoreError extends Data.TaggedError('StoreError')<{ readonly messag
 export interface ThreadMessage {
   /** The sequence number of the event that recorded the message. */
   readonly sequence: number;
-  readonly role: 'user' | 'assistant' | 'tool';
+  readonly role: 'user' | 'assistant' | 'tool' | 'report';
   readonly text: string;
   /** A `user` message's attachments, in the order the owner added them. */
   readonly attachments: ReadonlyArray<AttachmentRef>;
@@ -65,6 +69,32 @@ export interface ThreadMessage {
   readonly toolCalls: ReadonlyArray<RequestedToolCall>;
   /** For a `tool` message, the tool call it is the result of. */
   readonly toolCallId: string | null;
+  /** For a `report` message, the Schedule and execution that delivered it (ADR-0012). */
+  readonly report: DeliveredReport | null;
+}
+
+/** Where a delivered report came from, and who wrote it. */
+export interface DeliveredReport {
+  readonly scheduleId: string;
+  readonly scheduleName: string;
+  readonly executionId: string;
+  readonly author: 'scheduler' | 'agent';
+}
+
+/** A tool call of a Run with how it was decided and how it ended, for an execution's private record. */
+export interface RunToolCall {
+  readonly id: string;
+  readonly name: string;
+  readonly toolClass: ToolClass | null;
+  readonly arguments: string;
+  readonly replyStep: number;
+  readonly decision: PolicyOutcome | null;
+  readonly verdict: JudgeVerdict | null;
+  readonly advanceApproval: AdvanceApproval | null;
+  readonly outcome: ToolCallOutcome | null;
+  readonly content: string | null;
+  readonly nothingToReport: boolean;
+  readonly durationMs: number | null;
 }
 
 /**
@@ -266,6 +296,45 @@ export class ThreadStore extends Context.Service<
     readonly hostedId: Effect.Effect<Option.Option<string>, StoreError>;
     /** The whole log in sequence order. */
     readonly events: Effect.Effect<ReadonlyArray<StoredEvent>, StoreError>;
+    /** A Schedule by its id. A deleted Schedule reads as absent. */
+    readonly schedule: (id: string) => Effect.Effect<Option.Option<ScheduleRecord>, StoreError>;
+    /** An Agent's Schedules, deleted ones left out, in the order they were created. */
+    readonly schedules: (
+      agentName: string,
+    ) => Effect.Effect<ReadonlyArray<ScheduleRecord>, StoreError>;
+    /** One execution of any Schedule by its id. */
+    readonly execution: (id: string) => Effect.Effect<Option.Option<ExecutionRecord>, StoreError>;
+    /** A Schedule's executions, newest first: `limit` after `skip`. */
+    readonly executions: (read: {
+      readonly scheduleId: string;
+      readonly limit?: number;
+      readonly skip?: number;
+    }) => Effect.Effect<ReadonlyArray<ExecutionRecord>, StoreError>;
+    /** The firings a Schedule skipped, newest first. */
+    readonly skippedFirings: (
+      scheduleId: string,
+      limit?: number,
+    ) => Effect.Effect<
+      ReadonlyArray<{ readonly dueAt: string; readonly skippedAt: string }>,
+      StoreError
+    >;
+    /** Executions of every Schedule that have not ended: running, or waiting for the owner. */
+    readonly activeExecutions: Effect.Effect<ReadonlyArray<ExecutionRecord>, StoreError>;
+    /** Why a failed Run failed, or null for a Run that did not fail. */
+    readonly failureReason: (runId: string) => Effect.Effect<string | null, StoreError>;
+    /** Every tool call of a Run, decided, started or ended, in the order its replies made them. */
+    readonly runToolCalls: (runId: string) => Effect.Effect<ReadonlyArray<RunToolCall>, StoreError>;
+    /**
+     * Where a Thread's history stood at message sequence `through`: the
+     * context pointer and working brief of its last Compaction up to then,
+     * or its first event and no brief.
+     */
+    readonly pointerAt: (
+      threadId: string,
+      through: number,
+    ) => Effect.Effect<{ readonly from: number; readonly summary: string | null }, StoreError>;
+    /** Ended executions whose report waits for delivery, oldest first. */
+    readonly pendingReports: Effect.Effect<ReadonlyArray<ExecutionRecord>, StoreError>;
     /** Clears every projection and applies the whole log again. */
     readonly rebuildProjections: Effect.Effect<void, StoreError>;
     /** Committed events, in log order, from the moment of subscribing. */
@@ -356,6 +425,7 @@ const ToolCallRow = Schema.Struct({
   decision: Schema.NullOr(PolicyOutcome),
   verdict: Schema.NullOr(JudgeVerdict),
   ownerChoice: Schema.NullOr(Schema.fromJsonString(OwnerChoiceCheck)),
+  advanceApproval: Schema.NullOr(Schema.fromJsonString(AdvanceApproval)),
   started: Schema.Number,
   ended: Schema.Number,
   approvalId: Schema.NullOr(Schema.String),
@@ -449,13 +519,35 @@ const AttachmentRefs = Schema.Array(
   }),
 );
 const encodeAttachmentRefs = Schema.encodeSync(Schema.fromJsonString(AttachmentRefs));
+const ReportRef = Schema.Struct({
+  scheduleId: Schema.String,
+  scheduleName: Schema.String,
+  executionId: Schema.String,
+  author: Schema.Literals(['scheduler', 'agent']),
+});
+const encodeReportRef = Schema.encodeSync(Schema.fromJsonString(ReportRef));
 const MessageRow = Schema.Struct({
   sequence: Schema.Number,
-  role: Schema.Literals(['user', 'assistant', 'tool']),
+  role: Schema.Literals(['user', 'assistant', 'tool', 'report']),
   text: Schema.String,
   attachments: Schema.fromJsonString(AttachmentRefs),
   toolCalls: Schema.fromJsonString(RequestedToolCalls),
   toolCallId: Schema.NullOr(Schema.String),
+  report: Schema.NullOr(Schema.fromJsonString(ReportRef)),
+});
+const RunToolCallRow = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  toolClass: Schema.NullOr(ToolClass),
+  arguments: Schema.String,
+  replyStep: Schema.Number,
+  decision: Schema.NullOr(PolicyOutcome),
+  verdict: Schema.NullOr(JudgeVerdict),
+  advanceApproval: Schema.NullOr(Schema.fromJsonString(AdvanceApproval)),
+  outcome: Schema.NullOr(ToolCallOutcome),
+  content: Schema.NullOr(Schema.String),
+  nothingToReport: Schema.Number,
+  durationMs: Schema.NullOr(Schema.Number),
 });
 const HeldContentRow = Schema.Struct({
   id: Schema.String,
@@ -480,6 +572,7 @@ const encodePolicyRule = Schema.encodeSync(Schema.fromJsonString(PolicyRuleRef))
 const encodePolicyTable = Schema.encodeSync(Schema.fromJsonString(PolicyTable));
 const encodeApprovalReason = Schema.encodeSync(Schema.fromJsonString(ApprovalReason));
 const encodeOwnerChoice = Schema.encodeSync(Schema.fromJsonString(OwnerChoiceCheck));
+const encodeAdvanceApproval = Schema.encodeSync(Schema.fromJsonString(AdvanceApproval));
 const PolicyTableIdRow = Schema.Struct({ id: Schema.String });
 const encodeInputContent = Schema.encodeSync(Schema.fromJsonString(InputContent));
 const encodeModel = Schema.encodeSync(AgentRow.fields.model);
@@ -512,6 +605,7 @@ export const makeThreadStore = Effect.gen(function* () {
   const modelCallRecords = makeModelCallRecords(sql);
   const historySearch = makeHistorySearch(sql);
   const historyPages = makeHistoryPages(sql);
+  const scheduleRecords = makeScheduleRecords(sql);
 
   const agent = (name: string) =>
     first(AgentRow, sql`SELECT name, instructions, model FROM agents WHERE name = ${name}`);
@@ -586,7 +680,7 @@ export const makeThreadStore = Effect.gen(function* () {
         sql`
           SELECT c.id, c.run_id AS runId, c.name, c.arguments, c.reply_step AS replyStep,
             c.tool_class AS toolClass, c.policy_outcome AS decision, c.judge_verdict AS verdict,
-            c.owner_choice AS ownerChoice,
+            c.owner_choice AS ownerChoice, c.advance_approval AS advanceApproval,
             c.started_step IS NOT NULL AS started, c.ended_step IS NOT NULL AS ended,
             a.id AS approvalId, a.state AS approvalState, a.requested_at AS requestedAt,
             a.answered_at AS answeredAt, a.waited_ms AS waitedMs
@@ -705,6 +799,9 @@ export const makeThreadStore = Effect.gen(function* () {
         ),
       );
       return {
+        scheduling: isScheduleCommand(command)
+          ? yield* scheduleState(command)
+          : emptyDecisionState.scheduling,
         context:
           command._tag === 'CompactThread' && Option.isSome(runRecord)
             ? yield* compactionContext(runRecord.value.threadId)
@@ -745,17 +842,69 @@ export const makeThreadStore = Effect.gen(function* () {
       };
     });
 
+  /** Loads the records a command about a Schedule is decided against. */
+  const scheduleState = (command: ScheduleCommand) =>
+    Effect.gen(function* () {
+      const executionId =
+        command._tag === 'EndExecution' ||
+        command._tag === 'DeliverReport' ||
+        command._tag === 'StartExecution'
+          ? command.executionId
+          : undefined;
+      const execution =
+        executionId === undefined
+          ? Option.none<ExecutionRecord>()
+          : yield* scheduleRecords.execution(executionId).pipe(Effect.mapError(toStoreError));
+      const scheduleId =
+        'scheduleId' in command ? command.scheduleId : Option.getOrUndefined(execution)?.scheduleId;
+      const schedule =
+        scheduleId === undefined
+          ? Option.none<ScheduleRecord>()
+          : yield* scheduleRecords.schedule(scheduleId).pipe(Effect.mapError(toStoreError));
+      const destination =
+        command._tag === 'CreateSchedule' || command._tag === 'EditSchedule'
+          ? command.definition.destination
+          : undefined;
+      const destinationThread =
+        destination === undefined ? Option.none<ThreadRecord>() : yield* thread(destination);
+      const delivering =
+        command._tag === 'DeliverReport'
+          ? Option.getOrUndefined(execution)?.destination
+          : undefined;
+      const lastMessage =
+        command._tag === 'StartExecution' && Option.isSome(schedule)
+          ? yield* rows(
+              Schema.Struct({ sequence: Schema.NullOr(Schema.Number) }),
+              sql`SELECT MAX(sequence) AS sequence FROM messages WHERE thread_id = ${schedule.value.definition.destination}`,
+            )
+          : [];
+      const runOfExecution =
+        command._tag === 'EndExecution' ? yield* inProgressRun(command.executionId) : Option.none();
+      return {
+        schedules: keyed(schedule, (record) => record.id),
+        executions: keyed(execution, (record) => record.id),
+        threads: keyed(destinationThread, (record) => record.id),
+        agents: new Set(
+          command._tag === 'CreateSchedule' && Option.isSome(yield* agent(command.agentName))
+            ? [command.agentName]
+            : [],
+        ),
+        destinationThrough: lastMessage[0]?.sequence ?? null,
+        destinationBusy:
+          delivering !== undefined && Option.isSome(yield* inProgressRun(delivering)),
+        destinationSettled:
+          delivering !== undefined && (yield* filing(delivering)).settledAt !== null,
+        executionRunInProgress: Option.isSome(runOfExecution),
+      };
+    });
+
   /** Applies one stored event to the projections. */
   const project = (stored: StoredEvent): Effect.Effect<void, SqlError> =>
     Effect.andThen(projectState(stored), historySearch.project(stored));
 
   /** Applies one stored event to the projections other than history search. */
-  const projectState = ({
-    sequence,
-    event,
-    eventId,
-    recordedAt,
-  }: StoredEvent): Effect.Effect<void, SqlError> => {
+  const projectState = (stored: StoredEvent): Effect.Effect<void, SqlError> => {
+    const { sequence, event, eventId, recordedAt } = stored;
     switch (event._tag) {
       case 'AgentSectionSaved':
         return sql`
@@ -900,7 +1049,8 @@ export const makeThreadStore = Effect.gen(function* () {
             principal = ${encodePrincipal(event.principal)}, policy_outcome = ${event.outcome},
             policy_rule = ${encodePolicyRule(event.rule)}, policy_table = ${event.tableId},
             policy_raised = ${Number(event.raisedForUnreadableRule)},
-            owner_choice = COALESCE(${event.ownerChoice === null ? null : encodeOwnerChoice(event.ownerChoice)}, owner_choice)
+            owner_choice = COALESCE(${event.ownerChoice === null ? null : encodeOwnerChoice(event.ownerChoice)}, owner_choice),
+            advance_approval = ${event.advanceApproval === null ? null : encodeAdvanceApproval(event.advanceApproval)}
           WHERE run_id = ${event.runId} AND id = ${event.toolCallId}
         `.pipe(Effect.asVoid);
       case 'JudgeVerdictRecorded':
@@ -922,7 +1072,7 @@ export const makeThreadStore = Effect.gen(function* () {
         return Effect.all([
           sql`
             UPDATE tool_calls SET ended_step = ${event.step}, outcome = ${event.outcome},
-              duration_ms = ${event.durationMs}
+              duration_ms = ${event.durationMs}, nothing_to_report = ${Number(event.nothingToReport)}
             WHERE run_id = ${event.runId} AND id = ${event.toolCallId}
           `,
           sql`
@@ -947,6 +1097,33 @@ export const makeThreadStore = Effect.gen(function* () {
             UPDATE runs SET status = 'failed', failure_reason = ${event.reason} WHERE id = ${event.runId}
           `,
           retireApprovals(event.runId),
+        );
+      case 'ScheduleCreated':
+      case 'ScheduleEdited':
+      case 'SchedulePaused':
+      case 'ScheduleResumed':
+      case 'ScheduleDeleted':
+      case 'AdvanceApprovalGranted':
+      case 'AdvanceApprovalRevoked':
+      case 'FiringsSkipped':
+      case 'ExecutionStarted':
+      case 'ExecutionEnded':
+        return scheduleRecords.project(stored);
+      case 'ReportDelivered':
+        // The report becomes an entry of its destination Thread's history.
+        return Effect.andThen(
+          scheduleRecords.project(stored),
+          sql`
+            INSERT INTO messages (sequence, thread_id, role, text, report)
+            VALUES (${sequence}, ${event.threadId}, 'report', ${event.report.text}, ${encodeReportRef(
+              {
+                scheduleId: event.scheduleId,
+                scheduleName: event.scheduleName,
+                executionId: event.executionId,
+                author: event.report.author,
+              },
+            )})
+          `,
         );
       default: {
         const _exhaustive: never = event;
@@ -1089,7 +1266,7 @@ export const makeThreadStore = Effect.gen(function* () {
   const messagesQuery = (threadId: string, from: number) =>
     rows(
       MessageRow,
-      sql`SELECT sequence, role, text, attachments, tool_calls AS toolCalls, tool_call_id AS toolCallId FROM messages WHERE thread_id = ${threadId} AND sequence >= ${from} ORDER BY sequence`,
+      sql`SELECT sequence, role, text, attachments, tool_calls AS toolCalls, tool_call_id AS toolCallId, report FROM messages WHERE thread_id = ${threadId} AND sequence >= ${from} ORDER BY sequence`,
     );
 
   const contextPointer = (threadId: string) =>
@@ -1259,6 +1436,7 @@ export const makeThreadStore = Effect.gen(function* () {
         yield* sql`DELETE FROM policy_tables`;
         yield* sql`DELETE FROM approvals`;
         yield* historySearch.clear;
+        yield* scheduleRecords.clear;
         const log = yield* events;
         yield* Effect.forEach(log, project, { discard: true });
       }),
@@ -1387,6 +1565,61 @@ export const makeThreadStore = Effect.gen(function* () {
     ),
     rebuildProjections,
     subscribe: PubSub.subscribe(committed),
+    schedule: (id) =>
+      scheduleRecords
+        .schedule(id)
+        .pipe(
+          Effect.map(Option.filter((record) => record.status !== 'deleted')),
+          Effect.mapError(toStoreError),
+        ),
+    schedules: (agentName) =>
+      scheduleRecords.schedulesOf(agentName).pipe(Effect.mapError(toStoreError)),
+    execution: (id) => scheduleRecords.execution(id).pipe(Effect.mapError(toStoreError)),
+    executions: ({ scheduleId, limit = 20, skip = 0 }) =>
+      scheduleRecords.executionsOf(scheduleId, limit, skip).pipe(Effect.mapError(toStoreError)),
+    skippedFirings: (scheduleId, limit = 20) =>
+      scheduleRecords.skippedOf(scheduleId, limit).pipe(Effect.mapError(toStoreError)),
+    activeExecutions: scheduleRecords.activeExecutions.pipe(Effect.mapError(toStoreError)),
+    pendingReports: scheduleRecords.pendingReports.pipe(Effect.mapError(toStoreError)),
+    failureReason: (runId) =>
+      Effect.map(
+        rows(
+          Schema.Struct({ reason: Schema.NullOr(Schema.String) }),
+          sql`SELECT failure_reason AS reason FROM runs WHERE id = ${runId}`,
+        ),
+        ([row]) => row?.reason ?? null,
+      ),
+    runToolCalls: (runId) =>
+      Effect.map(
+        rows(
+          RunToolCallRow,
+          sql`
+            SELECT c.id, c.name, c.tool_class AS toolClass, c.arguments, c.reply_step AS replyStep, c.policy_outcome AS decision,
+              c.judge_verdict AS verdict, c.advance_approval AS advanceApproval, c.outcome,
+              (SELECT m.text FROM messages m WHERE m.thread_id = c.thread_id AND m.role = 'tool'
+                AND m.tool_call_id = c.id ORDER BY m.sequence DESC LIMIT 1) AS content,
+              COALESCE(c.nothing_to_report, 0) AS nothingToReport, c.duration_ms AS durationMs
+            FROM tool_calls c WHERE c.run_id = ${runId} ORDER BY c.reply_step, c.position
+          `,
+        ),
+        (found) => found.map((row) => ({ ...row, nothingToReport: row.nothingToReport === 1 })),
+      ),
+    pointerAt: (threadId, through) =>
+      Effect.map(
+        rows(
+          Schema.Struct({ next: Schema.Number, summary: Schema.String }),
+          sql`
+            SELECT json_extract(payload, '$.next') AS next, json_extract(payload, '$.summary') AS summary
+            FROM events WHERE stream_id = ${`thread:${threadId}`} AND type = 'ThreadCompacted'
+              AND sequence <= ${through}
+            ORDER BY sequence DESC LIMIT 1
+          `,
+        ),
+        ([last]) =>
+          last === undefined
+            ? { from: 0, summary: null }
+            : { from: last.next, summary: last.summary },
+      ),
   });
 });
 
@@ -1410,4 +1643,22 @@ function keyed<A>(record: Option.Option<A>, key: (record: A) => string): Readonl
     onNone: () => new Map(),
     onSome: (value) => new Map([[key(value), value]]),
   });
+}
+
+const scheduleCommands: ReadonlySet<string> = new Set([
+  'CreateSchedule',
+  'EditSchedule',
+  'PauseSchedule',
+  'ResumeSchedule',
+  'DeleteSchedule',
+  'GrantAdvanceApproval',
+  'RevokeAdvanceApproval',
+  'SkipFirings',
+  'StartExecution',
+  'EndExecution',
+  'DeliverReport',
+] satisfies ReadonlyArray<ScheduleCommand['_tag']>);
+
+function isScheduleCommand(command: Command): command is ScheduleCommand {
+  return scheduleCommands.has(command._tag);
 }

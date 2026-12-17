@@ -480,6 +480,7 @@ function requested(id: string, name = 'lookup'): ToolCallRecord {
     approval: null,
     verdict: null,
     ownerChoice: null,
+    advanceApproval: null,
   };
 }
 
@@ -573,6 +574,7 @@ describe('Tool calls', () => {
         outcome: 'returned',
         content: '{"found":true}',
         durationMs: 12,
+        nothingToReport: false,
       },
     ]);
   });
@@ -621,6 +623,7 @@ describe('Tool calls', () => {
         outcome: 'cut-off',
         content: toolCallCutOff.stop,
         durationMs: null,
+        nothingToReport: false,
       },
       {
         _tag: 'ToolCallEnded',
@@ -631,6 +634,7 @@ describe('Tool calls', () => {
         outcome: 'not-run',
         content: toolCallNotRun,
         durationMs: null,
+        nothingToReport: false,
       },
       { _tag: 'RunStopped', threadId: 't1', runId: 'r1', principal: owner },
     ]);
@@ -704,6 +708,7 @@ describe('Recover Run with tool calls', () => {
         outcome: 'cut-off',
         content: toolCallCutOff.restart,
         durationMs: null,
+        nothingToReport: false,
       },
       {
         _tag: 'RunContinued',
@@ -800,6 +805,7 @@ describe('The Policy decides each tool call', () => {
         tableId: defaultPolicy.id,
         raisedForUnreadableRule: false,
         ownerChoice: null,
+        advanceApproval: null,
       },
     ]);
   });
@@ -1127,4 +1133,25 @@ describe("The Judge's verdict", () => {
     expect(rejection(withToolCalls([reviewed()]), askOwner)).toBe('ToolCallNotAsked');
     expect(rejection(withToolCalls([reviewed('run')]), askOwner)).toBe('ToolCallNotAsked');
   });
+});
+
+test('a Compaction covers a delivered report between whole Runs', () => {
+  const ended = { status: 'completed', open: 0 } as const;
+  const context = [
+    { sequence: 1, role: 'user', runId: 'r0', ...ended },
+    { sequence: 2, role: 'assistant', runId: 'r0', ...ended },
+    { sequence: 3, role: 'report', runId: null, status: null, open: 0 },
+    { sequence: 4, role: 'user', runId: 'r1', status: 'running', open: 0 },
+  ] as const;
+  const compaction = {
+    _tag: 'CompactThread',
+    runId: 'r1',
+    through: 3,
+    next: 4,
+    summary: 'The disk check reported /var at 91%.',
+    modelCallId: 'c1',
+  } as const;
+  expect(events({ ...stateWith({ run: running }), context }, compaction)).toEqual([
+    { ...compaction, _tag: 'ThreadCompacted', threadId: 't1' },
+  ]);
 });

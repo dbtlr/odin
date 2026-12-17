@@ -1,4 +1,11 @@
 import { Data, Effect, Schema } from 'effect';
+import {
+  AdvanceApproval,
+  ExecutionOutcome,
+  ExecutionScope,
+  ScheduleDefinition,
+  ScheduleReport,
+} from '../schedules/model.ts';
 
 // Odin's own event types (ADR-0002). Every stored event stays decodable for
 // good (ADR-0005): a schema here never changes in place. A change adds the
@@ -12,8 +19,18 @@ const StoredModelSelection = Schema.Struct({
   apiKeyEnv: Schema.String,
 });
 
-/** Who is behind an Input. Only the owner, in chat, exists so far. */
-export const Principal = Schema.Struct({ kind: Schema.Literal('owner') });
+/** The owner, who answers Approvals, stops Runs and renames Threads by hand. */
+export const OwnerPrincipal = Schema.Struct({ kind: Schema.Literal('owner') });
+export type OwnerPrincipal = typeof OwnerPrincipal.Type;
+
+/**
+ * Who is behind an Input, a firing or a tool call: the owner in chat, or a
+ * Schedule under its stable id (ADR-0012). A Schedule never acts as the owner.
+ */
+export const Principal = Schema.Union([
+  OwnerPrincipal,
+  Schema.Struct({ kind: Schema.Literal('schedule'), scheduleId: Schema.String }),
+]);
 export type Principal = typeof Principal.Type;
 
 /** One Attachment as an event names it: its content id, never its bytes (ADR-0008). */
@@ -24,9 +41,12 @@ const StoredAttachmentRef = Schema.Struct({
   size: Schema.Number,
 });
 
-/** What an Input carries. Only a chat message exists so far: its text and its attachments in order. */
+/**
+ * What an Input carries: its kind, its text and its attachments in order. A
+ * chat message is the owner's; a firing is a Schedule's, and has none.
+ */
 export const InputContent = Schema.Struct({
-  kind: Schema.Literal('chat'),
+  kind: Schema.Literals(['chat', 'firing']),
   text: Schema.String,
   attachments: Schema.Array(StoredAttachmentRef),
 });
@@ -125,7 +145,7 @@ const ThreadReturned = Schema.TaggedStruct('ThreadReturned', { threadId: Schema.
 
 const threadRenamedV1 = Schema.TaggedStruct('ThreadRenamed', {
   threadId: Schema.String,
-  principal: Principal,
+  principal: OwnerPrincipal,
   title: Schema.String,
 });
 
@@ -140,7 +160,7 @@ export type RenameSource = typeof RenameSource.Type;
  */
 const ThreadRenamed = Schema.TaggedStruct('ThreadRenamed', {
   threadId: Schema.String,
-  principal: Principal,
+  principal: OwnerPrincipal,
   title: Schema.String,
   source: RenameSource,
 });
@@ -164,10 +184,26 @@ export const ThreadOpened = Schema.TaggedStruct('ThreadOpened', {
 const inputReceivedV1 = Schema.TaggedStruct('InputReceived', {
   threadId: Schema.String,
   inputId: Schema.String,
-  principal: Principal,
+  principal: OwnerPrincipal,
   input: Schema.Struct({ kind: Schema.Literal('chat'), text: Schema.String }),
 });
 
+const inputReceivedV2 = Schema.TaggedStruct('InputReceived', {
+  threadId: Schema.String,
+  inputId: Schema.String,
+  principal: OwnerPrincipal,
+  input: Schema.Struct({
+    kind: Schema.Literal('chat'),
+    text: Schema.String,
+    attachments: Schema.Array(StoredAttachmentRef),
+  }),
+});
+
+/**
+ * An Input: the owner's chat message, or a Schedule firing that starts the
+ * Run of an execution in its private history, under the Schedule's Principal.
+ * Version 2 had only the owner's chat messages.
+ */
 export const InputReceived = Schema.TaggedStruct('InputReceived', {
   threadId: Schema.String,
   inputId: Schema.String,
@@ -393,7 +429,7 @@ const toolCallDecidedV1 = Schema.TaggedStruct('ToolCallDecided', {
   runId: Schema.String,
   toolCallId: Schema.String,
   toolClass: ToolClass,
-  principal: Principal,
+  principal: OwnerPrincipal,
   outcome: PolicyOutcome,
   rule: PolicyRuleRef,
   tableId: Schema.String,
@@ -408,6 +444,25 @@ const toolCallDecidedV1 = Schema.TaggedStruct('ToolCallDecided', {
  * outcome to ask. `ownerChoice` is what the tool's check of the owner's
  * choice read, or null for a tool with no check and a check that did not run.
  */
+const toolCallDecidedV2 = Schema.TaggedStruct('ToolCallDecided', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  toolCallId: Schema.String,
+  toolClass: ToolClass,
+  principal: OwnerPrincipal,
+  outcome: PolicyOutcome,
+  rule: PolicyRuleRef,
+  tableId: Schema.String,
+  raisedForUnreadableRule: Schema.Boolean,
+  ownerChoice: Schema.NullOr(OwnerChoiceCheck),
+});
+
+/**
+ * The same decision at version 3, where the Principal can be a Schedule and
+ * `advanceApproval` is the Schedule's advance approval that let the
+ * scheduler's fixed call run, or null. Version 2 was the owner's alone and
+ * used no advance approval.
+ */
 export const ToolCallDecided = Schema.TaggedStruct('ToolCallDecided', {
   threadId: Schema.String,
   runId: Schema.String,
@@ -419,6 +474,7 @@ export const ToolCallDecided = Schema.TaggedStruct('ToolCallDecided', {
   tableId: Schema.String,
   raisedForUnreadableRule: Schema.Boolean,
   ownerChoice: Schema.NullOr(OwnerChoiceCheck),
+  advanceApproval: Schema.NullOr(AdvanceApproval),
 });
 
 /** What the Judge answers about a reviewed tool call: let it run, or raise it to an ask (ADR-0003). */
@@ -460,6 +516,18 @@ export const JudgeVerdictRecorded = Schema.TaggedStruct('JudgeVerdictRecorded', 
  * runs (ADR-0009): the tool's Tool class, and the Principal of the Input
  * that started the Run.
  */
+const toolCallStartedV1 = Schema.TaggedStruct('ToolCallStarted', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  step: Schema.Number,
+  toolCallId: Schema.String,
+  name: Schema.String,
+  toolClass: ToolClass,
+  principal: OwnerPrincipal,
+  arguments: Schema.String,
+});
+
+/** Version 2 lets the Principal be a Schedule. Version 1 was the owner's alone. */
 export const ToolCallStarted = Schema.TaggedStruct('ToolCallStarted', {
   threadId: Schema.String,
   runId: Schema.String,
@@ -497,12 +565,23 @@ const toolCallEndedV1 = Schema.TaggedStruct('ToolCallEnded', {
   durationMs: Schema.NullOr(Schema.Number),
 });
 
+const toolCallEndedV2 = Schema.TaggedStruct('ToolCallEnded', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  step: Schema.Number,
+  toolCallId: Schema.String,
+  outcome: ToolCallOutcome,
+  content: Schema.String,
+  durationMs: Schema.NullOr(Schema.Number),
+});
+
 /**
  * A tool call's result, recorded as a step of its Run. `content` is what the
  * model is sent as the result: the tool's result, its error, or the sentence
  * that says why there is none. `durationMs` is how long the tool ran, or null
- * when it did not run to an end. A call ended before version 2 was never
- * refused.
+ * when it did not run to an end. `nothingToReport` is true when the tool
+ * itself said its result has nothing to report (ADR-0012). A call ended
+ * before version 2 was never refused, and none before version 3 said so.
  */
 export const ToolCallEnded = Schema.TaggedStruct('ToolCallEnded', {
   threadId: Schema.String,
@@ -512,6 +591,7 @@ export const ToolCallEnded = Schema.TaggedStruct('ToolCallEnded', {
   outcome: ToolCallOutcome,
   content: Schema.String,
   durationMs: Schema.NullOr(Schema.Number),
+  nothingToReport: Schema.Boolean,
 });
 
 /** What the owner is asked about a tool call: the request sentence and the labels of its two buttons. */
@@ -590,7 +670,7 @@ export const ApprovalAnswered = Schema.TaggedStruct('ApprovalAnswered', {
   approvalId: Schema.String,
   toolCallId: Schema.String,
   answer: ApprovalAnswer,
-  principal: Principal,
+  principal: OwnerPrincipal,
   waitedMs: Schema.Number,
 });
 
@@ -603,13 +683,96 @@ export const RunCompleted = Schema.TaggedStruct('RunCompleted', {
 export const RunStopped = Schema.TaggedStruct('RunStopped', {
   threadId: Schema.String,
   runId: Schema.String,
-  principal: Principal,
+  principal: OwnerPrincipal,
 });
 
 export const RunFailed = Schema.TaggedStruct('RunFailed', {
   threadId: Schema.String,
   runId: Schema.String,
   reason: Schema.String,
+});
+
+// Schedules (ADR-0012, docs/thread-store.md "Schedules"). A Schedule's own
+// events go to `schedule:<id>`. A delivered report goes to its destination
+// Thread's stream, where it becomes a history entry.
+
+/** A Schedule the owner or the Agent created, active or paused. `from` is when its rule starts counting. */
+export const ScheduleCreated = Schema.TaggedStruct('ScheduleCreated', {
+  scheduleId: Schema.String,
+  agentName: Schema.String,
+  definition: ScheduleDefinition,
+  active: Schema.Boolean,
+  from: Schema.String,
+});
+
+/** A Schedule's whole new definition. `from` restarts the rule's count when the rule changed. */
+export const ScheduleEdited = Schema.TaggedStruct('ScheduleEdited', {
+  scheduleId: Schema.String,
+  definition: ScheduleDefinition,
+  from: Schema.NullOr(Schema.String),
+});
+
+export const SchedulePaused = Schema.TaggedStruct('SchedulePaused', { scheduleId: Schema.String });
+
+/** A paused Schedule resumed. Firings due while it was paused never run: its rule counts from `from`. */
+export const ScheduleResumed = Schema.TaggedStruct('ScheduleResumed', {
+  scheduleId: Schema.String,
+  from: Schema.String,
+});
+
+export const ScheduleDeleted = Schema.TaggedStruct('ScheduleDeleted', {
+  scheduleId: Schema.String,
+});
+
+/** The owner's advance approval of the Schedule's fixed action, replacing any earlier one. */
+export const AdvanceApprovalGranted = Schema.TaggedStruct('AdvanceApprovalGranted', {
+  scheduleId: Schema.String,
+  approval: AdvanceApproval,
+});
+
+/** The Schedule's advance approval no longer holds: it was revoked, or the action it covered changed. */
+export const AdvanceApprovalRevoked = Schema.TaggedStruct('AdvanceApprovalRevoked', {
+  scheduleId: Schema.String,
+});
+
+/** Firings that never run, under the Schedule's rule for missed firings. Each due time is an ISO time. */
+export const FiringsSkipped = Schema.TaggedStruct('FiringsSkipped', {
+  scheduleId: Schema.String,
+  dueAts: Schema.Array(Schema.String),
+});
+
+/**
+ * The work for one firing starts, which claims the firing. `destination` is
+ * the Thread its report goes to, captured now. `snapshot` is the sequence of
+ * the destination's last message when the Schedule may read its history, and
+ * null otherwise. `scope` is the definition and approval the execution keeps.
+ * The execution's private history has the execution's id.
+ */
+export const ExecutionStarted = Schema.TaggedStruct('ExecutionStarted', {
+  scheduleId: Schema.String,
+  executionId: Schema.String,
+  dueAt: Schema.String,
+  catchUp: Schema.Boolean,
+  destination: Schema.String,
+  snapshot: Schema.NullOr(Schema.Number),
+  scope: ExecutionScope,
+});
+
+/** An execution ended, with the report it leaves for its destination, or none for a quiet success. */
+export const ExecutionEnded = Schema.TaggedStruct('ExecutionEnded', {
+  scheduleId: Schema.String,
+  executionId: Schema.String,
+  outcome: ExecutionOutcome,
+  report: Schema.NullOr(ScheduleReport),
+});
+
+/** An execution's report entered its destination Thread, once. */
+export const ReportDelivered = Schema.TaggedStruct('ReportDelivered', {
+  threadId: Schema.String,
+  scheduleId: Schema.String,
+  executionId: Schema.String,
+  scheduleName: Schema.String,
+  report: ScheduleReport,
 });
 
 /** Every event the Thread store records, at its current version. */
@@ -641,6 +804,17 @@ export const OdinEvent = Schema.Union([
   RunWaiting,
   ApprovalAnswered,
   JudgeVerdictRecorded,
+  ScheduleCreated,
+  ScheduleEdited,
+  SchedulePaused,
+  ScheduleResumed,
+  ScheduleDeleted,
+  AdvanceApprovalGranted,
+  AdvanceApprovalRevoked,
+  FiringsSkipped,
+  ExecutionStarted,
+  ExecutionEnded,
+  ReportDelivered,
 ]);
 export type OdinEvent = typeof OdinEvent.Type;
 export type OdinEventType = OdinEvent['_tag'];
@@ -658,15 +832,15 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   TopicRenamed: 1,
   ThreadRenamed: 2,
   ThreadOpened: 1,
-  InputReceived: 2,
+  InputReceived: 3,
   RunStarted: 2,
   RunContinued: 2,
   ThreadCompacted: 1,
   AssistantMessageRecorded: 3,
   PolicyTableRecorded: 1,
-  ToolCallDecided: 2,
-  ToolCallStarted: 1,
-  ToolCallEnded: 2,
+  ToolCallDecided: 3,
+  ToolCallStarted: 2,
+  ToolCallEnded: 3,
   RunCompleted: 1,
   RunStopped: 1,
   RunFailed: 1,
@@ -674,13 +848,30 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   RunWaiting: 1,
   ApprovalAnswered: 1,
   JudgeVerdictRecorded: 1,
+  ScheduleCreated: 1,
+  ScheduleEdited: 1,
+  SchedulePaused: 1,
+  ScheduleResumed: 1,
+  ScheduleDeleted: 1,
+  AdvanceApprovalGranted: 1,
+  AdvanceApprovalRevoked: 1,
+  FiringsSkipped: 1,
+  ExecutionStarted: 1,
+  ExecutionEnded: 1,
+  ReportDelivered: 1,
 };
 
 /** The stream of the Policy's tables: the Odin server has one Policy. */
 export const policyStream = 'policy';
 
-/** The stream an event belongs to: its Agent's, its Thread's, or the Policy's. */
+/**
+ * The stream an event belongs to: its Agent's, its Schedule's, its Thread's,
+ * or the Policy's. A delivered report belongs to its destination Thread.
+ */
 export function streamIdOf(event: OdinEvent): string {
+  if ('scheduleId' in event && !('threadId' in event)) {
+    return `schedule:${event.scheduleId}`;
+  }
   if ('agentId' in event) {
     return `agent:${event.agentId}`;
   }
@@ -713,6 +904,14 @@ function isOdinEventType(type: string): type is OdinEventType {
 const decodeSettledV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(threadSettledV1));
 const decodeSectionV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(sectionV1));
 const decodeInputV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(inputReceivedV1));
+const decodeInputV2 = Schema.decodeUnknownEffect(Schema.fromJsonString(inputReceivedV2));
+const decodeToolCallDecidedV2 = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(toolCallDecidedV2),
+);
+const decodeToolCallStartedV1 = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(toolCallStartedV1),
+);
+const decodeToolCallEndedV2 = Schema.decodeUnknownEffect(Schema.fromJsonString(toolCallEndedV2));
 const decodeRunStartedV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(runStartedV1));
 const decodeAssistantMessageV1 = Schema.decodeUnknownEffect(
   Schema.fromJsonString(assistantMessageV1),
@@ -773,6 +972,28 @@ export function decodeStoredEvent({
       Effect.map((event): OdinEvent => ({ ...event, input: { ...event.input, attachments: [] } })),
     );
   }
+  if (type === 'InputReceived' && version === 2) {
+    // Version 2 held the owner's chat messages alone, which read as written.
+    return decodeInputV2(payload).pipe(Effect.mapError(() => invalid));
+  }
+  if (type === 'ToolCallDecided' && version === 2) {
+    // No advance approval decided a call before version 3.
+    return decodeToolCallDecidedV2(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, advanceApproval: null })),
+    );
+  }
+  if (type === 'ToolCallStarted' && version === 1) {
+    // Version 1 was the owner's alone, which reads as written.
+    return decodeToolCallStartedV1(payload).pipe(Effect.mapError(() => invalid));
+  }
+  if (type === 'ToolCallEnded' && version === 2) {
+    // No tool said it had nothing to report before version 3.
+    return decodeToolCallEndedV2(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, nothingToReport: false })),
+    );
+  }
   if (type === 'RunStarted' && version === 1) {
     return decodeRunStartedV1(payload).pipe(
       Effect.mapError(() => invalid),
@@ -795,8 +1016,11 @@ export function decodeStoredEvent({
     );
   }
   if (type === 'ToolCallEnded' && version === 1) {
-    // Version 1 has every outcome but refused, so it reads as it was written.
-    return decodeToolCallEndedV1(payload).pipe(Effect.mapError(() => invalid));
+    // Version 1 has every outcome but refused, and no tool had nothing to report.
+    return decodeToolCallEndedV1(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, nothingToReport: false })),
+    );
   }
   if (type === 'RunContinued' && version === 1) {
     // Version 1 was recorded before a Run could wait, so a restart continued it.
@@ -824,7 +1048,7 @@ export function decodeStoredEvent({
     // No tool had a check of the owner's choices before version 2.
     return decodeToolCallDecidedV1(payload).pipe(
       Effect.mapError(() => invalid),
-      Effect.map((event): OdinEvent => ({ ...event, ownerChoice: null })),
+      Effect.map((event): OdinEvent => ({ ...event, ownerChoice: null, advanceApproval: null })),
     );
   }
   if (type === 'ApprovalRequested' && version === 1) {

@@ -234,7 +234,8 @@ export function chatViewOf(
       event._tag === 'ThreadPinSet' ||
       event._tag === 'ThreadRenamed' ||
       event._tag === 'ThreadSettled' ||
-      event._tag === 'ThreadReturned'
+      event._tag === 'ThreadReturned' ||
+      event._tag === 'ReportDelivered'
     ) {
       continue;
     }

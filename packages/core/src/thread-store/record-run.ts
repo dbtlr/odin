@@ -10,9 +10,9 @@ import { Cause, Clock, Deferred, Effect, Exit, Option, Ref, Stream } from 'effec
 import { ConfigError } from '../agent-config.ts';
 import { consultJudge, judgeCaseOf } from '../judge.ts';
 import type { Judge } from '../judge.ts';
-import { decidePolicy, defaultPolicy } from '../policy.ts';
+import { decidePolicy, defaultPolicy, policyPrincipalOf } from '../policy.ts';
 import type { PolicyDecision, PolicyInForce } from '../policy.ts';
-import { toolRegistry } from '../tools.ts';
+import { isToolOutput, toolRegistry } from '../tools.ts';
 import type { OdinTool, ToolRegistry } from '../tools.ts';
 import { toolCallCutOff } from './decider.ts';
 import type {
@@ -22,9 +22,12 @@ import type {
   RunStatus,
   ToolCallRecord,
 } from './decider.ts';
-import type { ApprovalReason, OwnerChoiceCheck, Principal } from './events.ts';
+import type { ApprovalReason, OwnerChoiceCheck, OwnerPrincipal, Principal } from './events.ts';
 import type { ModelCallEnd, ModelCallOutcome, ResponseMessage } from './model-calls.ts';
 import { StoreError, ThreadStore } from './store.ts';
+import type { OwnerMessage } from './store.ts';
+import { decideFixedCall } from '../schedules/fixed-call.ts';
+import type { AdvanceApproval } from '../schedules/model.ts';
 
 // The edge between TanStack AI's stream chunks and Odin's events (ADR-0002):
 // chunks pass through to the client unchanged, and only the pieces that
@@ -306,9 +309,9 @@ export interface RunStop {
    * store's error when the stop, or any outcome, could not be recorded.
    */
   readonly stop: (
-    principal: Principal,
+    principal: OwnerPrincipal,
   ) => Effect.Effect<RunStopResult, StoreError | CommandRejected>;
-  readonly requested: Deferred.Deferred<Principal>;
+  readonly requested: Deferred.Deferred<OwnerPrincipal>;
   readonly outcome: Deferred.Deferred<RunStatus, StoreError | CommandRejected>;
 }
 
@@ -319,7 +322,7 @@ export interface RunStopResult {
 }
 
 export const makeRunStop: Effect.Effect<RunStop> = Effect.gen(function* () {
-  const requested = yield* Deferred.make<Principal>();
+  const requested = yield* Deferred.make<OwnerPrincipal>();
   const outcome = yield* Deferred.make<RunStatus, StoreError | CommandRejected>();
   return {
     requested,
@@ -333,6 +336,20 @@ export const makeRunStop: Effect.Effect<RunStop> = Effect.gen(function* () {
       }),
   };
 });
+
+/** The scheduler's fixed call of a Schedule's execution, as `recordRun` takes it. */
+export interface FixedCall {
+  readonly id: string;
+  /** The tool the action names, or none when no tool of that name is available now. */
+  readonly tool: OdinTool | undefined;
+  readonly approval: AdvanceApproval | null;
+}
+
+/** What the Judge reads beyond the call itself. */
+export interface JudgeEvidence {
+  readonly ownerMessages: ReadonlyArray<OwnerMessage>;
+  readonly approvedAction: AdvanceApproval | null;
+}
 
 /**
  * Passes a Run's chunks through and records it in the Thread store, step by
@@ -383,6 +400,10 @@ export function recordRun({
   newApprovalId = randomUUID,
   judge = unconfiguredJudge(model),
   compaction,
+  fixedCall,
+  modelAfterTools = Effect.succeed(true),
+  contextPrefix = Effect.succeed([]),
+  judgeEvidence,
 }: {
   readonly runId: string;
   readonly threadId: string;
@@ -408,6 +429,25 @@ export function recordRun({
   /** The Judge that reviews the calls the Policy marks review. With none, each such call asks the owner. */
   readonly judge?: Judge;
   readonly compaction?: Compaction & { readonly instructions: string };
+  /**
+   * The scheduler's fixed call in a Schedule's execution (ADR-0012): its id,
+   * the tool it invokes, which the model is never offered through it, and
+   * the advance approval the call may use. No other call can use it.
+   */
+  readonly fixedCall?: FixedCall;
+  /**
+   * Whether the Run makes a Model call once its open tool calls have
+   * results. A Run that makes none completes there: a fixed action reported
+   * directly needs no model. True by default.
+   */
+  readonly modelAfterTools?: Effect.Effect<boolean, StoreError, ThreadStore>;
+  /** Messages each Model call is sent before the Thread's own, such as a Schedule's history snapshot. */
+  readonly contextPrefix?: Effect.Effect<ReadonlyArray<ModelMessage>, StoreError, ThreadStore>;
+  /**
+   * What the Judge may read beyond the call, when it is not the Thread's
+   * owner messages: a Schedule's permitted snapshot and its approved action.
+   */
+  readonly judgeEvidence?: Effect.Effect<JudgeEvidence, StoreError, ThreadStore>;
 }): Stream.Stream<StreamChunk, AIError | StoreError | CommandRejected, ThreadStore> {
   return Stream.unwrap(
     Effect.gen(function* () {
@@ -522,7 +562,7 @@ export function recordRun({
           yield* end([{ _tag: 'CompleteRun', runId }], 'completed');
         });
 
-      const stopped = (principal: Principal) =>
+      const stopped = (principal: OwnerPrincipal) =>
         Effect.gen(function* () {
           const recorded = (yield* Ref.get(recording)).call.ended ? [] : yield* replies(false);
           yield* endCall('stopped', { usage: null, finishReason: null, error: null }, [
@@ -661,7 +701,7 @@ export function recordRun({
                 record: contextRecorder,
                 stopping: Deferred.isDone(control.requested),
               })
-            : yield* threadModelMessages(threadId);
+            : [...(yield* contextPrefix), ...(yield* threadModelMessages(threadId))];
           if (typeof messages === 'string') {
             yield* fail(messages);
             return Stream.make<Array<StreamChunk>>({
@@ -731,16 +771,21 @@ export function recordRun({
           start,
           recorded,
           note,
+          expectedVersion = call.advanceApproval?.version,
         }: {
           readonly start: boolean;
           readonly recorded: OwnerChoiceCheck | null;
           readonly note?: string;
+          /** The version an advance approval binds the call to, which the tool enforces. */
+          readonly expectedVersion?: string | undefined;
         },
       ) =>
         Effect.gen(function* () {
           const approved =
             call.approval?.state.kind === 'answered' && call.approval.state.answer === 'approved';
-          const prepared = yield* Effect.exit(tool.prepare(call.arguments, recorded, approved));
+          const prepared = yield* Effect.exit(
+            tool.prepare(call.arguments, recorded, approved, expectedVersion),
+          );
           if (Exit.isFailure(prepared)) {
             return yield* endWith(
               commands,
@@ -773,11 +818,13 @@ export function recordRun({
                     outcome: 'returned',
                     // A tool that answers with text, as a Connection's does,
                     // is recorded as that text; any other result as its JSON.
-                    content:
-                      typeof result.value === 'string'
+                    content: isToolOutput(result.value)
+                      ? result.value.text
+                      : typeof result.value === 'string'
                         ? result.value
                         : (JSON.stringify(result.value) ?? 'null'),
                     durationMs,
+                    nothingToReport: isToolOutput(result.value) && result.value.nothingToReport,
                   }
                 : {
                     toolCallId: call.id,
@@ -866,11 +913,16 @@ export function recordRun({
               model: judge.model.model,
               startedAt: new Date(startedAt).toISOString(),
             });
+            const evidence =
+              judgeEvidence === undefined
+                ? { ownerMessages: yield* store.ownerMessages(threadId), approvedAction: null }
+                : yield* judgeEvidence;
             const judgeCase = judgeCaseOf({
               tool,
               argumentsText: call.arguments,
               principal,
-              ownerMessages: yield* store.ownerMessages(threadId),
+              ownerMessages: evidence.ownerMessages,
+              approvedAction: evidence.approvedAction,
             });
             const { heard, reading } = yield* consultJudge({
               judge,
@@ -998,7 +1050,11 @@ export function recordRun({
           if (state.answer === 'declined') {
             return yield* refused([], approvalAnswered.declined(state));
           }
-          const decision = decidePolicy({ table: policy.table, principal, tool });
+          const decision = decidePolicy({
+            table: policy.table,
+            principal: policyPrincipalOf(principal),
+            tool,
+          });
           if (decision.outcome === 'deny') {
             return yield* refused(
               [
@@ -1037,9 +1093,10 @@ export function recordRun({
       const endToolCall = (
         call: ToolCallRecord,
         principal: Principal,
-      ): Effect.Effect<Option.Option<ToolCallEnd>, StoreError | CommandRejected> =>
+      ): Effect.Effect<Option.Option<ToolCallEnd>, StoreError | CommandRejected, ThreadStore> =>
         Effect.gen(function* () {
-          const tool = tools.get(call.name);
+          const fixed = fixedCall !== undefined && call.id === fixedCall.id;
+          const tool = fixed ? fixedCall.tool : tools.get(call.name);
           if (tool === undefined) {
             return Option.some(
               yield* endWith([], notStarted(call, `No tool named ${call.name} is available.`)),
@@ -1071,7 +1128,21 @@ export function recordRun({
           }
           // The tool's check reads the store beside the Policy, which reads no
           // arguments, and can only raise the Policy's outcome (ADR-0003).
-          const decision = decidePolicy({ table: policy.table, principal, tool });
+          const policyDecision = decidePolicy({
+            table: policy.table,
+            principal: policyPrincipalOf(principal),
+            tool,
+          });
+          // Only the scheduler's own call can use the Schedule's advance approval.
+          const { advanceApproval, ...decision } = fixed
+            ? decideFixedCall({
+                decision: policyDecision,
+                table: policy.table,
+                tool,
+                argumentsText: call.arguments,
+                approval: fixedCall.approval,
+              })
+            : { ...policyDecision, advanceApproval: null };
           const checked = checkRecord(yield* tool.check(call.arguments), decision.outcome);
           const decided: ReadonlyArray<Command> = [
             { _tag: 'RecordPolicyTable', tableId: policy.id, table: policy.table },
@@ -1085,6 +1156,7 @@ export function recordRun({
               ...decision,
               outcome: checked?.raised === true ? 'ask' : decision.outcome,
               ownerChoice: checked,
+              advanceApproval: checked?.raised === true ? null : advanceApproval,
             },
           ];
           const action = actionFor(decision, checked);
@@ -1094,6 +1166,7 @@ export function recordRun({
                 yield* runAllowed(call, tool, principal, decided, {
                   start: true,
                   recorded: checked,
+                  expectedVersion: checked?.raised === true ? undefined : advanceApproval?.version,
                 }),
               );
             case 'refuse':
@@ -1144,7 +1217,11 @@ export function recordRun({
         Effect.gen(function* () {
           const waiting = yield* store.openToolCalls(runId);
           if (waiting.length === 0) {
-            return modelCall;
+            if (yield* modelAfterTools) {
+              return modelCall;
+            }
+            yield* end([{ _tag: 'CompleteRun', runId }], 'completed');
+            return Stream.empty;
           }
           yield* end([{ _tag: 'WaitForOwner', runId }], 'waiting');
           return Stream.make<Array<StreamChunk>>({

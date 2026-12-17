@@ -11,7 +11,7 @@ import { Effect } from 'effect';
 import { isCallableToolName } from '../tools.ts';
 import type { OdinTool } from '../tools.ts';
 import type { ConnectionConfig } from './config.ts';
-import { connectionTool } from './tools.ts';
+import { connectionMeta, connectionTool } from './tools.ts';
 import type { ConnectionCall, ConnectionContent, ListedTool } from './tools.ts';
 
 // The Agent's Connections, started and kept open across Runs
@@ -182,6 +182,32 @@ function listedSchema(tool: { readonly inputSchema?: SchemaInput }): JSONSchema 
   return convertSchemaToJsonSchema(tool.inputSchema);
 }
 
+/**
+ * The version each tool of a server says it enforces, from the `_meta` of its
+ * listing (docs/configuration.md, "Versions and reports"). A value that is
+ * not a nonempty string is no version.
+ */
+async function versionsOf(client: {
+  readonly request: Awaited<ReturnType<typeof createMCPClient>>['request'];
+}): Promise<ReadonlyMap<string, string>> {
+  const versions = new Map<string, string>();
+  let cursor: string | undefined;
+  do {
+    const page = await client.request({
+      method: 'tools/list',
+      params: cursor === undefined ? {} : { cursor },
+    });
+    for (const tool of page.tools) {
+      const version: unknown = tool._meta?.[connectionMeta.version];
+      if (typeof version === 'string' && version !== '') {
+        versions.set(tool.name, version);
+      }
+    }
+    cursor = page.nextCursor;
+  } while (cursor !== undefined);
+  return versions;
+}
+
 /** Starts a Connection's server through the MCP client of TanStack AI (ADR-0011). */
 export const connectMcp: ConnectClient = async (connection, { env, cwd, onClose }) => {
   const { transport } = connection;
@@ -198,18 +224,32 @@ export const connectMcp: ConnectClient = async (connection, { env, cwd, onClose 
     onClose,
   });
   return {
-    tools: async () =>
-      (await client.tools()).map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: listedSchema(tool),
-      })),
-    callTool: async (name, args, signal) => {
-      const result = await client.callTool(name, args, { signal });
+    tools: async () => {
+      const listed = await client.tools();
+      const versions = await versionsOf(client);
+      return listed.map((tool) => {
+        const version = versions.get(tool.metadata.mcp.serverToolName);
+        return {
+          name: tool.name,
+          description: tool.description,
+          inputSchema: listedSchema(tool),
+          ...(version !== undefined && { version }),
+        };
+      });
+    },
+    callTool: async (name, args, signal, expectedVersion) => {
+      const result = await client.callTool(name, args, {
+        signal,
+        ...(expectedVersion !== undefined && {
+          meta: { [connectionMeta.expectedVersion]: expectedVersion },
+        }),
+      });
+      const report: unknown = result._meta?.[connectionMeta.report];
       return {
         content: result.content.map(contentOf),
         structuredContent: result.structuredContent,
         isError: result.isError === true,
+        ...(typeof report === 'string' && { report }),
       };
     },
     close: () => client.close(),

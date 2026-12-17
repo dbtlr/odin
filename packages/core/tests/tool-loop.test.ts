@@ -176,6 +176,7 @@ test('the loop calls a registered tool, records it with its Tool class and Princ
       outcome: 'returned',
       content: '{"word":"Run","meaning":"One execution of the agent loop."}',
       durationMs: expect.any(Number),
+      nothingToReport: false,
     },
     {
       _tag: 'AssistantMessageRecorded',
@@ -521,6 +522,7 @@ test('a stop while a tool runs interrupts the tool and records the call as cut o
       outcome: 'cut-off',
       content: toolCallCutOff.stop,
       durationMs: null,
+      nothingToReport: false,
     },
     { _tag: 'RunStopped', threadId: 't1', runId: 'r1', principal: owner },
   ]);

@@ -143,6 +143,7 @@ test('a call the Policy denies never reaches its implementation, and the model i
       tableId: policy.id,
       raisedForUnreadableRule: false,
       ownerChoice: null,
+      advanceApproval: null,
     },
     {
       _tag: 'ToolCallEnded',
@@ -153,6 +154,7 @@ test('a call the Policy denies never reaches its implementation, and the model i
       outcome: 'refused',
       content: toolCallRefused.deny,
       durationMs: null,
+      nothingToReport: false,
     },
   ]);
   expect(

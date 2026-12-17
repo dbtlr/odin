@@ -214,7 +214,7 @@ test('a config with no policy section takes the default rows alone', async () =>
   const config = await Effect.runPromise(loadOdinConfig(path));
 
   expect(configuredPolicy(config).table).toMatchObject({ rules: [], unreadable: [] });
-  expect(configuredPolicy(config).table.defaults).toHaveLength(5);
+  expect(configuredPolicy(config).table.defaults).toHaveLength(8);
 });
 
 test('an empty store.file names the field at fault', async () => {

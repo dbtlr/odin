@@ -45,7 +45,15 @@ const expectedTurn = {
     continuedAtStep: null,
   }),
   messages: [
-    { sequence: 3, role: 'user', text: 'Hello?', attachments: [], toolCalls: [], toolCallId: null },
+    {
+      sequence: 3,
+      role: 'user',
+      text: 'Hello?',
+      attachments: [],
+      toolCalls: [],
+      toolCallId: null,
+      report: null,
+    },
     {
       sequence: 5,
       role: 'assistant',
@@ -53,6 +61,7 @@ const expectedTurn = {
       attachments: [],
       toolCalls: [],
       toolCallId: null,
+      report: null,
     },
   ],
 };
@@ -112,7 +121,15 @@ test('a rejected command in a batch records none of the batch', async () => {
     Effect.flatMap(ThreadStore, (store) => store.threadMessages('t1')),
   );
   expect(messages).toEqual([
-    { sequence: 3, role: 'user', text: 'Hello?', attachments: [], toolCalls: [], toolCallId: null },
+    {
+      sequence: 3,
+      role: 'user',
+      text: 'Hello?',
+      attachments: [],
+      toolCalls: [],
+      toolCallId: null,
+      report: null,
+    },
   ]);
 });
 
@@ -245,7 +262,15 @@ test("a Thread's messages carry the sequence number of the event that recorded e
   );
 
   expect(messages).toEqual([
-    { sequence: 3, role: 'user', text: 'Hello?', attachments: [], toolCalls: [], toolCallId: null },
+    {
+      sequence: 3,
+      role: 'user',
+      text: 'Hello?',
+      attachments: [],
+      toolCalls: [],
+      toolCallId: null,
+      report: null,
+    },
     {
       sequence: 5,
       role: 'assistant',
@@ -253,6 +278,7 @@ test("a Thread's messages carry the sequence number of the event that recorded e
       attachments: [],
       toolCalls: [],
       toolCallId: null,
+      report: null,
     },
   ]);
 });

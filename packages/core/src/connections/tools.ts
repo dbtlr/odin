@@ -1,6 +1,6 @@
 import type { SchemaInput } from '@tanstack/ai';
 import { Effect, Schema } from 'effect';
-import { ToolError, approvalArgument } from '../tools.ts';
+import { ToolError, ToolOutput, approvalArgument } from '../tools.ts';
 import type { ApprovalText, OdinTool, ToolClass } from '../tools.ts';
 
 // A Connection's tools as Odin defines them (docs/configuration.md, "The tools
@@ -16,7 +16,19 @@ export interface ListedTool {
   /** The server's JSON Schema for the arguments; none for a tool that lists none. */
   readonly inputSchema: SchemaInput | undefined;
   readonly annotations?: unknown;
+  /** The version the tool says it enforces, from its `_meta` key `odin/version`. */
+  readonly version?: string;
 }
+
+/** The `_meta` keys a Connection tool uses to speak to Odin (docs/configuration.md, "Versions and reports"). */
+export const connectionMeta = {
+  /** A listed tool's version, which it enforces when it runs. */
+  version: 'odin/version',
+  /** On a call, the version the tool must enforce before it acts. */
+  expectedVersion: 'odin/expected-version',
+  /** On a result, `nothing` when the result has nothing to report. */
+  report: 'odin/report',
+} as const;
 
 /** One part of a tool result, as MCP returns it. */
 export type ConnectionContent =
@@ -30,16 +42,22 @@ export interface ConnectionCallResult {
   readonly content?: ReadonlyArray<ConnectionContent>;
   readonly structuredContent?: unknown;
   readonly isError?: boolean;
+  /** The result's `odin/report` indication, when it has one that is text. */
+  readonly report?: string;
 }
 
 /** A call's arguments: the JSON object the model wrote. */
 export type ConnectionArguments = Schema.JsonObject;
 
-/** Calls the server's tool `name`; `signal` aborts the call. */
+/**
+ * Calls the server's tool `name`; `signal` aborts the call. `expectedVersion`
+ * goes in the request's `_meta` as the version the tool must enforce.
+ */
 export type ConnectionCall = (
   name: string,
   args: ConnectionArguments,
   signal: AbortSignal,
+  expectedVersion?: string,
 ) => Promise<ConnectionCallResult>;
 
 /** The most arguments a Connection tool's Approval names. */
@@ -145,11 +163,12 @@ export function connectionTool({
     toolClass,
     inputSchema: listed.inputSchema ?? { type: 'object', properties: {} },
     connection,
-    prepare: (argumentsText) =>
+    ...(listed.version !== undefined && { version: listed.version }),
+    prepare: (argumentsText, _recorded, _approved, expectedVersion) =>
       Effect.map(argumentsOf(name, argumentsText), (args) => ({
         approval: approvalOf(connection, listed.name, args),
         run: Effect.tryPromise({
-          try: (signal) => call(listed.name, args, signal),
+          try: (signal) => call(listed.name, args, signal, expectedVersion),
           catch: (cause) =>
             new ToolError({
               message: `The Connection ${connection} could not run ${listed.name}: ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -158,7 +177,12 @@ export function connectionTool({
           Effect.flatMap((result) =>
             result.isError === true
               ? Effect.fail(new ToolError({ message: resultText(result) }))
-              : Effect.succeed(resultText(result)),
+              : Effect.succeed(
+                  new ToolOutput({
+                    text: resultText(result),
+                    nothingToReport: result.report === 'nothing',
+                  }),
+                ),
           ),
         ),
       })),

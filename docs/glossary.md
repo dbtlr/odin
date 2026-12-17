@@ -32,7 +32,7 @@ _Avoid_: Conversation, chat, session
 A subject the owner uses to group one Agent's Threads. Each Thread belongs to one Topic or is **Unfiled**. The owner can pin a Thread to keep it handy across moves. Filing and pinning leave the Thread's Workspace and the Agent's access unchanged.
 
 **Settled**:
-The state of a Thread that has left the owner's list and stays reachable. The owner can settle a Thread by hand. An unpinned Thread settles itself when the Run that waited for the owner’s answer to an Approval completes successfully. A denial counts as an answer. A settled Thread keeps its Topic, its pin, and its history, and it returns to the list when the owner returns it or a new Input arrives.
+The state of a Thread that has left the owner's list and stays reachable. The owner can settle a Thread by hand. An unpinned Thread settles itself when the Run that waited for the owner’s answer to an Approval completes successfully. A denial counts as an answer. A settled Thread keeps its Topic, its pin, and its history, and it returns to the list when the owner returns it, a new Input arrives, or a Schedule delivers a report.
 _Avoid_: Archived, closed, done, resolved
 
 **Workspace**:
@@ -40,7 +40,7 @@ A directory on Odin's host together with the secrets, tools, and Connections tha
 _Avoid_: Project, repo, checkout
 
 **Input**:
-Anything that starts a Run in a Thread. Its kinds are a chat message, a Request, a Schedule firing, and a Trigger event. The owner's answer to an Approval continues a Run and is not an Input.
+What starts a Run. Its kinds are a chat message, a Request, a Schedule firing that starts an execution, and a Trigger event. The owner's answer to an Approval continues a Run and is not an Input.
 _Avoid_: Message, event, prompt
 
 **Attachment**:
@@ -48,15 +48,15 @@ An image or a text file that the owner sends with a chat Input. It belongs to th
 _Avoid_: Upload, file, media
 
 **Run**:
-One execution of the agent loop, started by one Input. A Run that needs the owner's answer is waiting, not ended, and it continues when the answer comes.
+Work started by one Input in a Thread or a Schedule’s private execution history. The scheduler can run a fixed action directly, without invoking the Agent. A Run that needs the owner's answer is waiting, not ended, and it continues when the answer comes.
 _Avoid_: Turn, job, task
 
 **Model call**:
-One request that Odin sends to a model, with the response to it. A Run makes one or more.
+One request that Odin sends to a model, with the response to it. A Run that calls the Agent can make several. A direct tool report needs none.
 _Avoid_: Completion, generation, LLM call
 
 **Context**:
-Exactly what one Model call was sent. For a reply, that is the Agent's instructions with its briefs and any recalled memory, the Thread’s working brief when present, the history in view, and the tools offered. For Compaction, it includes the instructions, any previous working brief and the newly covered history. For a Judge's verdict, that is the Judge's instructions, the one call it reads, the Principal, and the owner's chat messages in the Thread, with each Attachment named. For daily memory consolidation, it includes the instructions, profile and source notes.
+Exactly what one Model call was sent. For a reply, that includes the Agent’s instructions, permitted briefs, memory and history, and the tools offered. For Compaction, it includes the instructions, any previous working brief and the newly covered history. For a Judge's verdict, that is the Judge's instructions, the one call it reads, the Principal, the permitted owner chat messages with each Attachment named, and any approved action in scope for a Schedule. For daily memory consolidation, it includes the instructions, profile and source notes.
 _Avoid_: Prompt, window, payload
 
 **Compaction**:
@@ -66,7 +66,7 @@ _Avoid_: Truncation, pruning, summarization
 ### Permission
 
 **Principal**:
-Who is behind an Input, or behind an action on a Run: the owner in chat, a Caller, a Schedule, or a Trigger. The owner is the Principal who stops a Run or answers an Approval.
+Who is behind an Input, a Schedule firing or an action on a Run: the owner in chat, a Caller, a Schedule, or a Trigger. The owner is the Principal who stops a Run or answers an Approval.
 _Avoid_: User, actor, identity
 
 **Tool class**:
@@ -82,7 +82,7 @@ The model that reads a tool call the Policy marks review. It lets the call run o
 _Avoid_: Reviewer, classifier, guard
 
 **Approval**:
-The owner's decision on one tool call that the Policy or the Judge marked ask, or that the tool's own check raised to ask because it would change a choice the owner made. It waits for the owner's answer while its Run is waiting.
+The owner's decision on one call that the Policy, Judge or a tool's check raised to ask. The work waits for the owner’s answer. A call that creates or changes a Schedule can propose several grants for one decision.
 _Avoid_: Escalation, permission request, prompt
 
 ### Reach
@@ -104,8 +104,20 @@ A configured external MCP server that an Agent or a Workspace may use.
 _Avoid_: Integration, plugin, MCP (as a noun for one server)
 
 **Schedule**:
-A recurring rule that produces Inputs.
+A recurring rule that runs work under its own Principal and keeps private execution history. Its destination Thread receives reports.
 _Avoid_: Cron, job, routine
+
+**Firing**:
+One occurrence due under a Schedule’s rule. A skipped firing has no execution.
+
+**Execution**:
+The work Odin starts for one firing. It has one private Run, which can invoke a fixed action, the Agent or both. Its execution record belongs to the Schedule’s private execution history.
+
+**Report**:
+The result of an execution intended for its destination Thread. Once delivered it becomes a Thread history entry. Delivery starts no Run.
+
+**Advance approval**:
+The owner's permission for the scheduler to invoke one fixed, versioned tool call once per firing of a particular Schedule.
 
 **Trigger**:
 A subscription that turns external events into Inputs.

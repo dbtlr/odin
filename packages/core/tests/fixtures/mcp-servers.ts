@@ -23,10 +23,16 @@ export interface HttpMcpTool {
   readonly description: string;
   readonly inputSchema: JsonSchemaType;
   readonly annotations?: ToolAnnotations;
-  /** Runs when the Agent calls the tool; `signal` aborts when the client cancels. */
+  /** The version the tool lists in its `_meta`, which it says it enforces. */
+  readonly version?: string;
+  /**
+   * Runs when the Agent calls the tool; `signal` aborts when the client
+   * cancels, and `expectedVersion` is the version the request's `_meta` names.
+   */
   readonly handler: (
     args: JSONObject,
     signal: AbortSignal,
+    expectedVersion: unknown,
   ) => CallToolResult | Promise<CallToolResult>;
 }
 
@@ -50,8 +56,10 @@ function buildServer({ tools }: HttpMcpServerOptions): McpServer {
         description: tool.description,
         inputSchema: fromJsonSchema<JSONObject>(tool.inputSchema),
         annotations: tool.annotations,
+        ...(tool.version !== undefined && { _meta: { 'odin/version': tool.version } }),
       },
-      (args, ctx) => tool.handler(args, ctx.mcpReq.signal),
+      (args, ctx) =>
+        tool.handler(args, ctx.mcpReq.signal, ctx.mcpReq._meta?.['odin/expected-version']),
     );
   }
   return server;

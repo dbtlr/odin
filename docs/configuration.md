@@ -125,7 +125,7 @@ The optional top-level `policy` object holds a `rules` list. Each rule matches c
 | `workspace` | Optional. The name of a Workspace. Until Workspaces exist, a rule matches every Workspace, whatever it names here.                                                                                                       |
 | `outcome`   | Required. `allow`, `review`, `ask` or `deny`.                                                                                                                                                                            |
 
-The owner in chat is the Principal `owner`. Callers, Schedules and Triggers do not start Runs yet; rules can name them ahead of time.
+The owner in chat is the Principal `owner`. A Schedule's execution is the Principal `schedule`, named by the Schedule's stable id, which never changes when the Schedule is renamed or moved: `{ "schedule": "disk-check" }` matches that Schedule alone ([ADR-0012](decisions/0012-schedule-execution-and-delivery.md)). Callers and Triggers do not start Runs yet; rules can name them ahead of time.
 
 ### Which rule decides
 
@@ -140,9 +140,12 @@ Any rule in the file that matches a call outranks every default row. The default
 | Principal           | `read` | `reversible-scoped` | `consequential` |
 | ------------------- | ------ | ------------------- | --------------- |
 | `owner`             | allow  | allow               | review          |
+| `schedule`          | allow  | review              | ask             |
 | Any other Principal | allow  | ask                 | ask             |
 
-A file with no `policy` section uses the default rows alone.
+A file with no `policy` section uses the default rows alone. The rows are recorded as `owner-read`, `owner-reversible-scoped`, `owner-consequential`, `schedule-read`, `schedule-reversible-scoped`, `schedule-consequential`, `any-read` and `any-other`.
+
+**A Schedule's fixed action.** The owner can approve one exact call in advance for one Schedule: the tool, its complete arguments and the version the tool enforces when it runs ([Versions and reports](#versions-and-reports)). The scheduler invokes that call itself, once per firing. When the call matches the approval exactly, the approval satisfies a Schedule default row that would review or ask, so the call runs without a prompt and without the Judge. It satisfies nothing else. A rule in the file still decides: `deny` refuses the call, `ask` asks the owner, and `review` sends it to the Judge, which is shown the approved action and can still raise the call to an ask. While any rule is unreadable, the call asks unless it is a read, even when its default row already asked. A tool's own check still raises the call. A tool that lists no version, another tool, other arguments or another version get ordinary Policy, and so does every call the Agent makes, even one identical to the approved call. See [thread-store.md](thread-store.md#schedules).
 
 ### A rule the server cannot read
 
@@ -288,6 +291,20 @@ A tool is left out, with a warning that names it, when its full name is not 1 to
 **Approvals.** Odin writes a Connection tool's Approval, since the server cannot be trusted to: the request names the Connection, the tool and each argument, as in “Let mimir run create_task with title “Plan the week”, parent “ODIN-17”?”, with the buttons “Run it” and “Don’t run it”. An argument shows its name and its value, text as it is and any other value as compact JSON, and the name and the value are each cleaned, cut and isolated as every argument a model chose is ([thread-store.md](thread-store.md#waiting-for-the-owner)), so neither a name the server chose nor a value the model chose can disguise the sentence. A call shows at most six arguments, then the number of the rest, as in “and 2 more arguments”. A call with no arguments reads “with no arguments”.
 
 **Results.** The model is sent the text of the result the server returns, its text parts joined by blank lines. A result with no text part and structured content is sent as that structured content's JSON. An image, audio or embedded resource part is named in place of its contents, such as `[image: image/png]`. A result longer than 100,000 characters is cut there, with a line that says how much was left out. A result the server marks as an error is recorded as a failed call, with its text as the reason the model reads. A server that asks for the owner's input during a call gets an error, and the call usually fails with the reason the MCP client gives.
+
+### Versions and reports
+
+A Connection tool can tell Odin two things through MCP's `_meta` fields. Both are optional; a tool that says neither works as before.
+
+| Where              | Key                     | Meaning                                                                                                                                                                                                                                 |
+| ------------------ | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The tool's listing | `odin/version`          | The version of what the tool does, as non-empty text. A tool that lists one promises to enforce it: only such a tool can carry a Schedule's advance approval.                                                                           |
+| A call's request   | `odin/expected-version` | Sent only for a Schedule's fixed call under its advance approval: the version the approval names. The tool must refuse the call, before it acts, when its own version differs, and answer with an error result.                         |
+| A call's result    | `odin/report`           | `nothing` when the result has nothing to report. In a Schedule that reports findings and failures only, a successful direct report with this indication is kept private. Any other value, a missing one or an error result is reported. |
+
+Odin checks the listed version before it invokes an approved call, so a tool whose listed version changed needs a fresh approval. The tool's own check at the moment it runs covers a change between the listing and the call. A script-backed tool is the usual way to make a repeatable action exact: it checks its conditions, acts within the bounds its arguments name, and can do nothing.
+
+Schedules are not configuration. The Thread store keeps every Schedule from the moment it is created ([thread-store.md](thread-store.md#schedules)), and no field of this file defines one. A Schedule can be granted the tools of the Connections the Agent names, one tool at a time.
 
 ### Starting and failing
 

@@ -1,30 +1,58 @@
 import { use, useEffect } from 'react';
 import type { ComponentType } from 'react';
+import { Notice } from './chat/composer.tsx';
 
 // The Settings section pages, the Policy page and the Schedule pages open in
-// the Thread's region only when the owner asks for one, so they load on demand
-// and keep them, and the form components only they use, out of the chat's
-// first load.
+// the Thread's region only when the owner asks for one, so they load on
+// demand. That keeps them, and the form components only they use, out of the
+// chat's first load.
 
 /**
  * A component whose code loads on demand. Unlike React.lazy, once its code has
  * loaded it renders at once, so a page whose code was preloaded never suspends;
  * hydrating a link straight to one depends on that (see client.tsx).
+ *
+ * When the code fails to arrive, the page says so in place and the rest of the
+ * chat stays as it was. The next preload, or opening the page again, fetches it
+ * again; a render of the failure does not, so a failure never becomes a loop of
+ * requests.
  */
-function onDemand<P extends object>(load: () => Promise<ComponentType<P>>) {
+export function onDemand<P extends object>(load: () => Promise<ComponentType<P>>) {
   let loaded: ComponentType<P> | undefined;
-  let loading: Promise<ComponentType<P>> | undefined;
-  const preload = () =>
-    (loading ??= load().then(
+  // The latest fetch: it settles on the page, or on Unavailable when it failed.
+  let attempt: Promise<ComponentType<P>> | undefined;
+  let failed = false;
+  function Unavailable() {
+    // Leaving the page lets the next open fetch again.
+    useEffect(
+      () => () => {
+        attempt = undefined;
+      },
+      [],
+    );
+    return <Notice text="This page could not load. Check the connection, then open it again." />;
+  }
+  const start = () => {
+    failed = false;
+    return (attempt = load().then(
       (component) => (loaded = component),
-      (error: unknown) => {
-        // A failed fetch is tried again by the next render or preload.
-        loading = undefined;
-        throw error;
+      () => {
+        failed = true;
+        return Unavailable;
       },
     ));
+  };
+  /** Fetches the code unless it is loaded or on its way; a failed fetch is tried again. */
+  const preload = async () => {
+    const component = await (attempt !== undefined && !failed ? attempt : start());
+    // A failure nobody saw leaves nothing behind, so opening the page fetches again.
+    if (component === Unavailable) {
+      attempt = undefined;
+    }
+    return component;
+  };
   function OnDemand(props: P) {
-    const Component = loaded ?? use(preload());
+    const Component = loaded ?? use(attempt ?? start());
     // Component is one module's export, set once and never replaced, so its state is never reset.
     // oxlint-disable-next-line react/static-components
     return <Component {...props} />;

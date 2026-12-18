@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as SwDotjsRouteImport } from './routes/sw[.]js'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
+import { Route as ApiPolicyRouteImport } from './routes/api/policy'
 import { Route as ApiSchedulesRouteImport } from './routes/api/schedules'
 import { Route as ApiThreadsRouteImport } from './routes/api/threads'
 import { Route as ApiAgentAvatarRouteImport } from './routes/api/agent.avatar'
@@ -21,6 +22,7 @@ import { Route as ApiAgentSettingsRouteImport } from './routes/api/agent.setting
 import { Route as ApiAttachmentsIdRouteImport } from './routes/api/attachments.$id'
 import { Route as ApiChatApprovalRouteImport } from './routes/api/chat.approval'
 import { Route as ApiChatCancelRouteImport } from './routes/api/chat.cancel'
+import { Route as ApiPolicyVerdictsRouteImport } from './routes/api/policy.verdicts'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -40,6 +42,11 @@ const SwDotjsRoute = SwDotjsRouteImport.update({
 const ApiChatRoute = ApiChatRouteImport.update({
   id: '/api/chat',
   path: '/api/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPolicyRoute = ApiPolicyRouteImport.update({
+  id: '/api/policy',
+  path: '/api/policy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSchedulesRoute = ApiSchedulesRouteImport.update({
@@ -82,12 +89,18 @@ const ApiChatCancelRoute = ApiChatCancelRouteImport.update({
   path: '/cancel',
   getParentRoute: () => ApiChatRoute,
 } as any)
+const ApiPolicyVerdictsRoute = ApiPolicyVerdictsRouteImport.update({
+  id: '/verdicts',
+  path: '/verdicts',
+  getParentRoute: () => ApiPolicyRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/chat': typeof ChatRoute
   '/sw.js': typeof SwDotjsRoute
   '/api/chat': typeof ApiChatRouteWithChildren
+  '/api/policy': typeof ApiPolicyRouteWithChildren
   '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
@@ -96,12 +109,14 @@ export interface FileRoutesByFullPath {
   '/api/attachments/$id': typeof ApiAttachmentsIdRoute
   '/api/chat/approval': typeof ApiChatApprovalRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
+  '/api/policy/verdicts': typeof ApiPolicyVerdictsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/chat': typeof ChatRoute
   '/sw.js': typeof SwDotjsRoute
   '/api/chat': typeof ApiChatRouteWithChildren
+  '/api/policy': typeof ApiPolicyRouteWithChildren
   '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
@@ -110,6 +125,7 @@ export interface FileRoutesByTo {
   '/api/attachments/$id': typeof ApiAttachmentsIdRoute
   '/api/chat/approval': typeof ApiChatApprovalRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
+  '/api/policy/verdicts': typeof ApiPolicyVerdictsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -117,6 +133,7 @@ export interface FileRoutesById {
   '/chat': typeof ChatRoute
   '/sw.js': typeof SwDotjsRoute
   '/api/chat': typeof ApiChatRouteWithChildren
+  '/api/policy': typeof ApiPolicyRouteWithChildren
   '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
@@ -125,6 +142,7 @@ export interface FileRoutesById {
   '/api/attachments/$id': typeof ApiAttachmentsIdRoute
   '/api/chat/approval': typeof ApiChatApprovalRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
+  '/api/policy/verdicts': typeof ApiPolicyVerdictsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -133,6 +151,7 @@ export interface FileRouteTypes {
     | '/chat'
     | '/sw.js'
     | '/api/chat'
+    | '/api/policy'
     | '/api/schedules'
     | '/api/threads'
     | '/api/agent/avatar'
@@ -141,12 +160,14 @@ export interface FileRouteTypes {
     | '/api/attachments/$id'
     | '/api/chat/approval'
     | '/api/chat/cancel'
+    | '/api/policy/verdicts'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/chat'
     | '/sw.js'
     | '/api/chat'
+    | '/api/policy'
     | '/api/schedules'
     | '/api/threads'
     | '/api/agent/avatar'
@@ -155,12 +176,14 @@ export interface FileRouteTypes {
     | '/api/attachments/$id'
     | '/api/chat/approval'
     | '/api/chat/cancel'
+    | '/api/policy/verdicts'
   id:
     | '__root__'
     | '/'
     | '/chat'
     | '/sw.js'
     | '/api/chat'
+    | '/api/policy'
     | '/api/schedules'
     | '/api/threads'
     | '/api/agent/avatar'
@@ -169,6 +192,7 @@ export interface FileRouteTypes {
     | '/api/attachments/$id'
     | '/api/chat/approval'
     | '/api/chat/cancel'
+    | '/api/policy/verdicts'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -176,6 +200,7 @@ export interface RootRouteChildren {
   ChatRoute: typeof ChatRoute
   SwDotjsRoute: typeof SwDotjsRoute
   ApiChatRoute: typeof ApiChatRouteWithChildren
+  ApiPolicyRoute: typeof ApiPolicyRouteWithChildren
   ApiSchedulesRoute: typeof ApiSchedulesRoute
   ApiThreadsRoute: typeof ApiThreadsRoute
   ApiAgentAvatarRoute: typeof ApiAgentAvatarRoute
@@ -212,6 +237,13 @@ declare module '@tanstack/react-router' {
       path: '/api/chat'
       fullPath: '/api/chat'
       preLoaderRoute: typeof ApiChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/policy': {
+      id: '/api/policy'
+      path: '/api/policy'
+      fullPath: '/api/policy'
+      preLoaderRoute: typeof ApiPolicyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/schedules': {
@@ -270,6 +302,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiChatCancelRouteImport
       parentRoute: typeof ApiChatRoute
     }
+    '/api/policy/verdicts': {
+      id: '/api/policy/verdicts'
+      path: '/verdicts'
+      fullPath: '/api/policy/verdicts'
+      preLoaderRoute: typeof ApiPolicyVerdictsRouteImport
+      parentRoute: typeof ApiPolicyRoute
+    }
   }
 }
 
@@ -286,11 +325,24 @@ const ApiChatRouteChildren: ApiChatRouteChildren = {
 const ApiChatRouteWithChildren =
   ApiChatRoute._addFileChildren(ApiChatRouteChildren)
 
+interface ApiPolicyRouteChildren {
+  ApiPolicyVerdictsRoute: typeof ApiPolicyVerdictsRoute
+}
+
+const ApiPolicyRouteChildren: ApiPolicyRouteChildren = {
+  ApiPolicyVerdictsRoute: ApiPolicyVerdictsRoute,
+}
+
+const ApiPolicyRouteWithChildren = ApiPolicyRoute._addFileChildren(
+  ApiPolicyRouteChildren,
+)
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ChatRoute: ChatRoute,
   SwDotjsRoute: SwDotjsRoute,
   ApiChatRoute: ApiChatRouteWithChildren,
+  ApiPolicyRoute: ApiPolicyRouteWithChildren,
   ApiSchedulesRoute: ApiSchedulesRoute,
   ApiThreadsRoute: ApiThreadsRoute,
   ApiAgentAvatarRoute: ApiAgentAvatarRoute,

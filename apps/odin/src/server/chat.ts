@@ -31,6 +31,7 @@ import type {
   Judge,
   MemoryProvider,
   OdinConfig,
+  OdinTool,
   RunInForce,
   RunStop,
 } from '@odin/core';
@@ -149,8 +150,29 @@ const serverToolsOf = (
     for (const warning of [...gathered.warnings, ...warnings]) {
       console.error(warning);
     }
-    return toolRegistry(tools);
+    return tools;
   });
+
+/**
+ * The tools a Policy rule can name, gathered on request as a Run gathers
+ * them: Odin's own, then each Connection's that answers, with the usual
+ * warning for each one left out. Only their names, Tool classes and
+ * Connections are read, so no Thread or Run is bound to them.
+ */
+export function policyTools(
+  config: OdinConfig,
+): Effect.Effect<ReadonlyArray<OdinTool>, StoreError> {
+  return Effect.gen(function* () {
+    const store = Context.get(yield* threadStoreFor(config), ThreadStore);
+    const saved = yield* readSettings(store);
+    return yield* serverToolsOf(
+      store,
+      saved.id,
+      { threadId: '', runId: '' },
+      connectionsFor(config),
+    );
+  });
+}
 
 /** The Judge of a Run of `agent` under `config`, reached through the Agent's provider `provider`. */
 function judgeOf(config: OdinConfig, agent: AgentConfig, provider: string): Judge {
@@ -438,11 +460,13 @@ function streamRun({
   readonly connections: ConnectionPool;
 }): Effect.Effect<Response, StoreError> {
   return Effect.gen(function* () {
-    const serverTools = yield* serverToolsOf(
-      Context.get(storeContext, ThreadStore),
-      agent.name,
-      { threadId, runId },
-      connections,
+    const serverTools = toolRegistry(
+      yield* serverToolsOf(
+        Context.get(storeContext, ThreadStore),
+        agent.name,
+        { threadId, runId },
+        connections,
+      ),
     );
     const recalled = memory ? yield* memory.recall : '';
     const replyAgent = recalled

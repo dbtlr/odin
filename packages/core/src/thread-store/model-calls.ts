@@ -56,7 +56,7 @@ export interface ModelCallEnd {
 
 /** A Model call as the store holds it. A call that a restart cut off has no end. */
 export interface ModelCallRecord extends ModelCallStart {
-  /** The request's fields other than its Context, or null until the request went out. */
+  /** Request parameters extracted when recording the Context, or null if unavailable. */
   readonly parameters: Schema.Json;
   readonly endedAt: string | null;
   readonly outcome: ModelCallOutcome | null;

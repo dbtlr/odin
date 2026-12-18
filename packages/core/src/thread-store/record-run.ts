@@ -32,8 +32,8 @@ import type { AdvanceApproval } from '../schedules/model.ts';
 // The edge between TanStack AI's stream chunks and Odin's events:
 // chunks pass through to the client unchanged, and only the pieces that
 // docs/thread-store.md names are recorded. Text deltas are never
-// stored. Each Model call has a record beside the log, with the Context it
-// was sent.
+// stored. Odin records each Model call beside the log and captures its
+// Context before sending the request.
 
 const interrupted = 'The Run was interrupted before it finished.';
 /**

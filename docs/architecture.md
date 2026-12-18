@@ -20,7 +20,7 @@ Checks: [Policy changes](../packages/core/tests/policy-loop.test.ts), [waiting R
 
 A client observes a Run. Disconnecting does not stop it. A wait for the owner can outlast the server process without losing the work or forcing an answer.
 
-Keep the original history and the evidence needed to explain each action. Compaction changes what the model sees next, not what happened. A recorded Context proves what Odin sent. It grants no right to reuse that information.
+Keep the original history and the evidence needed to explain each action. Compaction changes what the model sees next, not what happened. A recorded Context shows what Odin prepared, not whether it sent the request. It grants no right to reuse that information.
 
 The event log must remain readable and sufficient to rebuild every projection without repeating an action. Recovery continues from recorded progress. It never automatically repeats a write whose outcome is unknown.
 

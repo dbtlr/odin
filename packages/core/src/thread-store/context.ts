@@ -1,12 +1,10 @@
 import { createHash } from 'node:crypto';
 import { Option, Schema } from 'effect';
 
-// A Context is exactly what one Model call was sent: the request
-// body, split into an envelope and an ordered list of parts: the messages,
-// then the tools offered. Each part is
-// stored once by its hash, and the bytes of an Attachment inside a part are
-// named by content id, so a Context never copies them. A Context is
-// a receipt: nothing reads it to build a request.
+// A Context preserves the request body prepared for one Model call.
+// The envelope and ordered parts reproduce the body without storing the
+// same part twice. Parts name Attachment bytes by content id. Nothing
+// reads a recorded Context to build a later request.
 
 /** What a part is: the Agent's instructions, one message, one tool offered, or a whole request kept as one part. */
 export type ContextPartKind = 'instructions' | 'message' | 'tool' | 'request';

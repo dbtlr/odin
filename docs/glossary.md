@@ -40,11 +40,11 @@ Work started by one Input in a Thread or a Schedule’s private execution histor
 _Avoid_: Turn, job, task
 
 **Model call**:
-One request that Odin sends to a model, with the response to it. A Run that calls the Agent can make several. A direct tool report needs none.
+One request to a model and any response Odin receives. A Run that calls the Agent can make several Model calls, while a direct tool report needs none.
 _Avoid_: Completion, generation, LLM call
 
 **Context**:
-Exactly what Odin sent to the model for one Model call.
+The exact request body Odin prepared for one Model call.
 _Avoid_: Prompt, window, payload
 
 **Compaction**:

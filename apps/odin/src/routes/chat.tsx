@@ -36,6 +36,8 @@ import { Back, Gear } from '../components/settings/glyphs.tsx';
 import { emptyPhrases, phraseFor } from '../status-phrases.ts';
 import { SectionPage } from '../components/settings/section-page.tsx';
 import { SettingsIndex } from '../components/settings/settings-index.tsx';
+import { PolicyPage } from '../components/settings/policy/policy-page.tsx';
+import { usePolicy } from '../components/settings/policy/use-policy.ts';
 import { ScheduleFrom, SchedulePage, placeSearch } from '../components/schedules/place.ts';
 import type { SchedulePlace } from '../components/schedules/place.ts';
 import { ScheduleList } from '../components/schedules/schedule-list.tsx';
@@ -53,7 +55,10 @@ import type { PageIdentity } from '../server/agent-identity.ts';
 // Theme is a browser preference and has its own editor outside the Agent sections.
 const ChatSearch = Schema.Struct({
   thread: Schema.optional(Schema.NonEmptyString),
-  settings: Schema.optional(Schema.Literals(['index', 'theme', ...sections])),
+  settings: Schema.optional(Schema.Literals(['index', 'theme', ...sections, 'policy'])),
+  // A new Policy rule a fold's link asks for: its tool, and the Schedule whose run asked (the owner's otherwise).
+  draftTool: Schema.optional(Schema.NonEmptyString),
+  draftSchedule: Schema.optional(Schema.NonEmptyString),
   settled: Schema.optional(Schema.Literal(true)),
   // Schedules (DESIGN.md, "Schedules"): the list, and the page open beside it.
   schedules: Schema.optional(Schema.Literal(true)),
@@ -109,6 +114,8 @@ function Chat() {
     settings: settingsView,
     settled: settledSearch,
     schedules: schedulesSearch,
+    draftTool,
+    draftSchedule,
     ...placeSearchParams
   } = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -123,6 +130,8 @@ function Chat() {
   }, [appearance.saved]);
   const agentSettings = useAgentSettings();
   const { settings, reload: reloadSettings } = agentSettings;
+  const policy = usePolicy();
+  const { reload: reloadPolicy } = policy;
   const loadedIdentity = Route.useLoaderData();
   const identity = settings ? pageIdentityOf(settings) : loadedIdentity;
   const inSettings = settingsView !== undefined;
@@ -132,8 +141,9 @@ function Chat() {
   useEffect(() => {
     if (inSettings) {
       reloadSettings();
+      reloadPolicy();
     }
-  }, [inSettings, reloadSettings]);
+  }, [inSettings, reloadSettings, reloadPolicy]);
   const { view, rows, topics, error, refresh, schedulesWaiting } = useThreads(selected);
   const latest = view?.transcript.at(-1);
   const active = activeState(latest);
@@ -728,6 +738,7 @@ function Chat() {
             <SettingsIndex
               theme={appearance.saved?.theme}
               state={agentSettings}
+              policy={policy}
               open={phone ? undefined : section}
               thread={selected}
             />
@@ -813,7 +824,29 @@ function Chat() {
         )}
       </aside>
       <div className="page" data-live={!!state}>
-        {section && (
+        {section === 'policy' && (
+          <PolicyPage
+            policy={policy}
+            phone={phone}
+            thread={selected}
+            name={identity?.name ?? 'the Agent'}
+            request={
+              draftTool === undefined
+                ? undefined
+                : {
+                    tool: draftTool,
+                    principal: draftSchedule === undefined ? 'owner' : { schedule: draftSchedule },
+                  }
+            }
+            onRequestOpened={() =>
+              void navigate({
+                search: { thread: selected, settings: 'policy' },
+                replace: true,
+              })
+            }
+          />
+        )}
+        {section && section !== 'policy' && (
           <SectionPage
             key={section}
             section={section}
@@ -881,6 +914,7 @@ function Chat() {
                           <Reply
                             identity={identity}
                             entry={entry}
+                            asked="owner"
                             liveText={entry === latest ? live.text : undefined}
                             pending={busy.has(key)}
                             again={

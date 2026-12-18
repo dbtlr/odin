@@ -362,6 +362,19 @@ test('a run’s Tool result is the tool’s own text, and only an approved inter
   expect(approved?.textContent).toBe('cache 82%');
 });
 
+test('an answered Approval in a run links to a new Policy rule for its tool and this Schedule', async () => {
+  serve(() => ranWith('cache 82%', { report: 'agent', approvals: ['approved'] }));
+  const { user } = await openChat({ url: '/chat?schedules=true&schedule=disk&page=run&run=x1' });
+  await user.click(await screen.findByRole('button', { name: /You approved lab_disk_usage/ }));
+  const link = await screen.findByRole('link', { name: 'Make a rule for this tool' });
+  const href = new URL(link.getAttribute('href') ?? '', 'http://odin.test');
+  expect(Object.fromEntries(href.searchParams)).toEqual({
+    settings: 'policy',
+    draftTool: 'lab_disk_usage',
+    draftSchedule: 'disk',
+  });
+});
+
 test('a follow-up Approval shows what already ran and when the Agent began waiting', async () => {
   const ran = ranWith('cache 82%', { report: 'agent' });
   const waitingSince = new Date(2027, 0, 4, 10, 5).toISOString();

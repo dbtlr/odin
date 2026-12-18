@@ -1,0 +1,370 @@
+/* The Policy page: apps/odin/DESIGN.md, "Policy". Tokens come from chat.css. */
+.policy-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.policy-page code.tool-name {
+  font-family: var(--font-mono);
+  background: none;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.policy-page h2 {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.policy-block {
+  margin-top: 34px;
+}
+.policy-fields > :first-child {
+  margin-top: 30px;
+}
+.block-hint {
+  margin-top: 4px;
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.loading-policy {
+  margin-top: 30px;
+}
+
+/* A rule the server can't read, and one the owner removed until Save. */
+.unreadable + .policy-block,
+.going + .policy-block {
+  margin-top: 30px;
+}
+.chat .unreadable-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-base);
+}
+.unreadable-head svg {
+  flex: none;
+}
+.unreadable p {
+  margin-top: 4px;
+}
+.unreadable .written {
+  display: inline-block;
+  max-width: 100%;
+  margin-top: 8px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-code);
+  font: var(--text-sm) / 1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.unreadable .unreadable-effect {
+  font-size: var(--text-sm);
+}
+.unreadable-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.going {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-ink);
+}
+.going svg {
+  flex: none;
+}
+.going span {
+  flex: 1;
+  min-width: 0;
+}
+.going .text-action {
+  flex: none;
+  min-height: 44px;
+  margin-right: -12px;
+}
+
+/* Rules: each one sentence that opens its editor in place. */
+.rules {
+  margin-top: 10px;
+}
+.chat .rule-sentence {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 0;
+  text-align: left;
+  font-size: var(--text-base);
+  line-height: 1.5;
+  color: var(--color-ink);
+}
+.rule-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.rule-sentence > .chevron {
+  flex: none;
+  margin-top: 4px;
+  color: var(--color-ink-muted);
+}
+.rule-sentence[data-open] > .chevron {
+  transform: rotate(180deg);
+}
+.rule-sentence[data-open] .sentence {
+  font-weight: 600;
+}
+.rule-marker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-ink);
+}
+.rule-marker svg {
+  flex: none;
+}
+.rule-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 6px 0 18px 20px;
+}
+.rule-editor .remove-rule {
+  align-self: flex-start;
+  min-height: 44px;
+  margin: -10px 0 0 -12px;
+}
+.rule-editor > .note {
+  margin-top: -10px;
+}
+.chat .add-rule {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: 6px 0 0 -12px;
+}
+
+/* The Tool field: an input with its own menu button, in the field's box. */
+.chat .setting .tool-box {
+  padding-inline: 14px 4px;
+}
+.chat .setting .tool-box input {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.chat .setting .tool-box input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.chat .setting .tool-box:focus-within {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 6px 5px var(--color-focus-halo);
+}
+.tool-trigger {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  color: var(--color-ink);
+}
+.tool-trigger[data-open] .chevron {
+  transform: rotate(180deg);
+}
+.menu [data-slot='combobox-item'] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.menu [data-slot='combobox-item'][data-highlighted] {
+  background: var(--color-fold);
+}
+.menu [data-slot='combobox-item'][data-selected] {
+  font-weight: 600;
+}
+.menu .menu-group {
+  padding: 8px 12px 2px;
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.tool-option {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.tool-class {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--text-sm);
+  font-weight: 400;
+  color: var(--color-ink-muted);
+}
+.tool-empty {
+  padding: 10px 12px;
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+
+/* What happens: a radio group with a line under each choice. */
+.outcomes {
+  display: flex;
+  flex-direction: column;
+}
+.outcome {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 44px;
+  padding: 9px 0;
+}
+.chat .radio {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-edge-control);
+  background: var(--color-raised);
+}
+.chat .radio[data-checked] {
+  border-color: var(--color-action);
+  background: var(--color-action);
+}
+.radio-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-on-action);
+}
+.chat .radio:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 6px 5px var(--color-focus-halo);
+}
+.chat .outcome-field .outcome-label {
+  display: block;
+  font-size: var(--text-base);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* The defaults, read-only, and the empty states. */
+.default-sentences {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  list-style: none;
+  padding: 0;
+  color: var(--color-ink-muted);
+  line-height: 1.5;
+}
+.empty-rules,
+.empty-verdicts {
+  margin-top: 10px;
+  color: var(--color-ink-muted);
+}
+
+/* Recent verdicts. */
+.verdicts {
+  margin-top: 8px;
+  list-style: none;
+  padding: 0;
+}
+.verdict {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  padding: 12px 0;
+}
+.verdict > svg {
+  margin-top: 3px;
+  color: var(--color-ink);
+}
+.verdict-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+.verdict-line .tool-name {
+  font-size: var(--text-sm);
+}
+.verdict-line strong {
+  font-weight: 600;
+}
+.verdict-reason {
+  margin-top: 2px;
+}
+.verdict-where {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  column-gap: 8px;
+  margin: -10px 0 -12px;
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.where-source {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  white-space: pre;
+}
+.chat .verdict-where .source {
+  display: block;
+  min-width: 0;
+  line-height: 44px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.where-dot {
+  flex: none;
+}
+.chat .verdict-where .make-rule {
+  flex: none;
+  justify-content: flex-start;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.verdict-time {
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+@media (width < 1024px) {
+  .chat .rule-sentence {
+    font-size: var(--text-lg);
+  }
+  .rule-editor {
+    padding-left: 16px;
+  }
+}

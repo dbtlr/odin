@@ -57,6 +57,15 @@
   color: var(--color-ink);
   font-weight: 500;
 }
+.settings-index .marker svg {
+  flex: none;
+}
+.settings-index .marker-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .settings-page {
   padding-top: 52px;
   text-align: left;
@@ -268,8 +277,10 @@
 }
 .save-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  row-gap: 8px;
   margin-top: 26px;
 }
 .save-bar .save,

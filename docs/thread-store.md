@@ -401,7 +401,7 @@ A verdict in the verdicts response names when it was recorded, the tool and its 
     {
       "at": "2026-12-18T09:15:02.000Z",
       "tool": "mimir_create_task",
-      "toolClass": "consequential",
+      "toolClass": "reversible-scoped",
       "verdict": "run",
       "reason": "The owner asked for this task in the Thread.",
       "failure": null,

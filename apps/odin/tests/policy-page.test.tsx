@@ -188,6 +188,24 @@ test('Who and Tool change the sentence, and Tool takes a Tool class or a typed n
   ).toBeTruthy();
 });
 
+test('Who lists each named Caller and Trigger the table holds', async () => {
+  serve({
+    view: policy({
+      rules: [
+        { rule: 1, principal: 'owner', tool: 'delete_thread', outcome: 'ask' },
+        { rule: 2, principal: { caller: 'ci' }, toolClass: 'consequential', outcome: 'deny' },
+        { rule: 3, principal: { trigger: 'deploy' }, toolClass: 'read', outcome: 'allow' },
+      ],
+    }),
+  });
+  const { user } = await openChat({ url: '/chat?settings=policy' });
+  await user.click(await rule(/^For you in chat, delete_thread/));
+  await user.click(await screen.findByRole('combobox', { name: 'Who' }));
+  const names = (await screen.findAllByRole('option')).map((option) => option.textContent);
+  expect(names).toContain('ci, a Caller');
+  expect(names).toContain('deploy, a Trigger');
+});
+
 test('a new rule needs an outcome to save, and removing rules drafts the change', async () => {
   serve({ view: policy() });
   const { user } = await openChat({ url: '/chat?settings=policy' });

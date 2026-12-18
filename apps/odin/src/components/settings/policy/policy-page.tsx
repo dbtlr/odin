@@ -132,18 +132,25 @@ function principalOf(key: string): RulePrincipal | undefined {
       : { schedule: name };
 }
 
-function whoChoices(current: RulePrincipal | undefined, schedules: PolicyView['schedules']) {
-  const keys = [
+// Who's menu: the fixed choices, each Schedule, and every named Principal the
+// table holds, each after its kind's "Any" choice.
+function whoChoices(entries: ReadonlyArray<DraftEntry>, schedules: PolicyView['schedules']) {
+  const held = entries.flatMap((entry) =>
+    entry.kind === 'rule' ? [whoKey(entry.value.principal)] : [],
+  );
+  const named = (kind: string) => held.filter((key) => key.startsWith(`${kind}:`));
+  const keys = new Set([
     'owner',
     'schedule',
     ...schedules.map(({ id }) => `schedule:${id}`),
+    ...named('schedule'),
     'caller',
+    ...named('caller'),
     'trigger',
+    ...named('trigger'),
     'anyone',
-  ];
-  const own = whoKey(current);
-  const all = keys.includes(own) ? keys : [...keys, own];
-  return all.map((key) => ({ value: key, label: whoLabel(principalOf(key), schedules) }));
+  ]);
+  return [...keys].map((key) => ({ value: key, label: whoLabel(principalOf(key), schedules) }));
 }
 
 // A Tool choice as the combobox's value: a Tool class or every tool, marked
@@ -263,7 +270,7 @@ function RuleEditor({
 }) {
   const { value } = entry;
   const set = (next: RuleValue) => policy.edit(entry.key, next);
-  const who = whoChoices(value.principal, view.schedules);
+  const who = whoChoices(policy.entries, view.schedules);
   return (
     <div className="rule-editor">
       <Field className="setting">

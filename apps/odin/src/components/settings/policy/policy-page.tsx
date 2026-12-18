@@ -206,7 +206,12 @@ function ToolField({
         allowCustomValue
         value={value}
         itemToLabel={toolLabel}
-        onValueChange={(next) => {
+        onValueChange={(next, details) => {
+          // Typed text names a tool only on Enter: leaving the box puts the rule's tool back.
+          if (details.reason === 'input-change' && details.event?.type !== 'keydown') {
+            details.cancel();
+            return;
+          }
           const typed = typeof next === 'string' ? next.trim() : '';
           // Clearing the text leaves the rule's tool as it was until a new one is chosen.
           if (typed !== '') {

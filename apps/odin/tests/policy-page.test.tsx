@@ -206,6 +206,21 @@ test('Who lists each named Caller and Trigger the table holds', async () => {
   expect(names).toContain('deploy, a Trigger');
 });
 
+test('leaving the Tool box without Enter or a chosen option keeps the rule’s tool', async () => {
+  serve({ view: policy() });
+  const { user } = await openChat({ url: '/chat?settings=policy' });
+  await user.click(await rule(/^For Disk check, a Schedule, consequential tools never run\.$/));
+  const tool = screen.getByRole<HTMLInputElement>('combobox', { name: 'Tool' });
+  await user.type(tool, 'x{Backspace}');
+  await user.tab();
+  await user.clear(tool);
+  await user.type(tool, 'conseq');
+  await user.tab();
+  expect(await rule(/^For Disk check, a Schedule, consequential tools never run\.$/)).toBeTruthy();
+  expect(tool.value).toBe('Consequential tools');
+  expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+});
+
 test('a new rule needs an outcome to save, and removing rules drafts the change', async () => {
   serve({ view: policy() });
   const { user } = await openChat({ url: '/chat?settings=policy' });

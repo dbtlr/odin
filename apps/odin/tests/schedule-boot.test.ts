@@ -11,7 +11,7 @@ import type { ViteDevServer } from 'vite-plus';
 import { afterAll, beforeAll, expect, test } from 'vite-plus/test';
 
 // The scheduler runs inside the Odin server from the moment its store opens,
-// with no browser attached (ADR-0012). Two Schedules whose firings fell due
+// with no browser attached. Two Schedules whose firings fell due
 // while the server was down run at boot through a real stdio Connection: one
 // reports directly, one waits for the owner's Approval over HTTP.
 

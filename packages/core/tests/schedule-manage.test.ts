@@ -1,5 +1,5 @@
 // The Schedule operations the owner's UI and the Agent's Schedule tools
-// share (ADR-0012): what a change would add to a Schedule's permissions,
+// share: what a change would add to a Schedule's permissions,
 // what the configured tools allow, and one transaction per change.
 import { Effect, Exit, Option } from 'effect';
 import { TestClock } from 'effect/testing';

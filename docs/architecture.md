@@ -1,0 +1,33 @@
+# Odin’s architecture constraints
+
+## Who runs the work
+
+Odin owns the agent loop, the Thread store, and recovery on one host. Only one server process may run against a store. A second process could mistake live work for interrupted work.
+
+A Harness may take a bounded task, never control of a Thread. Reach other machines through named tools subject to Policy. Otherwise another runtime could act outside Odin’s decisions and records.
+
+## Who may act
+
+Before a tool runs, deterministic Policy decides what the Principal behind the work may do. A model cannot grant permission. A Judge or a tool’s own check can require an Approval, never weaken a restriction.
+
+An Approval covers one call. It does not transfer the owner’s authority to the Run. When the Run continues, it keeps its original Principal. If the Policy denies the call when Odin resumes it, approval does not override the denial.
+
+Only the scheduler can use a Schedule’s advance approval, once per firing for the exact action and version approved. The Agent cannot borrow it.
+
+Checks: [Policy changes](../packages/core/tests/policy-loop.test.ts), [waiting Runs](../packages/core/tests/waiting-run.test.ts), [scheduled calls](../packages/core/tests/scheduler-approval.test.ts).
+
+## What survives
+
+A client observes a Run. Disconnecting does not stop it. A wait for the owner can outlast the server process without losing the work or forcing an answer.
+
+Keep the original history and the evidence needed to explain each action. Compaction changes what the model sees next, not what happened. A recorded Context proves what Odin sent. It grants no right to reuse that information.
+
+The event log must remain readable and sufficient to rebuild every projection without repeating an action. Recovery continues from recorded progress. It never automatically repeats a write whose outcome is unknown.
+
+Checks: [disconnects](../apps/odin/tests/chat-route.test.ts), [recorded Context](../packages/core/tests/run-records.test.ts), [recovery](../packages/core/tests/recovery.test.ts).
+
+## Where results go
+
+A Schedule owns its execution. A destination Thread receives the report. Choosing a destination grants no access to its history. A busy Thread delays delivery alone, and retrying delivery never repeats the work.
+
+Checks: [access](../packages/core/tests/scheduler-agent.test.ts), [delivery](../packages/core/tests/scheduler-direct.test.ts).

@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { Option, Schema } from 'effect';
 
-// A Context is exactly what one Model call was sent (ADR-0009): the request
+// A Context is exactly what one Model call was sent: the request
 // body, split into an envelope and an ordered list of parts: the messages,
 // then the tools offered. Each part is
 // stored once by its hash, and the bytes of an Attachment inside a part are
-// named by content id (ADR-0008), so a Context never copies them. A Context is
+// named by content id, so a Context never copies them. A Context is
 // a receipt: nothing reads it to build a request.
 
 /** What a part is: the Agent's instructions, one message, one tool offered, or a whole request kept as one part. */

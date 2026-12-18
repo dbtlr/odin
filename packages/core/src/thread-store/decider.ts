@@ -71,7 +71,7 @@ export interface InputRecord {
 
 /**
  * One Attachment as Receive Input carries it: new content with its bytes, or
- * content the store already holds, named by its content id (ADR-0008).
+ * content the store already holds, named by its content id.
  */
 export type AttachmentInput =
   | { readonly kind: 'new'; readonly ref: AttachmentRef; readonly bytes: Uint8Array }
@@ -85,7 +85,7 @@ export interface HeldContent {
 
 /**
  * Where a Run stands. `running` and `waiting` have not ended: a waiting Run
- * waits for the owner's answer to its Approvals and holds no process (ADR-0010).
+ * waits for the owner's answer to its Approvals and holds no process.
  */
 export type RunStatus = 'running' | 'waiting' | 'completed' | 'stopped' | 'failed';
 
@@ -381,7 +381,7 @@ export type Command =
       readonly step: number;
       readonly toolCallId: string;
       /**
-       * A call is cut off here only when it must not run again (ADR-0009), and
+       * A call is cut off here only when it must not run again, and
        * refused only when the Policy did not allow it.
        */
       readonly outcome: 'returned' | 'failed' | 'cut-off' | 'refused';
@@ -439,7 +439,7 @@ export const retryStoppedReason =
 /**
  * What the model is sent as the result of a tool call that started and has no
  * recorded result when its Run is cut off, by a restart, a stop or a failure.
- * Its outcome is unknown, and Odin does not run it again (ADR-0009).
+ * Its outcome is unknown, and Odin does not run it again.
  */
 export const toolCallCutOff = {
   restart:
@@ -819,7 +819,7 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (run === undefined) {
         return reject('RunNotFound', `No Run has the id ${command.runId}.`);
       }
-      // Only Stop Run ends a Run that waits for the owner (ADR-0010).
+      // Only Stop Run ends a Run that waits for the owner.
       if (run.status === 'waiting' && command._tag !== 'StopRun') {
         return reject(
           'RunWaitingForOwner',
@@ -842,7 +842,7 @@ export function decide(state: DecisionState, command: Command): Decision {
         return accept({ ...command, _tag: 'ThreadCompacted', threadId: run.threadId });
       }
       // A Run that ends early leaves no tool call without a result, so its
-      // Thread's next Context has a result for every call (ADR-0009).
+      // Thread's next Context has a result for every call.
       const closed =
         command._tag === 'StopRun'
           ? closeOpenToolCalls(run, state.toolCalls, 'stop')
@@ -891,7 +891,7 @@ export function decide(state: DecisionState, command: Command): Decision {
         return recordJudgeVerdict(call, threadId, command);
       }
       // Only the Policy's allow, the Judge's run on a call the Policy
-      // reviews, or the owner's approval lets a call start (ADR-0003), and
+      // reviews, or the owner's approval lets a call start, and
       // only a call the Policy did not allow can be refused. An approval lets
       // a call start that the Policy or the Judge asked about, and never one
       // the Policy has since denied.
@@ -1172,7 +1172,7 @@ function requestApproval(
 }
 
 /**
- * Parks a running Run on its unanswered Approvals (ADR-0010). Every other
+ * Parks a running Run on its unanswered Approvals. Every other
  * call of its last reply has a result, so the Run holds nothing but the
  * Approvals.
  */

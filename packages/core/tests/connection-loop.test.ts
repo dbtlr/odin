@@ -1,5 +1,5 @@
 // A Connection's tools through the tool loop: the Policy decides each call from
-// the Tool class the configuration gives it (ADR-0003, ODIN-25), the Judge is
+// the Tool class the configuration gives it, the Judge is
 // not sent the server's description, and an approved call whose Connection
 // is gone when the Run continues fails and keeps its decision.
 import { Effect, Option, Stream } from 'effect';

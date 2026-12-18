@@ -1,6 +1,6 @@
 import { Schema } from 'effect';
 
-// When a Schedule fires (ADR-0012). A fixed interval measures elapsed time.
+// When a Schedule fires. A fixed interval measures elapsed time.
 // A calendar rule and a five-field cron expression name local times in a time
 // zone: a local time the clock skips never fires and leaves no debt, and a
 // local time the clock repeats fires only at its first occurrence. Everything

@@ -1,5 +1,5 @@
 // The Agent's Schedule tools in owner chat, through the tool loop under the
-// default Policy (ADR-0012): a request that adds no permission takes effect
+// default Policy: a request that adds no permission takes effect
 // at once; one that adds any asks the owner once, for all of them, before
 // anything exists or changes; a proposal grants nothing by itself.
 import { Effect, Option, Stream } from 'effect';

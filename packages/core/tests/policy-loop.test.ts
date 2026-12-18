@@ -19,7 +19,7 @@ import type { ScriptedReply } from './fixtures/chat-completions.ts';
 import { judgeAnswer, standInJudge } from './fixtures/stand-in-judge.ts';
 import { recordPolicy } from './fixtures/test-tools.ts';
 
-// The tool loop asks the Policy before every tool call starts (ADR-0003), and
+// The tool loop asks the Policy before every tool call starts, and
 // records the outcome, the rule that gave it, and the table it came from.
 
 const withStore = tempStoreRunner();

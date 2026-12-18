@@ -5,7 +5,7 @@ import { approvalArgument, defineTool, ToolError } from '../tools.ts';
 import type { OdinTool } from '../tools.ts';
 import type { ExecutionRecord } from './decide.ts';
 
-// A Schedule's private execution history, read on demand (ADR-0012). The
+// A Schedule's private execution history, read on demand. The
 // owner's chat reads any Schedule of its Agent. A scheduled execution reads
 // only its own Schedule's, and only when the owner granted it. Neither ever
 // reads another Schedule's records, by execution id or otherwise.

@@ -20,7 +20,7 @@ import { savePolicy } from '../src/thread-store/policy-in-force.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
 import type { ScriptedReply } from './fixtures/chat-completions.ts';
 
-// A Run that waits for the owner (ADR-0010): a call the Policy asks about
+// A Run that waits for the owner: a call the Policy asks about
 // records an Approval, the Run parks, and the owner's answer continues it.
 
 const withStore = tempStoreRunner();

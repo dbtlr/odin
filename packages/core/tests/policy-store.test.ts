@@ -20,7 +20,7 @@ import { judgeAnswer, standInJudge } from './fixtures/stand-in-judge.ts';
 import { recordPolicy } from './fixtures/test-tools.ts';
 
 // The configuration file sets the Policy's table up once, and the Thread store
-// owns it after that (ADR-0003, docs/thread-store.md, "The Policy's records"
+// owns it after that (docs/thread-store.md, "The Policy's records"
 // and "Editing the Policy").
 
 const withStore = tempStoreRunner();

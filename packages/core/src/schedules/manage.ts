@@ -16,8 +16,8 @@ import { createSchedule } from './operations.ts';
 import type { ScheduleInput } from './operations.ts';
 
 // What managing a Schedule means beyond its stored commands, shared by the
-// owner's UI and the Agent's Schedule tools so that both decide alike
-// (ADR-0012): which tools a Schedule may be given, what a change would add
+// owner's UI and the Agent's Schedule tools so that both decide alike:
+// which tools a Schedule may be given, what a change would add
 // to its permissions, and one transaction for each change with its advance
 // approval. Only the owner grants a permission: the UI is the owner's own
 // hand, and a tool asks the owner for every permission a call would add.

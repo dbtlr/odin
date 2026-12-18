@@ -143,7 +143,7 @@ export type {
   TranscriptEntry,
 } from './thread-store/chat-view.ts';
 export type { AgentSection, PolicyTableSource } from './thread-store/events.ts';
-// A Run that waits for the owner (ADR-0010).
+// A Run that waits for the owner.
 export { answerApproval } from './thread-store/approvals.ts';
 export { runWaitingNotice } from './thread-store/record-run.ts';
 export { runInProgress, type ApprovalState } from './thread-store/decider.ts';
@@ -162,7 +162,7 @@ export type { ThreadFiling } from './thread-store/store.ts';
 export { changedWhileWaiting } from './filing-tools/index.ts';
 export type { ExchangeApproval, ReportLine, TranscriptReport } from './thread-store/chat-view.ts';
 export { capitalized, describeRule } from './schedules/describe.ts';
-// The Judge, which reviews the calls the Policy marks review (ADR-0003).
+// The Judge, which reviews the calls the Policy marks review.
 export { configuredJudge, judgeInstructions, type Judge } from './judge.ts';
 export { configuredProviders, JudgeConfig } from './agent-config.ts';
 export { configuredMemory } from './memory/config.ts';
@@ -170,7 +170,7 @@ export { markdownMemory, type MemoryProvider } from './memory/markdown.ts';
 export { consolidate, profileModel } from './memory/consolidation.ts';
 export { agentBriefs } from './memory/briefs.ts';
 export { hindsightTools } from './memory/hindsight.ts';
-// Schedules (ADR-0012): the stored model and operations the UI and the
+// Schedules: the stored model and operations the UI and the
 // Agent's tools share, the scheduler that runs executions and delivers
 // reports, and the read tool for private execution history.
 export {

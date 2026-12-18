@@ -7,8 +7,8 @@ import {
   ScheduleReport,
 } from '../schedules/model.ts';
 
-// Odin's own event types (ADR-0002). Every stored event stays decodable for
-// good (ADR-0005): a schema here never changes in place. A change adds the
+// Odin's own event types. Every stored event stays decodable for
+// good: a schema here never changes in place. A change adds the
 // next version and a step in `decodeStoredEvent` that upgrades the previous one.
 
 /** How an Agent reached its model when the event was recorded. A copy of the config shape, so a config change never changes stored events. */
@@ -25,7 +25,7 @@ export type OwnerPrincipal = typeof OwnerPrincipal.Type;
 
 /**
  * Who is behind an Input, a firing or a tool call: the owner in chat, or a
- * Schedule under its stable id (ADR-0012). A Schedule never acts as the owner.
+ * Schedule under its stable id. A Schedule never acts as the owner.
  */
 export const Principal = Schema.Union([
   OwnerPrincipal,
@@ -33,7 +33,7 @@ export const Principal = Schema.Union([
 ]);
 export type Principal = typeof Principal.Type;
 
-/** One Attachment as an event names it: its content id, never its bytes (ADR-0008). */
+/** One Attachment as an event names it: its content id, never its bytes. */
 const StoredAttachmentRef = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
@@ -212,7 +212,7 @@ export const InputReceived = Schema.TaggedStruct('InputReceived', {
 });
 
 /**
- * What was in force for a Run when it started or continued (ADR-0007): the
+ * What was in force for a Run when it started or continued: the
  * revision of each Agent section, the model selection, and the server's
  * version. A provider key's value is never part of it.
  */
@@ -252,7 +252,7 @@ const runContinuedV1 = Schema.TaggedStruct('RunContinued', {
 
 /**
  * A Run continues under its own id from `step`, its last recorded step (0
- * when it has none), with a new live output (ADR-0009, ADR-0010): after a
+ * when it has none), with a new live output: after a
  * restart cut it off, or after the owner answered every Approval it waited
  * on. Only a continuation after a restart counts toward the bound of two
  * attempts per step. A Run continued before version 2 continued after a
@@ -321,7 +321,7 @@ export const AssistantMessageRecorded = Schema.TaggedStruct('AssistantMessageRec
   toolCalls: Schema.Array(RequestedToolCall),
 });
 
-/** What the Policy gives a tool call (ADR-0003), from loosest to strictest. */
+/** What the Policy gives a tool call, from loosest to strictest. */
 export const PolicyOutcome = Schema.Literals(['allow', 'review', 'ask', 'deny']);
 export type PolicyOutcome = typeof PolicyOutcome.Type;
 
@@ -352,10 +352,10 @@ export const ToolSelector = Schema.Union([
 export type ToolSelector = typeof ToolSelector.Type;
 
 /**
- * The Policy's table as Odin read it (ADR-0003): each rule of the file it
- * could read, with its place in the file counted from 1; each it could not,
- * with what is wrong and the rule as written (`rule` is null when the whole
- * section could not be read); and the default rows that rank below them.
+ * The Policy table keeps each rule’s position in the list, counted from 1,
+ * and the default rows that rank below the rules. Unreadable rules keep the
+ * original text and the problem. A null `rule` means the whole section
+ * could not be read.
  */
 export const PolicyTable = Schema.Struct({
   rules: Schema.Array(
@@ -385,7 +385,7 @@ export const PolicyTable = Schema.Struct({
 });
 export type PolicyTable = typeof PolicyTable.Type;
 
-/** The rule that gave an outcome: a rule of the file, by its place, or a default row, by its name. */
+/** `file` identifies an explicit rule by position, even after the owner saves it in Settings. */
 export const PolicyRuleRef = Schema.Union([
   Schema.Struct({ source: Schema.Literal('file'), rule: Schema.Number }),
   Schema.Struct({ source: Schema.Literal('default'), row: Schema.String }),
@@ -444,7 +444,7 @@ const ownerChoiceCheckV1 = Schema.Union([titleCheck, topicCheck]);
  * A Schedule's check reads the proposal: `value` is the canonical JSON of the
  * Schedule's revision (null for a new one) and every permission the call
  * would leave it with, and `raised` says the call adds a permission, which
- * only the owner grants (ADR-0012).
+ * only the owner grants.
  */
 export const OwnerChoiceCheck = Schema.Union([
   titleCheck,
@@ -529,7 +529,7 @@ export const ToolCallDecided = Schema.TaggedStruct('ToolCallDecided', {
   advanceApproval: Schema.NullOr(AdvanceApproval),
 });
 
-/** What the Judge answers about a reviewed tool call: let it run, or raise it to an ask (ADR-0003). */
+/** What the Judge answers about a reviewed tool call: let it run, or raise it to an ask. */
 export const JudgeVerdict = Schema.Literals(['run', 'ask']);
 export type JudgeVerdict = typeof JudgeVerdict.Type;
 
@@ -565,7 +565,7 @@ export const JudgeVerdictRecorded = Schema.TaggedStruct('JudgeVerdictRecorded', 
 
 /**
  * A tool call about to run, recorded as a step of its Run before the tool
- * runs (ADR-0009): the tool's Tool class, and the Principal of the Input
+ * runs: the tool's Tool class, and the Principal of the Input
  * that started the Run.
  */
 const toolCallStartedV1 = Schema.TaggedStruct('ToolCallStarted', {
@@ -632,7 +632,7 @@ const toolCallEndedV2 = Schema.TaggedStruct('ToolCallEnded', {
  * model is sent as the result: the tool's result, its error, or the sentence
  * that says why there is none. `durationMs` is how long the tool ran, or null
  * when it did not run to an end. `nothingToReport` is true when the tool
- * itself said its result has nothing to report (ADR-0012). A call ended
+ * itself said its result has nothing to report. A call ended
  * before version 2 was never refused, and none before version 3 said so.
  */
 export const ToolCallEnded = Schema.TaggedStruct('ToolCallEnded', {
@@ -680,7 +680,7 @@ const ownerChoiceReasonV1 = Schema.Struct({
 /**
  * Why a tool call waits for the owner: the Policy's rule gave ask, the Judge
  * raised a reviewed call to an ask with a reason, or the tool's check raised
- * it because it would change a choice the owner made (ADR-0003).
+ * it because it would change a choice the owner made.
  */
 export const ApprovalReason = Schema.Union([policyReason, judgeReason, OwnerChoiceReason]);
 export type ApprovalReason = typeof ApprovalReason.Type;
@@ -706,7 +706,7 @@ const approvalRequestedV2 = Schema.TaggedStruct('ApprovalRequested', {
 });
 
 /**
- * An Approval the owner is asked for one tool call (ADR-0010): the text the
+ * An Approval the owner is asked for one tool call: the text the
  * tool's definition wrote from the call's real arguments, and why it asked.
  * It is not a step of the Run. Version 3 adds a Schedule's check as a reason;
  * version 2 reads as written.
@@ -764,7 +764,7 @@ export const RunFailed = Schema.TaggedStruct('RunFailed', {
   reason: Schema.String,
 });
 
-// Schedules (ADR-0012, docs/thread-store.md "Schedules"). A Schedule's own
+// Schedules (docs/thread-store.md "Schedules"). A Schedule's own
 // events go to `schedule:<id>`. A delivered report goes to its destination
 // Thread's stream, where it becomes a history entry.
 

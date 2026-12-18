@@ -25,7 +25,7 @@ import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
 import type { ScriptedReply } from './fixtures/chat-completions.ts';
 import { judgeAnswer as answer, judgeModel, standInJudge } from './fixtures/stand-in-judge.ts';
 
-// The Judge reviews a call the Policy marks review (ADR-0003): it lets the
+// The Judge reviews a call the Policy marks review: it lets the
 // call run, or raises it to an ask, and it can do nothing else.
 
 const withStore = tempStoreRunner();

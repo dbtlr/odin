@@ -15,7 +15,7 @@ import { ThreadStore, StoreError } from './store.ts';
 import type { RecordedPolicyTable } from './store.ts';
 
 // The configuration file sets the Policy's table up once, and the Thread store
-// owns it after that (ADR-0003, docs/thread-store.md, "The Policy's records").
+// owns it after that (docs/thread-store.md, "The Policy's records").
 
 /**
  * Sets up the Policy as the Odin server opens its Thread store, before it

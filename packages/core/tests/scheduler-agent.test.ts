@@ -1,5 +1,5 @@
-// A Schedule that starts the Agent, or has it interpret its fixed action
-// (ADR-0012): what the scheduled Agent's Context holds under each opt-in,
+// A Schedule that starts the Agent, or has it interpret its fixed action:
+// what the scheduled Agent's Context holds under each opt-in,
 // which tools it is offered and may call, and what reaches the destination.
 import { Effect, Option, Schema } from 'effect';
 import { expect, test } from 'vite-plus/test';

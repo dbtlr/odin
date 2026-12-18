@@ -29,11 +29,11 @@ import type { OwnerMessage } from './store.ts';
 import { decideFixedCall } from '../schedules/fixed-call.ts';
 import type { AdvanceApproval } from '../schedules/model.ts';
 
-// The edge between TanStack AI's stream chunks and Odin's events (ADR-0002):
+// The edge between TanStack AI's stream chunks and Odin's events:
 // chunks pass through to the client unchanged, and only the pieces that
-// docs/thread-store.md names are recorded (ADR-0005). Text deltas are never
+// docs/thread-store.md names are recorded. Text deltas are never
 // stored. Each Model call has a record beside the log, with the Context it
-// was sent (ADR-0009).
+// was sent.
 
 const interrupted = 'The Run was interrupted before it finished.';
 /**
@@ -50,8 +50,7 @@ const endedEarly = "The model's stream ended before the Run finished.";
 
 /**
  * Why a Run fails when TanStack AI answers a tool call itself and goes on to a
- * second model turn inside one Model call, despite the one-turn limit
- * (ADR-0011).
+ * second model turn inside one Model call, despite the one-turn limit.
  */
 export const libraryAnsweredToolCall =
   'The model library answered a tool call on its own, so Odin failed the Run instead of sending the model a result no tool produced for it.';
@@ -67,7 +66,7 @@ export function odinToolCallId(): string {
 
 /**
  * What the model is sent for a tool call the Policy denied, which never
- * reached its tool (ADR-0003).
+ * reached its tool.
  */
 export const toolCallRefused = {
   deny: 'The Policy denies this tool call, so Odin did not run it.',
@@ -88,7 +87,7 @@ export function unconfiguredJudge(model: ModelCallTarget): Judge {
 
 /**
  * The name of the `CUSTOM` chunk that ends a Run's live output when the Run
- * waits for the owner (ADR-0010). Its value names the Run and its unanswered
+ * waits for the owner. Its value names the Run and its unanswered
  * Approvals. It is not an error, and no client takes it for a finished Run.
  */
 export const runWaitingNotice = 'odin.run-waiting';
@@ -115,7 +114,7 @@ type Answered = Extract<ApprovalState, { kind: 'answered' }>;
 /**
  * What the model is told about the owner's answer to an Approval, in the
  * result of the call it was for: when the answer came, how long after the
- * ask, and what Odin did with it (ADR-0010).
+ * ask, and what Odin did with it.
  */
 export const approvalAnswered = {
   approved: ({ answeredAt, waitedMs }: Answered) =>
@@ -384,7 +383,7 @@ export interface JudgeEvidence {
 
 /**
  * Passes a Run's chunks through and records it in the Thread store, step by
- * step, from step `step` (ADR-0009). This is Odin's tool loop (ADR-0011):
+ * step, from step `step`. This is Odin's tool loop:
  * each Model call is one `chunks` stream, offered the tools without their
  * implementations, and Odin runs the tools the model called between Model
  * calls. A Model call's record is written as the call begins, and its Context
@@ -396,7 +395,7 @@ export interface JudgeEvidence {
  * from `newToolCallId`, used everywhere after; the provider's id stays only in
  * the Model call's record of the response. A reply that called no
  * tool ends the Run, and Run completed commits next. Otherwise the Policy
- * decides each tool call before it starts (ADR-0003), under the table the
+ * decides each tool call before it starts, under the table the
  * store recorded last, from the Tool class and the Principal of the Run's
  * Input, and the decision commits with the call's start, its refusal, or its
  * Approval. When the owner saved another table before that commit, the call
@@ -407,7 +406,7 @@ export interface JudgeEvidence {
  * tool only when the Judge lets a reviewed call run or the owner approves it.
  * Then the next Model call is made, unless a call still waits for the owner:
  * then the Run's chunks end on the waiting notice and the Run is recorded as
- * waiting, not failed (ADR-0010). A Run that continues starts by running the
+ * waiting, not failed. A Run that continues starts by running the
  * tool calls its last reply made that have no result.
  *
  * When `stop` stops the Run, the stream is interrupted, along with a tool that
@@ -417,7 +416,7 @@ export interface JudgeEvidence {
  * other way is recorded as failed and its call records no reply: a model
  * error, a failed stream, a stream that stops early or is interrupted, or an
  * outcome that could not be recorded. A client that disconnects does not stop
- * the stream (ADR-0006).
+ * the stream.
  */
 export function recordRun({
   runId,
@@ -461,7 +460,7 @@ export function recordRun({
   readonly judge?: Judge;
   readonly compaction?: Compaction & { readonly instructions: string };
   /**
-   * The scheduler's fixed call in a Schedule's execution (ADR-0012): its id,
+   * The scheduler's fixed call in a Schedule's execution: its id,
    * the tool it invokes, which the model is never offered through it, and
    * the advance approval the call may use. No other call can use it.
    */
@@ -670,8 +669,8 @@ export function recordRun({
 
       /**
        * Records one chunk of a Model call and answers the chunks to pass on,
-       * and whether the call ends there. Only Odin answers tool calls
-       * (ADR-0011), and each Model call is one chat() limited to one model
+       * and whether the call ends there. Only Odin answers tool calls,
+       * and each Model call is one chat() limited to one model
        * turn (run.ts). So:
        * - A tool result never comes from Odin's Model call. It is the
        *   library's own answer to a call: its error for a tool it was not
@@ -797,7 +796,7 @@ export function recordRun({
           return ended;
         });
 
-      /** The Policy table in force now: the last one the store recorded (ADR-0003). */
+      /** The Policy table in force now: the last one the store recorded. */
       const tableInForce: Effect.Effect<PolicyInForce, StoreError> = Effect.flatMap(
         store.policyTable,
         Option.match({
@@ -821,7 +820,7 @@ export function recordRun({
         Effect.gen(function* () {
           const policy = yield* tableInForce;
           // The tool's check reads the store beside the Policy, which reads no
-          // arguments, and can only raise the Policy's outcome (ADR-0003).
+          // arguments, and can only raise the Policy's outcome.
           const policyDecision = decidePolicy({
             table: policy.table,
             principal: policyPrincipalOf(principal),
@@ -969,7 +968,7 @@ export function recordRun({
         });
 
       /**
-       * Asks the owner before a call runs (ADR-0010): records `commands`, then
+       * Asks the owner before a call runs: records `commands`, then
        * the Approval with the text the tool writes from the call's arguments
        * and `why` it asks, in one transaction. The call then waits for the
        * answer, and the Run waits once every other call has its result. The
@@ -1006,7 +1005,7 @@ export function recordRun({
         });
 
       /**
-       * Has the Judge review a call the Policy decided review (ADR-0003). The
+       * Has the Judge review a call the Policy decided review. The
        * Judge's Model call is recorded like any other, with the purpose
        * `judge`, its own Context and the step of the reply that made the
        * call; it is no step of the Run, and its request and answer never
@@ -1357,7 +1356,7 @@ export function recordRun({
         );
 
       // Parks the Run when calls of its last reply still wait for the owner,
-      // once every other call has its result (ADR-0010), and tells its
+      // once every other call has its result, and tells its
       // followers which Approvals it waits on. The Run has not ended, so its
       // stream ends with a notice that is no error and no finish.
       const waitOrCall = Stream.unwrap(

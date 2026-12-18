@@ -14,7 +14,7 @@ Today, you can bring both reports into one Thread and ask what to fix first. The
 
 Each Thread has its own history. You choose which files and messages the Agent sees together.
 
-- **Follow up on a file.** Attach a log or a screenshot. Ask “What failed first?” Come back tomorrow and ask “Which line tells you that?” Odin stores the files and sends them to your model provider with each follow-up in that Thread.
+- **Follow up on a file.** Attach a log or a screenshot. Ask “What failed first?” Come back tomorrow and ask “Which line tells you that?” The Agent can [reopen the original file](docs/thread-store.md#reading-an-attachment-again) in that Thread.
 - **Organize your Threads.** Group Threads by Topic and pin the ones you return to. If a reply stops or fails, the Thread moves to **Needs you**. Choose **Send again** to send another copy of your message.
 - **Change models mid-Thread.** The next reply uses the new model and the same history. You can also edit the Agent’s name, avatar, instructions, and status phrases in **Settings**.
 
@@ -48,7 +48,7 @@ The [planned workflow](https://dbtlr.com/projects/odin/) brings the reports to O
 - **When a coding agent asks to deploy**, its Request opens a Thread. Odin explains the delay and brings the proposed fix to your phone for Approval.
 - **When the runner recovers**, a recovery alert prompts Odin to follow up with both agents.
 
-A [Policy](docs/decisions/0003-policy-decides-permissions.md) will decide what can proceed, what needs your Approval, and what’s off limits. The model will be able to ask for help, but it won’t be able to grant itself access.
+The [Policy](docs/configuration.md#the-policy) already decides what can proceed, what needs your Approval, and what’s off limits. The model cannot grant itself access.
 
 ## Run Odin locally
 
@@ -93,9 +93,9 @@ If Odin shows its offline page, reconnect and tap **Retry**. The app never queue
 
 Odin runs its own agent loop and keeps a [Thread store](docs/thread-store.md) in SQLite. The server owns each Run, so closing a tab leaves it running. **Stop** keeps the reply so far. If the server itself restarts mid-reply, Odin discards the partial reply and continues the Run once from its last recorded step.
 
-The [design for working with coding agents](docs/decisions/0001-odin-owns-the-agent-loop.md) goes both ways. A coding session could send Odin a Request, or Odin could delegate a specific coding task to Claude Code or Codex. Either way, Odin would keep the Thread and its history.
+A coding session could send Odin a Request, or Odin could delegate a specific coding task to Claude Code or Codex. Either way, Odin would keep the Thread and its history.
 
-The [glossary](docs/glossary.md) defines the terms. The [architecture decisions](docs/decisions/README.md) explain the boundaries.
+The [principles](docs/principles.md) explain what matters when choosing between designs. The [architecture constraints](docs/architecture.md) describe the boundaries, and the [glossary](docs/glossary.md) defines the terms.
 
 ## Development
 

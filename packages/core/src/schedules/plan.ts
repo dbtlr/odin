@@ -2,8 +2,8 @@ import type { MissedFirings } from './model.ts';
 import { firingsBetween } from './rules.ts';
 import type { ScheduleRule } from './rules.ts';
 
-// Which due firings of one Schedule start now and which are skipped
-// (ADR-0012). A firing is missed when the server was down at its due time or
+// Which due firings of one Schedule start now and which are skipped.
+// A firing is missed when the server was down at its due time or
 // the Schedule was at its limit of active executions. The latest due firing
 // is on time while it is no older than `onTimeMs`; every earlier one is
 // missed. A busy destination Thread never makes a firing missed.

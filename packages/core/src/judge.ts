@@ -15,7 +15,7 @@ import type { OdinTool } from './tools.ts';
 import { canonicalJson } from './schedules/model.ts';
 import type { AdvanceApproval } from './schedules/model.ts';
 
-// The Judge (ADR-0003, docs/thread-store.md "The Judge"): one small Model call
+// The Judge (docs/thread-store.md "The Judge"): one small Model call
 // on a tool call the Policy marks review. It answers run or ask, and nothing
 // it answers can do more than raise the call to an ask.
 
@@ -85,8 +85,7 @@ export interface JudgeCase {
 /**
  * The description the Judge is sent for `tool`: Odin's own text for a tool
  * Odin defines, and none for a tool from a Connection, because its server
- * wrote the description and the Judge reads no text from outside Odin
- * (ADR-0003).
+ * wrote the description and cannot supply instructions to the Judge.
  */
 function descriptionForJudge(tool: OdinTool): string | null {
   return tool.connection === undefined ? tool.description : null;

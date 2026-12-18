@@ -20,7 +20,7 @@ import type { Effect } from 'effect';
  * Thread `threadId` of the Agent `agentName`: they read and file that Agent's
  * Threads and nothing else, read the private execution history of its
  * Schedules, and manage its Schedules, which the owner's chat may do on
- * demand (ADR-0012). `catalog` is the Connection tools a Schedule may be
+ * demand. `catalog` is the Connection tools a Schedule may be
  * granted or approved to call. A scheduled execution never gets these.
  */
 export function odinTools({

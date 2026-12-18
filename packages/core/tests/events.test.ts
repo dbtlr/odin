@@ -9,7 +9,7 @@ const policyTableJson = String.raw`{"rules":[{"rule":1,"principal":{"match":"nam
 
 // One stored sample of every event type and version the store has written.
 // These rows are literal: they stand for data already in someone's log, so a
-// schema change that stops decoding one of them breaks the log (ADR-0005).
+// schema change that stops decoding one of them breaks the log.
 const storedSamples: ReadonlyArray<{
   readonly type: string;
   readonly version: number;

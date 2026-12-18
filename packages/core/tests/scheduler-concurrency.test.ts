@@ -1,4 +1,4 @@
-// Firings over time (ADR-0012): the missed-firing rules after downtime and at
+// Firings over time: the missed-firing rules after downtime and at
 // the limit of active executions, executions that overlap and finish out of
 // order, and what a restart keeps: no firing twice, a waiting execution still
 // counts, a recorded result is reused and a write cut off is never retried.

@@ -7,7 +7,7 @@ import type { ScheduleRecord } from './decide.ts';
 import type { AdvanceApproval, ScheduleDefinition } from './model.ts';
 
 // The operations on a Schedule that the owner's UI and the Agent's Schedule
-// tools share (ADR-0012). Each is one Thread store transaction; a refused
+// tools share. Each is one Thread store transaction; a refused
 // one changes nothing and fails with the sentence that says why.
 
 /** Where a new Schedule reports: a Thread of its own, opened now, or an existing Thread. */

@@ -14,7 +14,7 @@ import { loadConfig } from './config.ts';
 import { readSettings, runtimeAgent } from './settings-store.ts';
 import type { SavedSettings } from './settings-store.ts';
 
-// The scheduler in the Odin server (ADR-0012): it starts with the Thread
+// The scheduler in the Odin server: it starts with the Thread
 // store, with no client attached, and keeps running for the life of the
 // process. It claims due firings, runs each execution in its Schedule's
 // private history, and delivers reports to Threads as they become free.

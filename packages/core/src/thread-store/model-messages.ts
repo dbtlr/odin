@@ -22,7 +22,7 @@ function attributeValue(value: string): string {
 }
 
 /**
- * A delivered report as the model reads it (ADR-0012): quoted, with the
+ * A delivered report as the model reads it: quoted, with the
  * Schedule that sent it and who wrote it, never as the owner's words. Its own
  * `<` characters are replaced so it cannot close the quotation.
  */
@@ -223,7 +223,7 @@ export function replyContext(threadId: string) {
   });
 }
 
-/** The Thread's working brief and messages from its context pointer on (ADR-0009). */
+/** The Thread's working brief and messages from its context pointer on. */
 export function threadModelMessages(
   threadId: string,
 ): Effect.Effect<Array<ModelMessage>, StoreError, ThreadStore> {
@@ -232,7 +232,7 @@ export function threadModelMessages(
 
 /**
  * A Thread's history as it stood at message `through`, for a Schedule that
- * may read it (ADR-0012): the working brief and messages of the Thread then,
+ * may read it: the working brief and messages of the Thread then,
  * with small text files inline and other Attachments by reference. Omit
  * calls without a result by then and results whose call is not shown.
  * Nothing recorded after `through` enters it.

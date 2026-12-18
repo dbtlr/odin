@@ -8,10 +8,8 @@ import type { StoreError } from './thread-store/store.ts';
 
 // The tools an Agent can call (docs/glossary.md, Tool class). A tool is
 // defined once: a name, a description, an input schema, a Tool class, an
-// implementation, and the text of its Approval. Nothing in a definition
-// depends on the agent loop, so the same tool can later be served from Odin's
-// MCP server (ADR-0001), where a name, a description, a JSON Schema and a call
-// that returns JSON are what a tool is.
+// implementation, and the text of its Approval. Keeping the definition
+// independent of the agent loop lets other callers use the same tool.
 
 export type { ToolClass } from './thread-store/events.ts';
 
@@ -68,7 +66,7 @@ export function approvalArgument(text: string, max = maxApprovalArgumentCharacte
 
 /**
  * A tool's result as text, with whether the tool itself said the result has
- * nothing to report (ADR-0012). The text is what the model is sent.
+ * nothing to report. The text is what the model is sent.
  */
 export class ToolOutput extends Data.TaggedClass('ToolOutput')<{
   readonly text: string;
@@ -95,13 +93,13 @@ export interface OdinTool {
   /**
    * The name of the Connection whose server lists the tool, for a tool from a
    * Connection; absent for a tool Odin defines. The server wrote such a tool's
-   * description, so the Judge is not sent it (ADR-0003).
+   * description, so the Judge is not sent it.
    */
   readonly connection?: string;
   /**
    * The version the tool enforces when it runs: given the version a call
    * expects, it refuses a mismatch before acting. None for a tool that
-   * enforces none, which can never carry an advance approval (ADR-0012).
+   * enforces none, which can never carry an advance approval.
    */
   readonly version?: string;
   /** A name for people, such as “Check disk usage”, that a Connection's server gave the tool. */
@@ -122,7 +120,7 @@ export interface OdinTool {
     expectedVersion?: string,
   ) => Effect.Effect<PreparedCall, ToolError>;
   /**
-   * The tool's check of the owner's choice (ADR-0003), run when the call is
+   * The tool's check of the owner's choice, run when the call is
    * decided: what it reads in the store, with `raised` true when the call
    * would change a choice the owner made. Null for a tool with no check,
    * arguments that do not fit, or a check that cannot read what it needs.
@@ -223,7 +221,7 @@ export function toolRegistry(tools: ReadonlyArray<OdinTool>): ToolRegistry {
 /**
  * The registry's tools as TanStack AI tool definitions, with no
  * implementation: the model is offered them, and Odin runs each call itself
- * between model calls (ADR-0011).
+ * between model calls.
  */
 export function offeredTools(registry: ToolRegistry) {
   return registry.tools.map((tool) =>

@@ -61,7 +61,7 @@ export interface ExchangeApproval {
   /** For a call that creates or changes a Schedule: the whole scope it would leave, and what it adds. */
   readonly proposal?: ScheduleProposal;
 }
-/** A report a Schedule delivered to a Thread, as its row names it (ADR-0012). */
+/** A report a Schedule delivered to a Thread, as its row names it. */
 export interface ReportLine {
   readonly scheduleId: string;
   readonly scheduleName: string;

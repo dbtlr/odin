@@ -15,11 +15,10 @@ import type {
   ToolSelector,
 } from './thread-store/events.ts';
 
-// The Policy (ADR-0003, docs/glossary.md): a deterministic function of the
-// Principal, the tool and its Tool class, and the Workspace. It never reads a
-// request, a tool call's arguments, or a reply, so nothing the model that runs
-// the Thread writes can change an outcome. The configuration file's policy
-// section sets up the first table, and the Thread store keeps every table the
+// The Policy is a deterministic function of the Principal, the tool,
+// and its Tool class. It never reads a request, the call's arguments, or a
+// reply, so nothing the model writes can lower an outcome. The configuration
+// file sets up the first table. The Thread store keeps every table the
 // owner saves after that (docs/configuration.md, "The Policy").
 
 export type { PolicyOutcome, PolicyRuleRef, PolicyTable } from './thread-store/events.ts';
@@ -82,7 +81,7 @@ export const defaultRows: PolicyTable['defaults'] = [
     tool: ofClass('consequential'),
     outcome: 'review',
   },
-  // A Schedule acts with nobody present and never as the owner (ADR-0012).
+  // A Schedule acts with nobody present and never as the owner.
   { row: 'schedule-read', principal: schedule, tool: ofClass('read'), outcome: 'allow' },
   {
     row: 'schedule-reversible-scoped',
@@ -390,7 +389,7 @@ function winner(matching: ReadonlyArray<Candidate>): Candidate | undefined {
 }
 
 /**
- * Decides a tool call (ADR-0003). The rules of the file that match it rank
+ * Decides a tool call. Matching rules in the saved table rank
  * first; the default rows decide only when none does. While the table holds
  * an unreadable rule, an allow or a review for a call other than a read
  * becomes ask. The Workspace column matches any Workspace until Workspaces

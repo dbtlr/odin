@@ -404,4 +404,38 @@ export const threadStoreMigrations = Migrator.fromRecord({
       }
     }
   }),
+
+  // The Policy page lists the latest Judge verdicts (docs/thread-store.md,
+  // "Editing the Policy"). A tool call's row holds when its verdict was
+  // recorded and the event's sequence, filled from the log as a rebuild
+  // fills them. A column that is already there is kept, so running the
+  // migration again gives the same rows.
+  '0018_judge_verdict_times': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const added = [
+      ['judge_sequence', sql`INTEGER`],
+      ['judge_recorded_at', sql`TEXT`],
+    ] as const;
+    for (const [column, type] of added) {
+      const present =
+        yield* sql`SELECT name FROM pragma_table_info('tool_calls') WHERE name = ${column}`;
+      if (present.length === 0) {
+        yield* sql`ALTER TABLE tool_calls ADD COLUMN ${sql(column)} ${type}`;
+      }
+    }
+    const verdict = (column: 'sequence' | 'recorded_at') => sql`(
+      SELECT e.${sql(column)} FROM events e
+      WHERE e.type = 'JudgeVerdictRecorded'
+        AND e.stream_id = 'thread:' || tool_calls.thread_id
+        AND json_extract(e.payload, '$.runId') = tool_calls.run_id
+        AND json_extract(e.payload, '$.toolCallId') = tool_calls.id
+      ORDER BY e.sequence DESC LIMIT 1
+    )`;
+    yield* sql`
+      UPDATE tool_calls SET judge_sequence = ${verdict('sequence')},
+        judge_recorded_at = ${verdict('recorded_at')}
+      WHERE judge_verdict IS NOT NULL
+    `;
+    yield* sql`CREATE INDEX IF NOT EXISTS tool_calls_by_verdict ON tool_calls (judge_sequence)`;
+  }),
 });

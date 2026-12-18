@@ -26,6 +26,8 @@ const unusedStore = {
   run: () => Effect.die('unused'),
   runningRun: () => Effect.die('unused'),
   runningRuns: Effect.die('unused'),
+  policyTable: Effect.die('unused'),
+  judgeVerdicts: () => Effect.die('unused'),
   approvals: () => Effect.die('unused'),
   approval: () => Effect.die('unused'),
   threadMessages: () => Effect.die('unused'),

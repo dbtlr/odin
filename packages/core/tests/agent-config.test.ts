@@ -12,7 +12,7 @@ import {
   textAdapterFor,
 } from '../src/index.ts';
 import type { OdinConfig } from '../src/index.ts';
-import { configuredPolicy } from '../src/policy.ts';
+import { readPolicy } from '../src/policy.ts';
 
 const validConfig = {
   agent: {
@@ -188,7 +188,7 @@ test('a policy section loads, and the Policy reads its rules', async () => {
 
   const config = await Effect.runPromise(loadOdinConfig(path));
 
-  expect(configuredPolicy(config).table.rules).toEqual([
+  expect(readPolicy(config.policy).rules).toEqual([
     {
       rule: 1,
       principal: { match: 'kind', kind: 'owner' },
@@ -205,7 +205,7 @@ test('a policy rule the server cannot read does not fail the config', async () =
 
   const config = await Effect.runPromise(loadOdinConfig(path));
 
-  expect(configuredPolicy(config).table.unreadable.map(({ rule }) => rule)).toEqual([1]);
+  expect(readPolicy(config.policy).unreadable.map(({ rule }) => rule)).toEqual([1]);
 });
 
 test('a config with no policy section takes the default rows alone', async () => {
@@ -213,8 +213,8 @@ test('a config with no policy section takes the default rows alone', async () =>
 
   const config = await Effect.runPromise(loadOdinConfig(path));
 
-  expect(configuredPolicy(config).table).toMatchObject({ rules: [], unreadable: [] });
-  expect(configuredPolicy(config).table.defaults).toHaveLength(8);
+  expect(readPolicy(config.policy)).toMatchObject({ rules: [], unreadable: [] });
+  expect(readPolicy(config.policy).defaults).toHaveLength(8);
 });
 
 test('an empty store.file names the field at fault', async () => {

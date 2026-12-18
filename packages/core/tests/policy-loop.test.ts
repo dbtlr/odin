@@ -1,12 +1,14 @@
 import { Effect, Option, Schema, Stream } from 'effect';
+import type { Context } from 'effect';
 import { SqlClient } from 'effect/sql';
-import { expect, test, vi } from 'vite-plus/test';
+import { expect, test } from 'vite-plus/test';
 import { defaultPolicy, policyInForce, readPolicy } from '../src/policy.ts';
 import type { PolicyInForce } from '../src/policy.ts';
 import { startRun } from '../src/run.ts';
 import { threadModelMessages } from '../src/thread-store/model-messages.ts';
-import { putPolicyInForce } from '../src/thread-store/policy-in-force.ts';
+import { savePolicy } from '../src/thread-store/policy-in-force.ts';
 import { recordRun, toolCallRefused } from '../src/thread-store/record-run.ts';
+import type { Judge } from '../src/judge.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { defineTool, toolRegistry } from '../src/tools.ts';
 import type { OdinTool, ToolClass } from '../src/tools.ts';
@@ -14,6 +16,8 @@ import type { OdinEvent, OwnerChoiceCheck } from '../src/thread-store/events.ts'
 import { agent, inForce, modelSelection, owner, tempStoreRunner, toolCallIds } from './fixtures.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
 import type { ScriptedReply } from './fixtures/chat-completions.ts';
+import { judgeAnswer, standInJudge } from './fixtures/stand-in-judge.ts';
+import { recordPolicy } from './fixtures/test-tools.ts';
 
 // The tool loop asks the Policy before every tool call starts (ADR-0003), and
 // records the outcome, the rule that gave it, and the table it came from.
@@ -42,8 +46,9 @@ const call = (id: string, name: string) => ({ id, name, arguments: '{"note":"hi"
 
 /**
  * Receives Input `inputId` on Thread t1 and records Run `runId` through the
- * tool loop under `policy`, the model answering `responses` in turn. Odin's
- * tool call ids come from `newToolCallId`: `odin-call-1` and on by default.
+ * tool loop with `policy` recorded as the table in force when it starts, the
+ * model answering `responses` in turn. Odin's tool call ids come from
+ * `newToolCallId`: `odin-call-1` and on by default.
  */
 function turn({
   runId,
@@ -51,6 +56,7 @@ function turn({
   responses,
   tools,
   policy,
+  judge,
   newToolCallId = toolCallIds(),
 }: {
   readonly runId: string;
@@ -58,10 +64,12 @@ function turn({
   readonly responses: ReadonlyArray<ScriptedReply>;
   readonly tools: ReturnType<typeof toolRegistry>;
   readonly policy: PolicyInForce;
+  readonly judge?: Judge;
   readonly newToolCallId?: () => string;
 }) {
   return Effect.gen(function* () {
     const store = yield* ThreadStore;
+    yield* recordPolicy(policy);
     yield* store.execute({ _tag: 'ConfigureAgent', agent });
     yield* store.executeAll([
       { _tag: 'OpenThread', threadId: 't1', agentName: 'Odin' },
@@ -81,7 +89,7 @@ function turn({
         threadId: 't1',
         model: modelSelection,
         tools,
-        policy,
+        ...(judge !== undefined && { judge }),
         newToolCallId,
         chunks: (wrapFetch) =>
           Stream.unwrap(
@@ -228,11 +236,6 @@ test('a call the Policy allows runs, and its record names its outcome, its rule 
     rule: { source: 'file', rule: 1 },
     tableId: policy.id,
   });
-  expect(events.find(({ _tag }) => _tag === 'PolicyTableRecorded')).toEqual({
-    _tag: 'PolicyTableRecorded',
-    tableId: policy.id,
-    table: policy.table,
-  });
 });
 
 /** Two reads in one reply, with call ids of the Run's own. */
@@ -243,7 +246,7 @@ function twoCalls(runId: string): ReadonlyArray<ScriptedReply> {
   ];
 }
 
-test('the table in force is recorded once, and again only when it changes', async () => {
+test('a decision records no table: each call is decided under the table recorded last', async () => {
   const { tool } = countedTool('lookup_note', 'read');
   const tools = toolRegistry([tool]);
   const first = configuredPolicyOf({ rules: [{ toolClass: 'consequential', outcome: 'ask' }] });
@@ -252,11 +255,10 @@ test('the table in force is recorded once, and again only when it changes', asyn
   const events = await withStore(
     Effect.gen(function* () {
       yield* turn({ runId: 'r1', inputId: 'i1', responses: twoCalls('r1'), tools, policy: first });
-      yield* turn({ runId: 'r2', inputId: 'i2', responses: twoCalls('r2'), tools, policy: first });
       yield* turn({
-        runId: 'r3',
-        inputId: 'i3',
-        responses: twoCalls('r3'),
+        runId: 'r2',
+        inputId: 'i2',
+        responses: twoCalls('r2'),
         tools,
         policy: changed,
       });
@@ -274,10 +276,8 @@ test('the table in force is recorded once, and again only when it changes', asyn
   ).toEqual([
     ['r1', first.id],
     ['r1', first.id],
-    ['r2', first.id],
-    ['r2', first.id],
-    ['r3', changed.id],
-    ['r3', changed.id],
+    ['r2', changed.id],
+    ['r2', changed.id],
   ]);
 });
 
@@ -317,31 +317,6 @@ test('two Runs on one Thread whose model reuses a tool call id each decide and r
     ['ToolCallEnded', 'r2', 'odin-call-2'],
   ]);
   expect(events.filter(({ _tag }) => _tag === 'RunCompleted')).toHaveLength(2);
-});
-
-test('putting a table in force warns of each unreadable rule and records the table', async () => {
-  const warn = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-  const policy = configuredPolicyOf({ rules: [{ tool: 'delete_note', outcome: 'block' }] });
-
-  const { events, warnings } = await withStore(
-    Effect.gen(function* () {
-      yield* putPolicyInForce(policy);
-      yield* putPolicyInForce(policy);
-      return { events: yield* log, warnings: [...warn.mock.calls] };
-    }),
-  ).finally(() => warn.mockRestore());
-
-  expect(warnings).toEqual([
-    [
-      'The policy’s rule 1 cannot be read: it has the outcome "block", which is not allow, review, ask or deny. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.',
-    ],
-    [
-      'The policy’s rule 1 cannot be read: it has the outcome "block", which is not allow, review, ask or deny. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.',
-    ],
-  ]);
-  expect(events).toEqual([
-    { _tag: 'PolicyTableRecorded', tableId: policy.id, table: policy.table },
-  ]);
 });
 
 test('while a rule cannot be read, a call the rules allow asks the owner, and the Approval says an unreadable rule raised it', async () => {
@@ -459,6 +434,189 @@ test('upgrading a store from before the Policy gives what a rebuild gives', asyn
 
   expect(upgraded).toEqual(rebuilt);
   expect(upgraded.toolCalls).toMatchObject([{ id: 'odin-call-1', policy_outcome: null }]);
+});
+
+// ---- A save while a Run works (docs/thread-store.md, "The tool loop")
+
+/** Saves `rules` from the table in force, as the owner does from the Policy page, through `context`'s store. */
+const ownerSaves = (context: Context.Context<ThreadStore>, rules: ReadonlyArray<Schema.Json>) =>
+  Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const { tableId } = Option.getOrThrow(yield* store.policyTable);
+    yield* savePolicy({ revision: tableId, rules });
+  }).pipe(Effect.provideContext(context), Effect.orDie);
+
+const deniesDelete = [{ tool: 'delete_note', outcome: 'deny' }];
+const deniesSend = [{ tool: 'send_note', outcome: 'deny' }];
+
+/** Each decision of the log: the call, the table it names and its outcome. */
+const decisionsIn = (events: ReadonlyArray<OdinEvent>) =>
+  events.flatMap((event) =>
+    event._tag === 'ToolCallDecided' ? [[event.toolCallId, event.tableId, event.outcome]] : [],
+  );
+
+test('a table the owner saves while a Run works decides the Run’s next call, and the decision names it', async () => {
+  const { tool: remove, ran } = countedTool('delete_note', 'reversible-scoped');
+
+  const events = await withStore(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<ThreadStore>();
+      const lookup = defineTool({
+        name: 'lookup_note',
+        description: 'Look a note up.',
+        toolClass: 'read',
+        input: Schema.Struct({ note: Schema.String }),
+        run: () => Effect.as(ownerSaves(context, deniesDelete), { found: true }),
+        approval: () => ({ request: 'Look?', approve: 'Look', deny: 'Don’t' }),
+      });
+      yield* turn({
+        runId: 'r1',
+        inputId: 'i1',
+        responses: [
+          { toolCalls: [call('call-1', 'lookup_note')] },
+          { toolCalls: [call('call-2', 'delete_note')] },
+          { text: 'Done.' },
+        ],
+        tools: toolRegistry([lookup, remove]),
+        policy: defaultPolicy,
+      });
+      return yield* log;
+    }),
+  );
+
+  const saved = configuredPolicyOf({ rules: deniesDelete });
+  expect(ran).toEqual([]);
+  expect(decisionsIn(events)).toEqual([
+    ['odin-call-1', defaultPolicy.id, 'allow'],
+    ['odin-call-2', saved.id, 'deny'],
+  ]);
+  expect(
+    events.flatMap((event) => (event._tag === 'PolicyTableRecorded' ? [event.source] : [])),
+  ).toEqual(['file', 'owner']);
+});
+
+test('a save between a call’s decision and its commit makes the loop decide the call again under the saved table', async () => {
+  let checks = 0;
+  const ran: Array<string> = [];
+
+  const events = await withStore(
+    Effect.gen(function* () {
+      const context = yield* Effect.context<ThreadStore>();
+      // The check runs after the loop read the table, before the decision
+      // commits: the first one saves a table that denies the call.
+      const remove = defineTool({
+        name: 'delete_note',
+        description: 'Delete a note.',
+        toolClass: 'reversible-scoped',
+        input: Schema.Struct({ note: Schema.String }),
+        check: () =>
+          Effect.suspend(() => {
+            checks += 1;
+            return checks === 1
+              ? Effect.as(ownerSaves(context, deniesDelete), null)
+              : Effect.succeed(null);
+          }),
+        run: ({ note }) => Effect.sync(() => ran.push(note)),
+        approval: () => ({ request: 'Delete?', approve: 'Delete', deny: 'Keep' }),
+      });
+      yield* turn({
+        runId: 'r1',
+        inputId: 'i1',
+        responses: [{ toolCalls: [call('call-1', 'delete_note')] }, { text: 'Done.' }],
+        tools: toolRegistry([remove]),
+        policy: defaultPolicy,
+      });
+      return yield* log;
+    }),
+  );
+
+  expect(checks).toBe(2);
+  expect(ran).toEqual([]);
+  expect(decisionsIn(events)).toEqual([
+    ['odin-call-1', configuredPolicyOf({ rules: deniesDelete }).id, 'deny'],
+  ]);
+  expect(events.find(({ _tag }) => _tag === 'ToolCallEnded')).toMatchObject({
+    outcome: 'refused',
+    step: 2,
+  });
+  expect(events.at(-1)).toMatchObject({ _tag: 'RunCompleted' });
+});
+
+/** A Judge that answers `verdict`, and saves `rules` through `context`'s store while it judges. */
+function savingJudge(
+  context: Context.Context<ThreadStore>,
+  rules: ReadonlyArray<Schema.Json>,
+  verdict: 'run' | 'ask' = 'run',
+) {
+  const standIn = standInJudge([judgeAnswer(verdict, 'The owner asked for it.')]);
+  const judge: Judge = {
+    ...standIn.judge,
+    chunks: (judged) =>
+      Stream.unwrap(Effect.as(ownerSaves(context, rules), standIn.judge.chunks(judged))),
+  };
+  return { judge, state: standIn.state };
+}
+
+test('a reviewed call whose new outcome is still review keeps the Judge’s verdict', async () => {
+  const { tool: send, ran } = countedTool('send_note', 'consequential');
+  const unrelated = [{ tool: 'delete_note', outcome: 'deny' }];
+
+  const { events, judged } = await withStore(
+    Effect.gen(function* () {
+      const { judge, state } = savingJudge(yield* Effect.context<ThreadStore>(), unrelated);
+      yield* turn({
+        runId: 'r1',
+        inputId: 'i1',
+        responses: [{ toolCalls: [call('call-1', 'send_note')] }, { text: 'Sent.' }],
+        tools: toolRegistry([send]),
+        policy: defaultPolicy,
+        judge,
+      });
+      return { events: yield* log, judged: state.requests };
+    }),
+  );
+
+  expect(judged).toBe(1);
+  expect(ran).toEqual(['hi']);
+  expect(decisionsIn(events)).toEqual([
+    ['odin-call-1', configuredPolicyOf({ rules: unrelated }).id, 'review'],
+  ]);
+  expect(events.filter(({ _tag }) => _tag === 'JudgeVerdictRecorded')).toMatchObject([
+    { toolCallId: 'odin-call-1', verdict: 'run' },
+  ]);
+});
+
+test('a reviewed call the saved table no longer reviews follows its new outcome, and the Judge’s Model call ends with no verdict', async () => {
+  const { tool: send, ran } = countedTool('send_note', 'consequential');
+
+  const { events, judgeCall } = await withStore(
+    Effect.gen(function* () {
+      const { judge } = savingJudge(yield* Effect.context<ThreadStore>(), deniesSend);
+      yield* turn({
+        runId: 'r1',
+        inputId: 'i1',
+        responses: [{ toolCalls: [call('call-1', 'send_note')] }, { text: 'Not sent.' }],
+        tools: toolRegistry([send]),
+        policy: defaultPolicy,
+        judge,
+      });
+      const calls = yield* (yield* ThreadStore).modelCalls('r1');
+      return { events: yield* log, judgeCall: calls.find(({ purpose }) => purpose === 'judge') };
+    }),
+  );
+
+  expect(ran).toEqual([]);
+  expect(events.filter(({ _tag }) => _tag === 'JudgeVerdictRecorded')).toEqual([]);
+  expect(decisionsIn(events)).toEqual([
+    ['odin-call-1', configuredPolicyOf({ rules: deniesSend }).id, 'deny'],
+  ]);
+  expect(events.find(({ _tag }) => _tag === 'ToolCallEnded')).toMatchObject({
+    outcome: 'refused',
+    content: toolCallRefused.deny,
+    step: 2,
+  });
+  expect(judgeCall).toMatchObject({ outcome: 'finished', events: [] });
+  expect(judgeCall?.endedAt).not.toBeNull();
 });
 
 /** The table in force for a configuration whose policy section is `section`. */

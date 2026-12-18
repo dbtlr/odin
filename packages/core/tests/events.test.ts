@@ -5,6 +5,8 @@ import { decodeStoredEvent, encodeEventPayload } from '../src/thread-store/event
 const inForceJson =
   '{"sections":{"identity":"e1","instructions":"e2","model":"e3","phrases":"e4"},"model":{"provider":"Default","model":"test-model"},"serverVersion":"0.0.0"}';
 
+const policyTableJson = String.raw`{"rules":[{"rule":1,"principal":{"match":"named","kind":"caller","name":"ci"},"tool":{"match":"named","name":"delete_prod"},"workspace":"home","outcome":"deny"},{"rule":3,"principal":{"match":"any"},"tool":{"match":"class","toolClass":"consequential"},"workspace":null,"outcome":"review"}],"unreadable":[{"rule":2,"problem":"has no outcome: write allow, review, ask or deny","written":"{\"toolClass\":\"read\"}"},{"rule":null,"problem":"has the field \"rule\", which the policy section does not take","written":"{}"}],"defaults":[{"row":"owner-read","principal":{"match":"kind","kind":"owner"},"tool":{"match":"class","toolClass":"read"},"outcome":"allow"},{"row":"any-other","principal":{"match":"any"},"tool":{"match":"any"},"outcome":"ask"}]}`;
+
 // One stored sample of every event type and version the store has written.
 // These rows are literal: they stand for data already in someone's log, so a
 // schema change that stops decoding one of them breaks the log (ADR-0005).
@@ -338,7 +340,19 @@ const storedSamples: ReadonlyArray<{
   {
     type: 'PolicyTableRecorded',
     version: 1,
-    payload: String.raw`{"_tag":"PolicyTableRecorded","tableId":"p1","table":{"rules":[{"rule":1,"principal":{"match":"named","kind":"caller","name":"ci"},"tool":{"match":"named","name":"delete_prod"},"workspace":"home","outcome":"deny"},{"rule":3,"principal":{"match":"any"},"tool":{"match":"class","toolClass":"consequential"},"workspace":null,"outcome":"review"}],"unreadable":[{"rule":2,"problem":"has no outcome: write allow, review, ask or deny","written":"{\"toolClass\":\"read\"}"},{"rule":null,"problem":"has the field \"rule\", which the policy section does not take","written":"{}"}],"defaults":[{"row":"owner-read","principal":{"match":"kind","kind":"owner"},"tool":{"match":"class","toolClass":"read"},"outcome":"allow"},{"row":"any-other","principal":{"match":"any"},"tool":{"match":"any"},"outcome":"ask"}]}}`,
+    payload: `{"_tag":"PolicyTableRecorded","tableId":"p1","table":${policyTableJson}}`,
+    // Before the Policy page, only the configuration file set up the table.
+    decoded: {
+      _tag: 'PolicyTableRecorded',
+      tableId: 'p1',
+      table: JSON.parse(policyTableJson),
+      source: 'file',
+    },
+  },
+  {
+    type: 'PolicyTableRecorded',
+    version: 2,
+    payload: `{"_tag":"PolicyTableRecorded","tableId":"p1","table":${policyTableJson},"source":"owner"}`,
   },
   {
     type: 'RunContinued',

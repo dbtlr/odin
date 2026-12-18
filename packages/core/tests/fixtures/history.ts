@@ -53,6 +53,7 @@ export function turn({
             _tag: 'RecordPolicyTable',
             tableId: defaultPolicy.id,
             table: defaultPolicy.table,
+            source: 'file',
           } as const,
         ]
       : []),

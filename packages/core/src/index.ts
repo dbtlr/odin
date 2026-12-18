@@ -70,9 +70,10 @@ export { readAttachmentTool } from './attachment-tool.ts';
 export { historyTools, type HistoryStore } from './history-tools/index.ts';
 export { filingTools, type FilingStore } from './filing-tools/index.ts';
 export {
-  configuredPolicy,
   decidePolicy,
   defaultPolicy,
+  defaultRows,
+  policyFileDiffers,
   policyInForce,
   policyWarnings,
   readPolicy,
@@ -82,7 +83,13 @@ export {
   type PolicyPrincipal,
   type PolicyTable,
 } from './policy.ts';
-export { putPolicyInForce } from './thread-store/policy-in-force.ts';
+export {
+  PolicySaveRefused,
+  savePolicy,
+  setUpPolicy,
+  type PolicySaveRefusal,
+} from './thread-store/policy-in-force.ts';
+export type { JudgeVerdictEntry, RulePrincipal } from './thread-store/judge-verdicts.ts';
 export { serverStatus, type ServerStatus } from './server-status.ts';
 export {
   CommandRejected,
@@ -124,6 +131,7 @@ export {
   ThreadStore,
   threadStoreLayer,
   type AttachmentContent,
+  type RecordedPolicyTable,
   type ThreadMessage,
 } from './thread-store/store.ts';
 export type {
@@ -134,7 +142,7 @@ export type {
   ToolCallLine,
   TranscriptEntry,
 } from './thread-store/chat-view.ts';
-export type { AgentSection } from './thread-store/events.ts';
+export type { AgentSection, PolicyTableSource } from './thread-store/events.ts';
 // A Run that waits for the owner (ADR-0010).
 export { answerApproval } from './thread-store/approvals.ts';
 export { runWaitingNotice } from './thread-store/record-run.ts';

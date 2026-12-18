@@ -4,6 +4,8 @@ import { decideSchedule } from '../schedules/decide.ts';
 import type { ScheduleCommand, ScheduleState } from '../schedules/decide.ts';
 import type { AdvanceApproval } from '../schedules/model.ts';
 import { invisible } from '../invisible.ts';
+import { ownerTable } from '../policy.ts';
+import type { Schema } from 'effect';
 import type {
   AgentSection,
   ApprovalAnswer,
@@ -185,7 +187,7 @@ export interface DecisionState {
   readonly heldContent: ReadonlyMap<string, HeldContent>;
   /** For a command on a Run, the tool calls of the Run, in the order its replies made them. */
   readonly toolCalls: ReadonlyArray<ToolCallRecord>;
-  /** For Record Policy table and Decide tool call, the id of the last table recorded, or null. */
+  /** For Record Policy table, Save Policy table and Decide tool call, the id of the last table recorded, or null. */
   readonly policyTable: string | null;
   /** For a command about a Schedule, the records it is decided against. */
   readonly scheduling: ScheduleState;
@@ -326,6 +328,15 @@ export type Command =
       /** The table's id, the SHA-256 of its stored form. */
       readonly tableId: string;
       readonly table: PolicyTable;
+      /** Only the server records a table: set up from the file, or under its new default rows. */
+      readonly source: 'file' | 'server';
+    }
+  | {
+      readonly _tag: 'SavePolicyTable';
+      /** The id of the table the owner edited, which must be the last one recorded. */
+      readonly revision: string;
+      /** The whole list of rules, in the configuration file's format. */
+      readonly rules: ReadonlyArray<Schema.Json>;
     }
   | {
       readonly _tag: 'DecideToolCall';
@@ -482,6 +493,8 @@ export type RejectionRule =
   | 'ToolCallNotRefusable'
   | 'ToolCallNotReviewed'
   | 'PolicyTableNotRecorded'
+  | 'StalePolicyTable'
+  | 'UnreadablePolicyRule'
   | 'ToolCallNotAsked'
   | 'NothingToWaitFor'
   | 'ApprovalNotFound'
@@ -838,10 +851,14 @@ export function decide(state: DecisionState, command: Command): Decision {
             : [];
       return accept(...closed, runEvent(run, command));
     }
-    case 'RecordPolicyTable':
+    case 'RecordPolicyTable': {
+      const { _tag, ...recorded } = command;
       return state.policyTable === command.tableId
         ? accept()
-        : accept({ _tag: 'PolicyTableRecorded', tableId: command.tableId, table: command.table });
+        : accept({ _tag: 'PolicyTableRecorded', ...recorded });
+    }
+    case 'SavePolicyTable':
+      return savePolicyTable(state, command);
     case 'DecideToolCall':
     case 'RecordJudgeVerdict':
     case 'StartToolCall':
@@ -972,6 +989,38 @@ export function decide(state: DecisionState, command: Command): Decision {
       return _exhaustive;
     }
   }
+}
+
+/** The sentence that refuses a save of the Policy made from a table that is no longer in force. */
+export const stalePolicyTable =
+  'The Policy changed since this page loaded it, so nothing was saved. Reload the Policy to see the latest rules.';
+
+/** The sentence that refuses a save of the Policy whose rule `rule` cannot be read. */
+export function unreadablePolicyRule(rule: number, problem: string): string {
+  return `Rule ${rule} cannot be read: it ${problem}. Nothing was saved.`;
+}
+
+/**
+ * Records the owner's rules as the table in force, with the server's default
+ * rows (docs/thread-store.md, "Editing the Policy"). A save made from a table
+ * that is no longer the last one recorded, or with a rule that cannot be
+ * read, records nothing; so does a save with the rules already in force.
+ */
+function savePolicyTable(
+  state: DecisionState,
+  command: Extract<Command, { _tag: 'SavePolicyTable' }>,
+): Decision {
+  if (state.policyTable !== command.revision) {
+    return reject('StalePolicyTable', stalePolicyTable);
+  }
+  const built = ownerTable(command.rules);
+  if (built.kind === 'unreadable') {
+    return reject('UnreadablePolicyRule', unreadablePolicyRule(built.rule, built.problem));
+  }
+  const { id, table } = built.policy;
+  return id === state.policyTable
+    ? accept()
+    : accept({ _tag: 'PolicyTableRecorded', tableId: id, table, source: 'owner' });
 }
 
 /** Records the Policy's decision on an open call that has none, from the table last recorded. */

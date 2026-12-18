@@ -25,7 +25,7 @@ import {
   toolCallIds,
 } from './fixtures.ts';
 import { turn as historyTurn } from './fixtures/history.ts';
-import { allowConsequential } from './fixtures/test-tools.ts';
+import { allowConsequential, underPolicy } from './fixtures/test-tools.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
 import type { ScriptedReply } from './fixtures/chat-completions.ts';
 
@@ -65,7 +65,7 @@ function loop({
   tools,
   stop,
   maxModelCalls,
-  policy,
+  policy = defaultPolicy,
   history = [],
   modelCall = startRun,
   consume = Stream.runCollect,
@@ -86,30 +86,32 @@ function loop({
     const model = scriptedCompletions(responses);
     const bodies: Array<string> = [];
     yield* consume(
-      recordRun({
-        runId: 'r1',
-        threadId: 't1',
-        model: modelSelection,
-        tools,
-        stop,
-        maxModelCalls,
+      underPolicy(
         policy,
-        newToolCallId: toolCallIds(),
-        chunks: (wrapFetch) =>
-          Stream.unwrap(
-            Effect.map(threadModelMessages('t1'), (messages) =>
-              modelCall({
-                agent,
-                adapter: model.adapter,
-                messages,
-                threadId: 't1',
-                runId: 'r1',
-                tools,
-                wrapFetch: model.wrapFetch(wrapFetch),
-              }),
+        recordRun({
+          runId: 'r1',
+          threadId: 't1',
+          model: modelSelection,
+          tools,
+          stop,
+          maxModelCalls,
+          newToolCallId: toolCallIds(),
+          chunks: (wrapFetch) =>
+            Stream.unwrap(
+              Effect.map(threadModelMessages('t1'), (messages) =>
+                modelCall({
+                  agent,
+                  adapter: model.adapter,
+                  messages,
+                  threadId: 't1',
+                  runId: 'r1',
+                  tools,
+                  wrapFetch: model.wrapFetch(wrapFetch),
+                }),
+              ),
             ),
-          ),
-      }),
+        }),
+      ),
     );
     const calls = yield* store.modelCalls('r1');
     for (const call of calls) {
@@ -324,6 +326,7 @@ test('a Run that a restart cut off during its last allowed Model call makes no f
         _tag: 'RecordPolicyTable',
         tableId: defaultPolicy.id,
         table: defaultPolicy.table,
+        source: 'file',
       });
       yield* store.execute({
         _tag: 'DecideToolCall',

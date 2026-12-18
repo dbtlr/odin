@@ -7,7 +7,7 @@ import { startRun } from '../src/run.ts';
 import { makeRunStop, recordRun } from '../src/thread-store/record-run.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { agent, inForce, modelSelection, openTurn, owner, tempStoreRunner } from './fixtures.ts';
-import { asksForNotes, sendNote } from './fixtures/test-tools.ts';
+import { asksForNotes, sendNote, underPolicy } from './fixtures/test-tools.ts';
 import { answerApproval } from '../src/thread-store/approvals.ts';
 import { toolRegistry } from '../src/tools.ts';
 import { turn } from './fixtures/history.ts';
@@ -254,29 +254,31 @@ test('after an Approval and restart the whole tool exchange survives Compaction 
     ),
   ]);
   const run = (step: number) =>
-    recordRun({
-      runId: 'r1',
-      threadId: 't1',
-      model: modelSelection,
-      step,
-      tools,
-      policy: asksForNotes,
-      compaction: {
-        ...compaction,
-        instructions: agent.instructions,
-        summarize: (input, record) => compaction.summarize(input, briefs.wrapFetch(record)),
-      },
-      chunks: (record, messages) =>
-        startRun({
-          agent,
-          adapter: replies.adapter,
-          threadId: 't1',
-          runId: 'r1',
-          tools,
-          messages,
-          wrapFetch: replies.wrapFetch(record),
-        }),
-    }).pipe(Stream.runDrain);
+    underPolicy(
+      asksForNotes,
+      recordRun({
+        runId: 'r1',
+        threadId: 't1',
+        model: modelSelection,
+        step,
+        tools,
+        compaction: {
+          ...compaction,
+          instructions: agent.instructions,
+          summarize: (input, record) => compaction.summarize(input, briefs.wrapFetch(record)),
+        },
+        chunks: (record, messages) =>
+          startRun({
+            agent,
+            adapter: replies.adapter,
+            threadId: 't1',
+            runId: 'r1',
+            tools,
+            messages,
+            wrapFetch: replies.wrapFetch(record),
+          }),
+      }),
+    ).pipe(Stream.runDrain);
   await withStore(
     Effect.gen(function* () {
       const store = yield* ThreadStore;

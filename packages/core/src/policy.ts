@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import type { OdinConfig } from './agent-config.ts';
 import { Schema } from 'effect';
 import {
   PolicyOutcome as PolicyOutcomeSchema,
+  PolicyTable as PolicyTableSchema,
   ToolClass as ToolClassSchema,
 } from './thread-store/events.ts';
 import type {
@@ -18,8 +18,9 @@ import type {
 // The Policy (ADR-0003, docs/glossary.md): a deterministic function of the
 // Principal, the tool and its Tool class, and the Workspace. It never reads a
 // request, a tool call's arguments, or a reply, so nothing the model that runs
-// the Thread writes can change an outcome. Its table is read from the policy
-// section of the configuration file (docs/configuration.md, "The Policy").
+// the Thread writes can change an outcome. The configuration file's policy
+// section sets up the first table, and the Thread store keeps every table the
+// owner saves after that (docs/configuration.md, "The Policy").
 
 export type { PolicyOutcome, PolicyRuleRef, PolicyTable } from './thread-store/events.ts';
 
@@ -61,7 +62,7 @@ const owner = { match: 'kind', kind: 'owner' } as const;
 const schedule = { match: 'kind', kind: 'schedule' } as const;
 
 /**
- * The rows that decide when no rule in the file matches. The owner in chat may
+ * The rows that decide when no rule in the table matches. The owner in chat may
  * read and make reversible and scoped calls, and a Judge reviews its
  * consequential ones. A Schedule may read, a Judge reviews its reversible and
  * scoped calls, and its consequential calls ask the owner. Every other
@@ -266,14 +267,50 @@ export function policyWarnings(table: PolicyTable): ReadonlyArray<string> {
   );
 }
 
-/** Names `table` by the SHA-256 of its stored form, so the same table always has the same id. */
+const storedForm = Schema.encodeSync(Schema.fromJsonString(PolicyTableSchema));
+
+/**
+ * Names `table` by the SHA-256 of its stored form, so the same table always
+ * has the same id, whether it was read from the file, saved by the owner or
+ * read back from the store.
+ */
 export function policyInForce(table: PolicyTable): PolicyInForce {
-  return { id: createHash('sha256').update(JSON.stringify(table)).digest('hex'), table };
+  return { id: createHash('sha256').update(storedForm(table)).digest('hex'), table };
 }
 
-/** The table in force under `config`: its policy section, read. */
-export function configuredPolicy(config: OdinConfig): PolicyInForce {
-  return policyInForce(readPolicy(config.policy));
+/** Whether two tables hold the same rules, readable or not, whatever their default rows. */
+export function sameRules(a: PolicyTable, b: PolicyTable): boolean {
+  return storedForm({ ...a, defaults: [] }) === storedForm({ ...b, defaults: [] });
+}
+
+/** Whether two tables have the same default rows. */
+export function sameDefaults(a: PolicyTable, b: PolicyTable): boolean {
+  return (
+    storedForm({ rules: [], unreadable: [], defaults: a.defaults }) ===
+    storedForm({ rules: [], unreadable: [], defaults: b.defaults })
+  );
+}
+
+/** The warning at start when the file's policy section differs from the stored table, which Odin uses. */
+export const policyFileDiffers =
+  "The policy section of the configuration file differs from the Policy in the Thread store, which Odin uses. Edit the Policy in Settings; Odin reads the file's policy section only to set up a new Thread store.";
+
+/**
+ * The table the owner's `rules` make with the server's default rows, or the
+ * first rule that cannot be read, by its place counted from 1 and what is
+ * wrong with it. A save stores no unreadable rule.
+ */
+export function ownerTable(
+  rules: ReadonlyArray<Json>,
+):
+  | { readonly kind: 'readable'; readonly policy: PolicyInForce }
+  | { readonly kind: 'unreadable'; readonly rule: number; readonly problem: string } {
+  const table = readPolicy({ rules: [...rules] });
+  // A list of rules has no problem of the whole section, so each entry names its rule.
+  const [unreadable] = table.unreadable;
+  return unreadable === undefined
+    ? { kind: 'readable', policy: policyInForce(table) }
+    : { kind: 'unreadable', rule: unreadable.rule ?? 1, problem: unreadable.problem };
 }
 
 /** The Policy with no policy section: the default rows alone. */

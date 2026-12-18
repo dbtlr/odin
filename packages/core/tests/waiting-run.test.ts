@@ -15,6 +15,8 @@ import { ThreadStore } from '../src/thread-store/store.ts';
 import { defineTool, toolRegistry } from '../src/tools.ts';
 import type { ToolRegistry } from '../src/tools.ts';
 import { agent, inForce, modelSelection, owner, tempStoreRunner, toolCallIds } from './fixtures.ts';
+import { underPolicy } from './fixtures/test-tools.ts';
+import { savePolicy } from '../src/thread-store/policy-in-force.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
 import type { ScriptedReply } from './fixtures/chat-completions.ts';
 
@@ -93,33 +95,35 @@ function runLoop({
 }) {
   let approvals = 0;
   const model = scriptedCompletions(responses);
-  return recordRun({
-    runId: 'r1',
-    threadId: 't1',
-    step,
-    model: modelSelection,
-    tools,
+  return underPolicy(
     policy,
-    newToolCallId,
-    newApprovalId: () => {
-      approvals += 1;
-      return `approval-${approvals}`;
-    },
-    chunks: (wrapFetch) =>
-      Stream.unwrap(
-        Effect.map(threadModelMessages('t1'), (messages) =>
-          startRun({
-            agent,
-            adapter: model.adapter,
-            messages,
-            threadId: 't1',
-            runId: 'r1',
-            tools,
-            wrapFetch: model.wrapFetch(wrapFetch),
-          }),
+    recordRun({
+      runId: 'r1',
+      threadId: 't1',
+      step,
+      model: modelSelection,
+      tools,
+      newToolCallId,
+      newApprovalId: () => {
+        approvals += 1;
+        return `approval-${approvals}`;
+      },
+      chunks: (wrapFetch) =>
+        Stream.unwrap(
+          Effect.map(threadModelMessages('t1'), (messages) =>
+            startRun({
+              agent,
+              adapter: model.adapter,
+              messages,
+              threadId: 't1',
+              runId: 'r1',
+              tools,
+              wrapFetch: model.wrapFetch(wrapFetch),
+            }),
+          ),
         ),
-      ),
-  }).pipe(
+    }),
+  ).pipe(
     Stream.runCollect,
     Effect.map((chunks): ReadonlyArray<StreamChunk> => [...chunks]),
   );
@@ -165,9 +169,8 @@ test('a call the Policy asks about records an Approval with its tool’s text an
     why: { source: 'policy', rule: { source: 'file', rule: 1 }, raisedForUnreadableRule: false },
   });
   // The ask, then the wait. Nothing runs the call, and no result is recorded.
-  expect(result.log.map(({ _tag }) => _tag).slice(-5)).toEqual([
+  expect(result.log.map(({ _tag }) => _tag).slice(-4)).toEqual([
     'AssistantMessageRecorded',
-    'PolicyTableRecorded',
     'ToolCallDecided',
     'ApprovalRequested',
     'RunWaiting',
@@ -346,14 +349,16 @@ test('a declined call never reaches its implementation, and the model is told th
   expect(result.status).toEqual(Option.some('completed'));
 });
 
-test('an approval does not run a call the Policy in force at the answer denies, and the model is told why', async () => {
+test('an approval does not run a call that a table the owner saved while the Run waited denies, and the model is told why', async () => {
   const { tools, sent } = noteTool();
-  const deniesNotes = policyOf({ rules: [{ tool: 'send_note', outcome: 'deny' }] });
+  const denies = [{ tool: 'send_note', outcome: 'deny' }];
+  const deniesNotes = policyOf({ rules: denies });
 
   const result = await withStore(
     Effect.gen(function* () {
       yield* openTurn;
       yield* parkOnNote(tools);
+      yield* savePolicy({ revision: asksForNotes.id, rules: denies });
       yield* answer({ approvalId: 'approval-1', answer: 'approved', tools, policy: deniesNotes });
       return yield* log;
     }),
@@ -361,18 +366,24 @@ test('an approval does not run a call the Policy in force at the answer denies, 
 
   expect(sent).toEqual([]);
   // The refusal has a decision of its own, which names the rule that denies
-  // the call and the table that holds it, recorded just before.
+  // the call and the table the owner saved; no table is recorded with it.
   const refusal = result.findIndex(({ _tag }) => _tag === 'ToolCallEnded');
   expect(result.filter(({ _tag }) => _tag === 'ToolCallDecided')).toMatchObject([
-    { outcome: 'ask' },
+    { outcome: 'ask', tableId: asksForNotes.id },
     { outcome: 'deny', rule: { source: 'file', rule: 1 }, tableId: deniesNotes.id },
   ]);
   expect(result[refusal - 1]).toMatchObject({ _tag: 'ToolCallDecided', outcome: 'deny' });
-  expect(result[refusal - 2]).toEqual({
-    _tag: 'PolicyTableRecorded',
-    tableId: deniesNotes.id,
-    table: deniesNotes.table,
-  });
+  expect(
+    result.flatMap((event) =>
+      event._tag === 'PolicyTableRecorded' ? [[event.tableId, event.source]] : [],
+    ),
+  ).toEqual([
+    [asksForNotes.id, 'file'],
+    [deniesNotes.id, 'owner'],
+  ]);
+  expect(result.findLastIndex(({ _tag }) => _tag === 'PolicyTableRecorded')).toBeLessThan(
+    result.findIndex(({ _tag }) => _tag === 'ApprovalAnswered'),
+  );
   expect(result[refusal]).toMatchObject({
     outcome: 'refused',
     content: expect.stringMatching(/but the Policy now denies it, so Odin did not run it\.$/),
@@ -674,29 +685,31 @@ test('the limit of Model calls counts across a wait', async () => {
       });
       const model = scriptedCompletions([{ text: 'Never sent.' }]);
       // One Model call made before the wait reaches a limit of one.
-      const chunks = yield* recordRun({
-        runId: 'r1',
-        threadId: 't1',
-        step: Option.getOrThrow(continued).step + 1,
-        model: modelSelection,
-        tools,
-        policy: asksForNotes,
-        maxModelCalls: 1,
-        chunks: (wrapFetch) =>
-          Stream.unwrap(
-            Effect.map(threadModelMessages('t1'), (messages) =>
-              startRun({
-                agent,
-                adapter: model.adapter,
-                messages,
-                threadId: 't1',
-                runId: 'r1',
-                tools,
-                wrapFetch: model.wrapFetch(wrapFetch),
-              }),
+      const chunks = yield* underPolicy(
+        asksForNotes,
+        recordRun({
+          runId: 'r1',
+          threadId: 't1',
+          step: Option.getOrThrow(continued).step + 1,
+          model: modelSelection,
+          tools,
+          maxModelCalls: 1,
+          chunks: (wrapFetch) =>
+            Stream.unwrap(
+              Effect.map(threadModelMessages('t1'), (messages) =>
+                startRun({
+                  agent,
+                  adapter: model.adapter,
+                  messages,
+                  threadId: 't1',
+                  runId: 'r1',
+                  tools,
+                  wrapFetch: model.wrapFetch(wrapFetch),
+                }),
+              ),
             ),
-          ),
-      }).pipe(Stream.runCollect);
+        }),
+      ).pipe(Stream.runCollect);
       return { chunks: [...chunks], status: yield* runStatus, requests: model.state.requests };
     }),
   );

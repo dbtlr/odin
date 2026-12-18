@@ -740,11 +740,17 @@ describe('The Policy table', () => {
     _tag: 'RecordPolicyTable',
     tableId: defaultPolicy.id,
     table: defaultPolicy.table,
+    source: 'file',
   };
 
   test('records a table that differs from the last one recorded', () => {
     expect(events({ ...emptyDecisionState, policyTable: null }, record)).toEqual([
-      { _tag: 'PolicyTableRecorded', tableId: defaultPolicy.id, table: defaultPolicy.table },
+      {
+        _tag: 'PolicyTableRecorded',
+        tableId: defaultPolicy.id,
+        table: defaultPolicy.table,
+        source: 'file',
+      },
     ]);
     expect(events({ ...emptyDecisionState, policyTable: 'an-older-table' }, record)).toHaveLength(
       1,

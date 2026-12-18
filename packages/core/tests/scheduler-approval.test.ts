@@ -6,7 +6,7 @@ import { readdirSync } from 'node:fs';
 import { Effect, Option, Schema } from 'effect';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { answerApproval } from '../src/thread-store/approvals.ts';
-import { policyInForce, readPolicy } from '../src/policy.ts';
+import { defaultPolicy, policyInForce, readPolicy } from '../src/policy.ts';
 import { createSchedule, editSchedule, grantAdvanceApproval } from '../src/schedules/operations.ts';
 import type { ScheduleDefinition } from '../src/schedules/model.ts';
 import { makeScheduler } from '../src/schedules/scheduler.ts';
@@ -16,6 +16,7 @@ import { startPruneServer } from './fixtures/prune-server.ts';
 import type { PruneServer } from './fixtures/prune-server.ts';
 import { at, executionIds, readBack, setTime } from './fixtures/scheduler.ts';
 import { judgeAnswer, standInJudge } from './fixtures/stand-in-judge.ts';
+import { recordPolicy } from './fixtures/test-tools.ts';
 
 /** A Judge request as sent: its messages, each with its text. */
 const JudgeRequest = Schema.Struct({
@@ -61,14 +62,19 @@ function schedulerFor(
     newId = executionIds(),
   }: { policy?: PolicyInForce; judge?: Judge; newId?: () => string } = {},
 ) {
-  return makeScheduler({
-    policy: Effect.succeed(policy ?? policyInForce(readPolicy(undefined))),
+  const scheduler = makeScheduler({
     ...(judge !== undefined && { judge }),
     model: Effect.succeed(undefined),
     tools: Effect.map(server.pool.tools, ({ tools }) => tools),
     inForce: Effect.succeed(inForce),
     newId,
   });
+  // The scheduler's Runs decide under the store's table, recorded before each tick.
+  return {
+    ...scheduler,
+    tick: (agentName: string) =>
+      Effect.andThen(recordPolicy(policy ?? defaultPolicy), scheduler.tick(agentName)),
+  };
 }
 
 /** The Agent, and the prune Schedule `scheduleId` with `definition`, approved when `approved`. */

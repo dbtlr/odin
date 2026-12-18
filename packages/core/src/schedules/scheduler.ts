@@ -5,7 +5,6 @@ import { Clock, Effect, Option, PubSub, Stream } from 'effect';
 import type { Scope } from 'effect';
 import type { Judge } from '../judge.ts';
 import type { MemoryProvider } from '../memory/markdown.ts';
-import type { PolicyInForce } from '../policy.ts';
 import { toolRegistry } from '../tools.ts';
 import type { OdinTool, ToolRegistry } from '../tools.ts';
 import { runInProgress } from '../thread-store/decider.ts';
@@ -62,8 +61,6 @@ export interface LiveRuns {
 }
 
 export interface SchedulerOptions {
-  /** The Policy table in force now. */
-  readonly policy: Effect.Effect<PolicyInForce>;
   /** The Judge of reviewed calls. With none, a reviewed call asks the owner. */
   readonly judge?: Judge;
   /** The model, when one is available. A fixed action reported directly needs none. */
@@ -517,7 +514,6 @@ export function makeScheduler(options: SchedulerOptions) {
               ? latest.memory
               : tool.name === scheduleHistoryName && latest.ownExecutions;
           }),
-        policy: yield* options.policy,
         stop,
         ...(options.judge !== undefined && { judge: options.judge }),
         ...(fixedId !== undefined && {

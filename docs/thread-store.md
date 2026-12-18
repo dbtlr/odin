@@ -364,10 +364,10 @@ The Policy is a deterministic function of the Principal, the tool and its Tool c
 The owner edits the table's rules on the Policy page in Settings ([ADR-0003](decisions/0003-policy-decides-permissions.md)). A save replaces the whole list of rules: Save Policy table names the revision it edits, which is the id of the table the page loaded, and the rules in the file's format ([configuration.md](configuration.md#the-table)). The store builds the table from those rules and the server's default rows, and records it as `PolicyTableRecorded` with the source `owner`. A save checks every rule as the file's reader does and refuses the whole save when one cannot be read, so the page never stores an unreadable rule. A save whose revision is not the last table recorded is refused, and the newer table stays in force. A save with the same rules as the table in force records nothing.
 
 - `GET /api/policy` returns the table in force, the tools a rule can name and the Schedules it can name.
-- `POST /api/policy` takes `{ "revision": <table id>, "rules": [<rule>, …] }`. It returns the same shape as `GET` after a save. A stale revision returns 409, and the page keeps its draft. A rule it cannot read returns 400 with an `error` sentence and the rule's place in the list sent, counted from 1, as `rule`.
+- `POST /api/policy` takes `{ "revision": <table id>, "rules": [<rule>, …] }`. It returns the same shape as `GET` after a save. A stale revision returns 409, and the page keeps its draft. A rule it cannot read returns 400 with an `error` sentence and the rule's place in the list sent, counted from 1, as `rule`. A body of another shape returns 400 with an `error` sentence and no `rule`.
 - `GET /api/policy/verdicts` returns the 20 latest Judge verdicts, newest first.
 
-The Policy response has this shape. `rules` lists the table's rules in order. An entry the server could not read has `problem` and `written` in place of the rule's fields, and a `rule` of null names the whole section. `defaults` lists the default rows, which the page shows and cannot edit. `tools` lists every tool the Agent is offered at this start, with its Tool class, so a rule can name one. A rule may also name a tool that is not listed.
+The Policy response has this shape. `rules` lists the table's rules in order. An entry the server could not read has `problem` and `written` in place of the rule's fields, and a `rule` of null names the whole section. `defaults` lists the default rows, which the page shows and cannot edit. `tools` lists every tool the Agent is offered when the page asks, with its Tool class and, for a Connection's tool, the Connection's name, so a rule can name one. The tools are gathered as a Run gathers them, and a Connection that does not answer is left out with its usual warning. A rule may also name a tool that is not listed. `schedules` lists the hosted Agent's Schedules by id and name.
 
 ```json
 {
@@ -385,12 +385,15 @@ The Policy response has this shape. `rules` lists the table's rules in order. An
   "defaults": [
     { "row": "owner-read", "principal": "owner", "toolClass": "read", "outcome": "allow" }
   ],
-  "tools": [{ "name": "rename_thread", "toolClass": "reversible-scoped" }],
+  "tools": [
+    { "name": "rename_thread", "toolClass": "reversible-scoped" },
+    { "name": "mimir_create_task", "toolClass": "reversible-scoped", "connection": "mimir" }
+  ],
   "schedules": [{ "id": "disk-check", "name": "Disk check" }]
 }
 ```
 
-A verdict in the verdicts response names when it was recorded, the tool and its Tool class, the verdict (`run` or `ask`), the Judge's reason, why Odin could not read the answer when it could not, the Principal as a rule names it, and where the call was made: the Thread's id for the owner's chat, or the Schedule's id and the execution's id for a Schedule's [private execution history](#private-execution-history).
+A verdict in the verdicts response names when it was recorded, the tool and its Tool class, the verdict (`run` or `ask`), the Judge's reason, why Odin could not read the answer when it could not, the Principal as a rule names it, and where the call was made: the Thread's id and title for the owner's chat, or the Schedule's id and name with the execution's id and when it was due for a Schedule's [private execution history](#private-execution-history).
 
 ```json
 {
@@ -403,7 +406,21 @@ A verdict in the verdicts response names when it was recorded, the tool and its 
       "reason": "The owner asked for this task in the Thread.",
       "failure": null,
       "principal": "owner",
-      "threadId": "…"
+      "threadId": "…",
+      "threadTitle": "Fleet restart plan"
+    },
+    {
+      "at": "2026-12-18T10:01:20.000Z",
+      "tool": "ops_restart_service",
+      "toolClass": "consequential",
+      "verdict": "run",
+      "reason": "Restarting the log shipper is the fix the Schedule's instructions name.",
+      "failure": null,
+      "principal": { "schedule": "disk-check" },
+      "scheduleId": "disk-check",
+      "executionId": "…",
+      "scheduleName": "Disk check",
+      "dueAt": "2026-12-18T10:00:00.000Z"
     }
   ]
 }

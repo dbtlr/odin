@@ -66,7 +66,7 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 | `providers`          | array           | Optional extra [model providers](#provider-menu).                                                              |
 | `store`              | object          | Optional. Where the Thread store keeps its data.                                                               |
 | `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                |
-| `policy`             | object          | Optional. The [Policy](#the-policy)'s table: what each Principal may do with each tool.                        |
+| `policy`             | object          | Optional. The [Policy](#the-policy)'s first table, read only to set up a new Thread store.                     |
 | `notification`       | object          | Optional. Where Odin sends a [notification](#notifications) when an Approval waits for the owner.              |
 | `memory`             | object or false | Optional. [Shared memory](#memory) across Threads, enabled by default.                                         |
 | `compaction`         | object          | Optional. [Model context windows and working brief model](#compaction).                                        |
@@ -101,9 +101,17 @@ The Policy decides every tool call before it starts ([ADR-0003](decisions/0003-p
 
 The Policy reads only who is behind the Run (its Principal), the tool and its Tool class, and the Workspace. It never reads a request, a tool call's arguments or a reply, so nothing the model writes can lower an outcome. A tool Odin defines may also carry its own check, which can only raise a call to an ask, and a review it raises skips the Judge: `rename_thread` and `move_thread` ask before they change a title or a Topic the owner set ([thread-store.md](thread-store.md#the-owners-choices)).
 
+**The file sets the table up once.** The `policy` section is read when the server opens a Thread store that holds no Policy table, and that table is recorded in the store. From then on the owner edits the rules on the Policy page in Settings, and the store keeps every table saved ([ADR-0003](decisions/0003-policy-decides-permissions.md), [thread-store.md](thread-store.md#editing-the-policy)). A later change to the `policy` section does nothing. When the file has a `policy` section whose rules, readable or not, differ from the stored table's, the server logs a warning at start. A file with no `policy` section never warns, so removing the section once the store holds the table silences the warning:
+
+```text
+The policy section of the configuration file differs from the Policy in the Thread store, which Odin uses. Edit the Policy in Settings; Odin reads the file's policy section only to set up a new Thread store.
+```
+
+A store that recorded a table from the file before this version keeps that table as its own. Its last start recorded the file's table, so the file's rules at that start are the stored rules.
+
 ### The table
 
-The optional top-level `policy` object holds a `rules` list. Each rule matches calls on three columns and gives an outcome. A column the rule leaves out matches anything.
+The optional top-level `policy` object holds a `rules` list. The Policy page edits the same rules and shows them in words. Each rule matches calls on three columns and gives an outcome. A column the rule leaves out matches anything.
 
 ```json
 {
@@ -135,7 +143,7 @@ Among the rules that match a call:
 2. A rule outranks another only when it is at least as specific on every column and more specific on at least one. For example, `{ "principal": { "caller": "ci" }, "tool": "delete_prod" }` outranks both `{ "principal": "caller", "tool": "delete_prod" }` and `{ "principal": { "caller": "ci" }, "toolClass": "consequential" }`.
 3. The rules that no other matching rule outranks tie, and a tie takes the strictest outcome, in the order `deny`, `ask`, `review`, `allow`. So `{ "principal": "caller", "tool": "delete_prod", "outcome": "deny" }` and `{ "principal": { "caller": "ci" }, "toolClass": "consequential", "outcome": "allow" }` tie for the Caller `ci` calling `delete_prod`, and the call is denied.
 
-Any rule in the file that matches a call outranks every default row. The default rows decide only when no rule in the file matches:
+Any rule in the table that matches a call outranks every default row. The default rows decide only when no rule in the table matches:
 
 | Principal           | `read` | `reversible-scoped` | `consequential` |
 | ------------------- | ------ | ------------------- | --------------- |
@@ -143,23 +151,23 @@ Any rule in the file that matches a call outranks every default row. The default
 | `schedule`          | allow  | review              | ask             |
 | Any other Principal | allow  | ask                 | ask             |
 
-A file with no `policy` section uses the default rows alone. The rows are recorded as `owner-read`, `owner-reversible-scoped`, `owner-consequential`, `schedule-read`, `schedule-reversible-scoped`, `schedule-consequential`, `any-read` and `any-other`.
+A store set up from a file with no `policy` section starts with no rules, so the default rows decide every call until the owner adds one. The default rows belong to the server and cannot be edited. The rows are recorded as `owner-read`, `owner-reversible-scoped`, `owner-consequential`, `schedule-read`, `schedule-reversible-scoped`, `schedule-consequential`, `any-read` and `any-other`.
 
-**A Schedule's fixed action.** The owner can approve one exact call in advance for one Schedule: the tool, its complete arguments and the version the tool enforces when it runs ([Versions and reports](#versions-and-reports)). The scheduler invokes that call itself, once per firing. When the call matches the approval exactly, the approval satisfies a Schedule default row that would review or ask, so the call runs without a prompt and without the Judge. It satisfies nothing else. A rule in the file still decides: `deny` refuses the call, `ask` asks the owner, and `review` sends it to the Judge, which is shown the approved action and can still raise the call to an ask. While any rule is unreadable, the call asks unless it is a read, even when its default row already asked. A tool's own check still raises the call. A tool that lists no version, another tool, other arguments or another version get ordinary Policy, and so does every call the Agent makes, even one identical to the approved call. See [thread-store.md](thread-store.md#schedules).
+**A Schedule's fixed action.** The owner can approve one exact call in advance for one Schedule: the tool, its complete arguments and the version the tool enforces when it runs ([Versions and reports](#versions-and-reports)). The scheduler invokes that call itself, once per firing. When the call matches the approval exactly, the approval satisfies a Schedule default row that would review or ask, so the call runs without a prompt and without the Judge. It satisfies nothing else. A rule in the table still decides: `deny` refuses the call, `ask` asks the owner, and `review` sends it to the Judge, which is shown the approved action and can still raise the call to an ask. While any rule is unreadable, the call asks unless it is a read, even when its default row already asked. A tool's own check still raises the call. A tool that lists no version, another tool, other arguments or another version get ordinary Policy, and so does every call the Agent makes, even one identical to the approved call. See [thread-store.md](thread-store.md#schedules).
 
 ### A rule the server cannot read
 
 A rule is unreadable when it is not an object, has a field the table above does not list, names a Principal, a Tool class or an outcome the server does not know, names a tool or a Workspace with something other than non-empty text, names both a tool and a Tool class, or has no outcome. A `policy` value that is not an object, whose `rules` is anything but a list, or that has a field other than `rules`, makes the whole section unreadable. `rules` is optional: a `policy` object without it has no rules, and the default rows decide every call.
 
-An unreadable rule never fails the file. The server logs a warning at start that names the rule by its place in the list, counted from 1, and says what is wrong with it, for example:
+An unreadable rule never fails the file. It can reach the stored table only when the file sets the table up; the Policy page refuses to save a rule it cannot read. While the stored table holds one, the server logs a warning at each start that names the rule by its place in the list, counted from 1, and says what is wrong with it, for example:
 
 ```text
 The policy’s rule 2 cannot be read: it names the Tool class "destructive", which is not read, reversible-scoped or consequential. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.
 ```
 
-While any rule is unreadable, the readable rules and the default rows still decide each call, with one change: when the outcome for a call whose tool is not a `read` is `allow` or `review`, it becomes `ask`. A `deny` stays `deny`, and a read keeps its outcome. The unreadable rule might have denied or asked about anything, so no call other than a read that it could have covered runs unasked. A read keeps its outcome, so a rule that was meant to deny a read and cannot be read leaves that read allowed until it is fixed. Fix the rule and restart the server to lift this.
+While any rule is unreadable, the readable rules and the default rows still decide each call, with one change: when the outcome for a call whose tool is not a `read` is `allow` or `review`, it becomes `ask`. A `deny` stays `deny`, and a read keeps its outcome. The unreadable rule might have denied or asked about anything, so no call other than a read that it could have covered runs unasked. A read keeps its outcome, so a rule that was meant to deny a read and cannot be read leaves that read allowed until it is fixed. To lift this, remove the rule on the Policy page, adding a readable rule in its place when one is meant. The save takes effect at once.
 
-The server reads the table when it starts and keeps it until it restarts. It records the table in the Thread store whenever the table differs from the last one recorded, and each tool call's record names the table, the rule and the outcome that decided it. See [The Policy's records](thread-store.md#the-policys-records).
+Each tool call is decided under the table stored when it is decided, so a save applies to the next call, also in a Run that has already started. Each tool call's record names the table, the rule and the outcome that decided it. See [The Policy's records](thread-store.md#the-policys-records).
 
 ## Memory
 
@@ -444,7 +452,7 @@ A `notification` section the server cannot read does not fail the file, because 
 
 ## Errors
 
-The server reads the file when it opens the Thread store for [recovery at boot](thread-store.md#recovery-at-boot), as its server entry loads, or else the first time a request needs it. Under the development server and under `vp preview`, the entry loads at the first request of any kind. The server keeps that configuration until it restarts. A file that cannot be read when the entry loads is logged, and the server keeps running. When the first requests overlap, the first successful read is the one kept. Server configuration changes take effect at the next restart. The stored Agent settings remain in effect. The server reads the key variable when each Run starts.
+The server reads the file when it opens the Thread store for [recovery at boot](thread-store.md#recovery-at-boot), as its server entry loads, or else the first time a request needs it. Under the development server and under `vp preview`, the entry loads at the first request of any kind. The server keeps that configuration until it restarts. A file that cannot be read when the entry loads is logged, and the server keeps running. When the first requests overlap, the first successful read is the one kept. Server configuration changes take effect at the next restart. The stored Agent settings and the stored Policy remain in effect. The server reads the key variable when each Run starts.
 
 A request that cannot read the configuration fails, and its error says what to fix; a Run does not start. Until the server has read the file successfully, each request reads it again, so fixing one of these takes effect at the next request:
 
@@ -452,6 +460,6 @@ A request that cannot read the configuration fails, and its error says what to f
 - **The file is not valid JSON, or a field outside the exceptions below is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
 - **The Judge's selection names a provider that is not configured.** The error names the path, the provider and the configured providers.
 
-An unreadable [Compaction](#compaction) section logs a warning and uses defaults. An unreadable [memory](#memory) section logs a warning and disables only the memory provider. Requests can still start Runs. An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable Policy rule does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes. Nor does a Connection that cannot be read or started: it logs a warning, and the Agent runs without its tools, as [Connections](#connections) describes.
+An unreadable [Compaction](#compaction) section logs a warning and uses defaults. An unreadable [memory](#memory) section logs a warning and disables only the memory provider. Requests can still start Runs. An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable rule in the stored Policy table, which only the file can bring in when it sets the table up, does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes. Nor does a Connection that cannot be read or started: it logs a warning, and the Agent runs without its tools, as [Connections](#connections) describes.
 
 A Run also does not start when the key variable is not set or is empty, and the error names the variable. The file has already been read successfully by then, so fixing this one takes a restart: set the variable in the server's environment, or change `apiKeyEnv` in the file, then restart the server.

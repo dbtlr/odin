@@ -36,13 +36,14 @@ import {
   PolicyOutcome,
   PolicyRuleRef,
   PolicyTable,
+  policyStream,
   Principal,
   RequestedToolCall,
   streamIdOf,
   ToolCallOutcome,
   ToolClass,
 } from './events.ts';
-import type { ApprovalText, OdinEvent, StoredEvent } from './events.ts';
+import type { ApprovalText, OdinEvent, PolicyTableSource, StoredEvent } from './events.ts';
 import { makeHistoryPages, titleOfThread } from './history-pages.ts';
 import type { ThreadHistory, ThreadListing } from './history-pages.ts';
 import { makeHistorySearch } from './history-search.ts';
@@ -50,6 +51,8 @@ import type { HistoryPassages } from './history-search.ts';
 import { threadStoreMigrations } from './migrations.ts';
 import { consolidationRecords } from './consolidations.ts';
 import { makeModelCallRecords } from './model-calls.ts';
+import { makeJudgeVerdicts } from './judge-verdicts.ts';
+import type { JudgeVerdictEntry } from './judge-verdicts.ts';
 import type { ModelCallEnd, ModelCallRecord, ModelCallStart } from './model-calls.ts';
 
 /** The Thread store could not read or write its database. */
@@ -96,6 +99,15 @@ export interface RunToolCall {
   readonly content: string | null;
   readonly nothingToReport: boolean;
   readonly durationMs: number | null;
+}
+
+/** A Policy table as the store recorded it (docs/thread-store.md, "The Policy's records"). */
+export interface RecordedPolicyTable {
+  readonly tableId: string;
+  readonly table: PolicyTable;
+  readonly source: PolicyTableSource;
+  /** When the table was recorded, as an ISO time. */
+  readonly recordedAt: string;
 }
 
 /**
@@ -297,6 +309,20 @@ export class ThreadStore extends Context.Service<
     readonly hostedId: Effect.Effect<Option.Option<string>, StoreError>;
     /** The whole log in sequence order. */
     readonly events: Effect.Effect<ReadonlyArray<StoredEvent>, StoreError>;
+    /**
+     * The Policy table in force: the last one recorded, with where it came
+     * from and when. None before the server sets the table up.
+     */
+    readonly policyTable: Effect.Effect<Option.Option<RecordedPolicyTable>, StoreError>;
+    /**
+     * The Judge's `limit` latest verdicts on the calls of Agent `agentName`,
+     * 20 by default, newest first: in its Threads and in its Schedules'
+     * executions (docs/thread-store.md, "Editing the Policy").
+     */
+    readonly judgeVerdicts: (read: {
+      readonly agentName: string;
+      readonly limit?: number;
+    }) => Effect.Effect<ReadonlyArray<JudgeVerdictEntry>, StoreError>;
     /** A Schedule by its id. A deleted Schedule reads as absent. */
     readonly schedule: (id: string) => Effect.Effect<Option.Option<ScheduleRecord>, StoreError>;
     /** An Agent's Schedules, deleted ones left out, in the order they were created. */
@@ -613,6 +639,7 @@ export const makeThreadStore = Effect.gen(function* () {
   const historySearch = makeHistorySearch(sql);
   const historyPages = makeHistoryPages(sql);
   const scheduleRecords = makeScheduleRecords(sql);
+  const judgeVerdicts = makeJudgeVerdicts(sql);
 
   const agent = (name: string) =>
     first(AgentRow, sql`SELECT name, instructions, model FROM agents WHERE name = ${name}`);
@@ -815,7 +842,9 @@ export const makeThreadStore = Effect.gen(function* () {
             : [],
         toolCalls: runId === undefined ? [] : yield* toolCallsOf(runId),
         policyTable:
-          command._tag === 'RecordPolicyTable' || command._tag === 'DecideToolCall'
+          command._tag === 'RecordPolicyTable' ||
+          command._tag === 'SavePolicyTable' ||
+          command._tag === 'DecideToolCall'
             ? ((yield* lastPolicyTable)?.id ?? null)
             : null,
         heldContent: new Map(
@@ -1063,7 +1092,8 @@ export const makeThreadStore = Effect.gen(function* () {
       case 'JudgeVerdictRecorded':
         return sql`
           UPDATE tool_calls SET judge_verdict = ${event.verdict}, judge_reason = ${event.reason},
-            judge_failure = ${event.failure}, judge_model_call = ${event.modelCallId}
+            judge_failure = ${event.failure}, judge_model_call = ${event.modelCallId},
+            judge_sequence = ${sequence}, judge_recorded_at = ${recordedAt}
           WHERE run_id = ${event.runId} AND id = ${event.toolCallId}
         `.pipe(Effect.asVoid);
       case 'ToolCallStarted':
@@ -1387,6 +1417,26 @@ export const makeThreadStore = Effect.gen(function* () {
 
   const events = readEvents(sql`SELECT * FROM events ORDER BY sequence`);
 
+  // Read from the log, so a table recorded at version 1 reads with its source.
+  const policyTable = Effect.map(
+    readEvents(
+      sql`SELECT * FROM events WHERE stream_id = ${policyStream} ORDER BY stream_version DESC LIMIT 1`,
+    ),
+    ([last]) =>
+      Option.fromNullishOr(last).pipe(
+        Option.flatMap(({ event, recordedAt }) =>
+          event._tag === 'PolicyTableRecorded'
+            ? Option.some<RecordedPolicyTable>({
+                tableId: event.tableId,
+                table: event.table,
+                source: event.source,
+                recordedAt,
+              })
+            : Option.none(),
+        ),
+      ),
+  );
+
   // A single SQLite snapshot. For other Threads, only the title and
   // latest exchange are needed. Never load their assistant text.
   const chatView = (name: string, selected?: string) =>
@@ -1580,6 +1630,9 @@ export const makeThreadStore = Effect.gen(function* () {
       (last) => Option.getOrUndefined(last)?.event_id ?? '',
     ),
     events,
+    policyTable,
+    judgeVerdicts: ({ agentName, limit = 20 }) =>
+      judgeVerdicts.latest(agentName, limit).pipe(Effect.mapError(toStoreError)),
     sections: readEvents(
       sql`SELECT e.* FROM agent_sections s JOIN events e ON e.event_id=s.event_id ORDER BY s.section`,
     ),

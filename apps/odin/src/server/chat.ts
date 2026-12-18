@@ -8,14 +8,13 @@ import {
   configuredJudge,
   configuredCompaction,
   configuredNotification,
-  configuredPolicy,
   connectionPool,
   grantedConnections,
   isPrivateHistory,
   makeRunStop,
-  putPolicyInForce,
   recordRun,
   recoverRuns,
+  setUpPolicy,
   startRun,
   storeFilePath,
   textAdapterFor,
@@ -32,7 +31,7 @@ import type {
   Judge,
   MemoryProvider,
   OdinConfig,
-  PolicyInForce,
+  OdinTool,
   RunInForce,
   RunStop,
 } from '@odin/core';
@@ -151,8 +150,29 @@ const serverToolsOf = (
     for (const warning of [...gathered.warnings, ...warnings]) {
       console.error(warning);
     }
-    return toolRegistry(tools);
+    return tools;
   });
+
+/**
+ * The tools a Policy rule can name, gathered on request as a Run gathers
+ * them: Odin's own, then each Connection's that answers, with the usual
+ * warning for each one left out. Only their names, Tool classes and
+ * Connections are read, so no Thread or Run is bound to them.
+ */
+export function policyTools(
+  config: OdinConfig,
+): Effect.Effect<ReadonlyArray<OdinTool>, StoreError> {
+  return Effect.gen(function* () {
+    const store = Context.get(yield* threadStoreFor(config), ThreadStore);
+    const saved = yield* readSettings(store);
+    return yield* serverToolsOf(
+      store,
+      saved.id,
+      { threadId: '', runId: '' },
+      connectionsFor(config),
+    );
+  });
+}
 
 /** The Judge of a Run of `agent` under `config`, reached through the Agent's provider `provider`. */
 function judgeOf(config: OdinConfig, agent: AgentConfig, provider: string): Judge {
@@ -216,9 +236,9 @@ function openAndRecover(config: OdinConfig, file: string) {
       }
       // Read now, so each Connection the server cannot read warns as the store opens.
       connectionsFor(config);
-      // Before recovery, so a continued Run's tool calls name a recorded table.
-      const policy = configuredPolicy(config);
-      yield* putPolicyInForce(policy).pipe(Effect.provideContext(storeContext));
+      // Before recovery, so a continued Run's tool calls are decided under a
+      // recorded table. The file's section only sets up a new store.
+      yield* setUpPolicy(config.policy).pipe(Effect.provideContext(storeContext));
       const saved = yield* readSettings(store);
       const agent = runtimeAgent(config, saved);
       memory = yield* openMemory(config, file, store, saved.id).pipe(Scope.provide(scope));
@@ -267,7 +287,6 @@ function openAndRecover(config: OdinConfig, file: string) {
         (run) =>
           startContinuation({
             agent,
-            policy,
             config,
             judge: agent === undefined ? undefined : judgeOf(config, agent, saved.model.provider),
             provider: saved.model.provider,
@@ -301,7 +320,6 @@ function missingProvider(name: string) {
  */
 function startContinuation({
   agent,
-  policy,
   judge,
   config,
   provider,
@@ -310,7 +328,6 @@ function startContinuation({
   connections,
 }: {
   readonly agent: AgentConfig | undefined;
-  readonly policy: PolicyInForce;
   readonly config: OdinConfig;
   /** The Judge of the Run's reviewed calls, when the Agent can run. */
   readonly judge: Judge | undefined;
@@ -351,7 +368,6 @@ function startContinuation({
     const response = yield* streamRun({
       agent,
       adapter,
-      policy,
       judge,
       config,
       provider,
@@ -416,7 +432,6 @@ export function openThreadStoreAtBoot(): Promise<void> {
 function streamRun({
   agent,
   adapter,
-  policy,
   judge,
   config,
   provider,
@@ -430,8 +445,6 @@ function streamRun({
 }: {
   readonly agent: AgentConfig;
   readonly adapter: AnyTextAdapter;
-  /** The Policy table in force, which decides each tool call. */
-  readonly policy: PolicyInForce;
   readonly config: OdinConfig;
   /** The Judge of the calls the Policy marks review. */
   readonly judge: Judge;
@@ -447,11 +460,13 @@ function streamRun({
   readonly connections: ConnectionPool;
 }): Effect.Effect<Response, StoreError> {
   return Effect.gen(function* () {
-    const serverTools = yield* serverToolsOf(
-      Context.get(storeContext, ThreadStore),
-      agent.name,
-      { threadId, runId },
-      connections,
+    const serverTools = toolRegistry(
+      yield* serverToolsOf(
+        Context.get(storeContext, ThreadStore),
+        agent.name,
+        { threadId, runId },
+        connections,
+      ),
     );
     const recalled = memory ? yield* memory.recall : '';
     const replyAgent = recalled
@@ -463,7 +478,6 @@ function streamRun({
       step,
       model: { provider, model: agent.model.model },
       tools: serverTools,
-      policy,
       judge,
       compaction: {
         ...configuredCompaction({ config, agent, provider, env: process.env }),
@@ -573,7 +587,6 @@ export function respondToChat(request: Request): Effect.Effect<Response> {
         return yield* streamRun({
           agent,
           adapter,
-          policy: configuredPolicy(config),
           config,
           judge: judgeOf(config, agent, saved.model.provider),
           provider: saved.model.provider,
@@ -776,9 +789,10 @@ const decodeAnswerRequest = Schema.decodeUnknownEffect(Schema.fromJsonString(Ans
 /**
  * Answers the owner's answer to an Approval (docs/thread-store.md, "Waiting
  * for the owner"): records it, and when it answers the last Approval its Run
- * waits on, continues the Run in this request, under the Policy and the Agent
- * settings in force now, and answers once the continuation's first chunk is in
- * its new live output. Nothing is recorded when the Agent cannot run.
+ * waits on, continues the Run in this request, under the Agent settings in
+ * force now, deciding each call under the Policy table in force when it is
+ * decided, and answers once the continuation's first chunk is in its new live
+ * output. Nothing is recorded when the Agent cannot run.
  */
 export function respondToApproval(request: Request): Effect.Effect<Response> {
   return Effect.gen(function* () {
@@ -845,7 +859,6 @@ export function respondToApproval(request: Request): Effect.Effect<Response> {
       const { run } = continued.value;
       yield* startContinuation({
         agent,
-        policy: configuredPolicy(config),
         config,
         judge: judgeOf(config, agent, saved.model.provider),
         provider: saved.model.provider,

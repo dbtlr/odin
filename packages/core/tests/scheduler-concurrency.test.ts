@@ -295,7 +295,12 @@ test('overlapping executions that finish out of order each report on their own f
 
 /** The commands a crashed server left behind for the fixed call of execution x1: its decision and start. */
 const decidedAndStarted = (callId: string): ReadonlyArray<Command> => [
-  { _tag: 'RecordPolicyTable', tableId: defaultPolicy.id, table: defaultPolicy.table } as const,
+  {
+    _tag: 'RecordPolicyTable',
+    tableId: defaultPolicy.id,
+    table: defaultPolicy.table,
+    source: 'file',
+  } as const,
   {
     _tag: 'DecideToolCall',
     runId: 'x1',
@@ -522,7 +527,6 @@ test('an edit between planning and claiming cannot run the old instructions with
         const initial = yield* scheduleOn('check', check('first'));
         const store = yield* ThreadStore;
         const scheduler = makeScheduler({
-          policy: Effect.succeed(defaultPolicy),
           tools: Effect.succeed([]),
           model: Effect.succeed(undefined),
           inForce: store

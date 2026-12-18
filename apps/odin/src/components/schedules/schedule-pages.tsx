@@ -382,7 +382,11 @@ export function RunPage({
           </div>
         ) : (
           <div key={approval.id} className="run-approval">
-            <ApprovalFold approval={slipApproval(approval)} name={context.name} />
+            <ApprovalFold
+              approval={slipApproval(approval)}
+              name={context.name}
+              asked={{ schedule: schedule.id }}
+            />
           </div>
         ),
       )}

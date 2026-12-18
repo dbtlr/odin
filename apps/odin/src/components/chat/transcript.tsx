@@ -7,6 +7,7 @@ import type { PageIdentity } from '../../server/agent-identity.ts';
 import { AgentAvatar } from '../agent-avatar.tsx';
 import { SendArrow } from './composer.tsx';
 import { ApprovalEntry } from './approval.tsx';
+import type { AskedFor } from './approval.tsx';
 import type { AnswerApproval } from './approval.tsx';
 import { Chevron } from './chevron.tsx';
 import { activeState, clock, duration, Glyph } from './status.tsx';
@@ -19,6 +20,8 @@ interface ReplyProps {
   readonly liveText?: string;
   /** Answers one of the Run's Approvals. */
   readonly answer?: AnswerApproval;
+  /** The Run's Principal, for an answered Approval's link to a new Policy rule. */
+  readonly asked?: AskedFor;
 }
 /** How long a tool ran: whole seconds or minutes, and "under 1s" for anything shorter. */
 function toolTime(ms: number) {
@@ -138,7 +141,12 @@ export function Prose({ text, live }: { readonly text: string; readonly live?: b
  * call order. Only the text after the last of them can still be streaming.
  * One that Stop retired is not among them: it folds above the stopped reply.
  */
-function said(entry: TranscriptEntry, name: string, answer: AnswerApproval | undefined) {
+function said(
+  entry: TranscriptEntry,
+  name: string,
+  answer: AnswerApproval | undefined,
+  asked: AskedFor | undefined,
+) {
   const approvals = (entry.approvals ?? []).filter(({ state }) => state !== 'retired');
   const parts: Array<ReactNode> = [];
   let from = 0;
@@ -149,7 +157,13 @@ function said(entry: TranscriptEntry, name: string, answer: AnswerApproval | und
     }
     for (const approval of approvals.filter(({ afterReplies }) => afterReplies === at)) {
       parts.push(
-        <ApprovalEntry key={approval.id} approval={approval} name={name} answer={answer} />,
+        <ApprovalEntry
+          key={approval.id}
+          approval={approval}
+          name={name}
+          answer={answer}
+          asked={asked}
+        />,
       );
     }
     from = at;
@@ -157,7 +171,7 @@ function said(entry: TranscriptEntry, name: string, answer: AnswerApproval | und
   return { parts, rest: entry.replies.slice(from).join('\n\n') };
 }
 
-export function Reply({ entry, identity, again, pending, liveText, answer }: ReplyProps) {
+export function Reply({ entry, identity, again, pending, liveText, answer, asked }: ReplyProps) {
   const active = liveText ? 'replying' : activeState(entry);
   const retry = again && (
     <Button
@@ -182,6 +196,7 @@ export function Reply({ entry, identity, again, pending, liveText, answer }: Rep
             name={identity.name}
             answer={answer}
             ended={ended}
+            asked={asked}
           />
         ))}
         <Collapsible key={again ? 'latest' : 'past'} className="failure" defaultOpen={!!again}>
@@ -199,7 +214,7 @@ export function Reply({ entry, identity, again, pending, liveText, answer }: Rep
       </>
     );
   }
-  const { parts, rest } = said(entry, identity.name, answer);
+  const { parts, rest } = said(entry, identity.name, answer, asked);
   const text = active ? (liveText ?? '') : rest;
   const stopped = entry.status === 'stopped';
   // Slips that Stop retired unanswered fold above the stopped reply, in call order.
@@ -207,7 +222,13 @@ export function Reply({ entry, identity, again, pending, liveText, answer }: Rep
   return (
     <>
       {retired.map((approval) => (
-        <ApprovalEntry key={approval.id} approval={approval} name={identity.name} answer={answer} />
+        <ApprovalEntry
+          key={approval.id}
+          approval={approval}
+          name={identity.name}
+          answer={answer}
+          asked={asked}
+        />
       ))}
       <div className="reply">
         <Collapsible>

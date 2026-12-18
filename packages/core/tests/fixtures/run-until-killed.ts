@@ -42,6 +42,7 @@ import {
   lookupWord,
   sendNote,
   toolCallIds,
+  underPolicy,
 } from './test-tools.ts';
 
 const [file, point = 'reply'] = process.argv.slice(2);
@@ -179,30 +180,32 @@ function loop({
   readonly newToolCallId?: () => string;
 }) {
   const model = scriptedCompletions(replies);
-  return recordRun({
-    runId: 'r1',
-    threadId: 't1',
-    step,
-    model: modelSelection,
-    tools,
+  return underPolicy(
     policy,
-    newToolCallId,
-    newApprovalId: () => 'approval-1',
-    chunks: (wrapFetch) =>
-      Stream.unwrap(
-        Effect.map(threadModelMessages('t1'), (messages) =>
-          startRun({
-            agent,
-            adapter: model.adapter,
-            messages,
-            threadId: 't1',
-            runId: 'r1',
-            tools,
-            wrapFetch: model.wrapFetch(wrapFetch),
-          }),
+    recordRun({
+      runId: 'r1',
+      threadId: 't1',
+      step,
+      model: modelSelection,
+      tools,
+      newToolCallId,
+      newApprovalId: () => 'approval-1',
+      chunks: (wrapFetch) =>
+        Stream.unwrap(
+          Effect.map(threadModelMessages('t1'), (messages) =>
+            startRun({
+              agent,
+              adapter: model.adapter,
+              messages,
+              threadId: 't1',
+              runId: 'r1',
+              tools,
+              wrapFetch: model.wrapFetch(wrapFetch),
+            }),
+          ),
         ),
-      ),
-  });
+    }),
+  );
 }
 
 /** Runs an Approval point's scenario until it reaches the point. */
@@ -252,29 +255,31 @@ const program = Effect.gen(function* () {
   if (judging !== undefined) {
     const tools = toolRegistry(judging.tools);
     const model = scriptedCompletions(judging.replies);
-    return yield* recordRun({
-      runId: 'r1',
-      threadId: 't1',
-      model: modelSelection,
-      tools,
-      policy: defaultPolicy,
-      judge: judging.judge,
-      newToolCallId: toolCallIds(),
-      chunks: (wrapFetch) =>
-        Stream.unwrap(
-          Effect.map(threadModelMessages('t1'), (messages) =>
-            startRun({
-              agent,
-              adapter: model.adapter,
-              messages,
-              threadId: 't1',
-              runId: 'r1',
-              tools,
-              wrapFetch: model.wrapFetch(wrapFetch),
-            }),
+    return yield* underPolicy(
+      defaultPolicy,
+      recordRun({
+        runId: 'r1',
+        threadId: 't1',
+        model: modelSelection,
+        tools,
+        judge: judging.judge,
+        newToolCallId: toolCallIds(),
+        chunks: (wrapFetch) =>
+          Stream.unwrap(
+            Effect.map(threadModelMessages('t1'), (messages) =>
+              startRun({
+                agent,
+                adapter: model.adapter,
+                messages,
+                threadId: 't1',
+                runId: 'r1',
+                tools,
+                wrapFetch: model.wrapFetch(wrapFetch),
+              }),
+            ),
           ),
-        ),
-    }).pipe(Stream.runDrain);
+      }),
+    ).pipe(Stream.runDrain);
   }
   const run = scenario();
   if (run === undefined) {
@@ -292,28 +297,30 @@ const program = Effect.gen(function* () {
   }
   const tools = toolRegistry(run.tools);
   const model = scriptedCompletions(run.replies);
-  yield* recordRun({
-    runId: 'r1',
-    threadId: 't1',
-    model: modelSelection,
-    tools,
-    policy: allowConsequential,
-    newToolCallId: toolCallIds(),
-    chunks: (wrapFetch) =>
-      Stream.unwrap(
-        Effect.map(threadModelMessages('t1'), (messages) =>
-          startRun({
-            agent,
-            adapter: model.adapter,
-            messages,
-            threadId: 't1',
-            runId: 'r1',
-            tools,
-            wrapFetch: model.wrapFetch(wrapFetch),
-          }),
+  yield* underPolicy(
+    allowConsequential,
+    recordRun({
+      runId: 'r1',
+      threadId: 't1',
+      model: modelSelection,
+      tools,
+      newToolCallId: toolCallIds(),
+      chunks: (wrapFetch) =>
+        Stream.unwrap(
+          Effect.map(threadModelMessages('t1'), (messages) =>
+            startRun({
+              agent,
+              adapter: model.adapter,
+              messages,
+              threadId: 't1',
+              runId: 'r1',
+              tools,
+              wrapFetch: model.wrapFetch(wrapFetch),
+            }),
+          ),
         ),
-      ),
-  }).pipe(
+    }),
+  ).pipe(
     Stream.tap((chunk) => (run.reached(chunk) ? streaming : Effect.void)),
     Stream.runDrain,
   );

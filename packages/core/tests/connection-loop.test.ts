@@ -17,6 +17,7 @@ import { ThreadStore } from '../src/thread-store/store.ts';
 import { toolRegistry } from '../src/tools.ts';
 import type { ToolClass, ToolRegistry } from '../src/tools.ts';
 import { agent, inForce, modelSelection, owner, tempStoreRunner, toolCallIds } from './fixtures.ts';
+import { underPolicy } from './fixtures/test-tools.ts';
 import { scriptedCompletions } from './fixtures/chat-completions.ts';
 import type { ScriptedReply } from './fixtures/chat-completions.ts';
 
@@ -74,30 +75,32 @@ function runLoop({
   let approvals = 0;
   const model = scriptedCompletions(responses);
   return Stream.runDrain(
-    recordRun({
-      runId: 'r1',
-      threadId: 't1',
-      step,
-      model: modelSelection,
-      tools,
+    underPolicy(
       policy,
-      newToolCallId: toolCallIds(),
-      newApprovalId: () => `approval-${++approvals}`,
-      chunks: (wrapFetch) =>
-        Stream.unwrap(
-          Effect.map(threadModelMessages('t1'), (messages) =>
-            startRun({
-              agent,
-              adapter: model.adapter,
-              messages,
-              threadId: 't1',
-              runId: 'r1',
-              tools,
-              wrapFetch: model.wrapFetch(wrapFetch),
-            }),
+      recordRun({
+        runId: 'r1',
+        threadId: 't1',
+        step,
+        model: modelSelection,
+        tools,
+        newToolCallId: toolCallIds(),
+        newApprovalId: () => `approval-${++approvals}`,
+        chunks: (wrapFetch) =>
+          Stream.unwrap(
+            Effect.map(threadModelMessages('t1'), (messages) =>
+              startRun({
+                agent,
+                adapter: model.adapter,
+                messages,
+                threadId: 't1',
+                runId: 'r1',
+                tools,
+                wrapFetch: model.wrapFetch(wrapFetch),
+              }),
+            ),
           ),
-        ),
-    }),
+      }),
+    ),
   );
 }
 

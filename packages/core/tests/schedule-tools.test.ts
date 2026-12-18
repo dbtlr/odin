@@ -15,6 +15,7 @@ import { recordRun } from '../src/thread-store/record-run.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { toolRegistry } from '../src/tools.ts';
 import { agent, inForce, modelSelection, owner, tempStoreRunner, toolCallIds } from './fixtures.ts';
+import { underPolicy } from './fixtures/test-tools.ts';
 import { scriptedCompletions } from './fixtures/chat-completions.ts';
 import type { ScriptedReply } from './fixtures/chat-completions.ts';
 import { at, countingTool, setTime, testScheduler } from './fixtures/scheduler.ts';
@@ -56,33 +57,35 @@ function loop(
     const model = scriptedCompletions(responses);
     let approvals = 0;
     yield* Stream.runDrain(
-      recordRun({
-        runId,
-        threadId: 't1',
-        step,
-        model: modelSelection,
-        tools,
+      underPolicy(
         policy,
-        newToolCallId: toolCallIds(),
-        newApprovalId: () => {
-          approvals += 1;
-          return `${runId}-approval-${approvals}`;
-        },
-        chunks: (wrapFetch) =>
-          Stream.unwrap(
-            Effect.map(threadModelMessages('t1'), (messages) =>
-              startRun({
-                agent,
-                adapter: model.adapter,
-                messages,
-                threadId: 't1',
-                runId,
-                tools,
-                wrapFetch: model.wrapFetch(wrapFetch),
-              }),
+        recordRun({
+          runId,
+          threadId: 't1',
+          step,
+          model: modelSelection,
+          tools,
+          newToolCallId: toolCallIds(),
+          newApprovalId: () => {
+            approvals += 1;
+            return `${runId}-approval-${approvals}`;
+          },
+          chunks: (wrapFetch) =>
+            Stream.unwrap(
+              Effect.map(threadModelMessages('t1'), (messages) =>
+                startRun({
+                  agent,
+                  adapter: model.adapter,
+                  messages,
+                  threadId: 't1',
+                  runId,
+                  tools,
+                  wrapFetch: model.wrapFetch(wrapFetch),
+                }),
+              ),
             ),
-          ),
-      }),
+        }),
+      ),
     );
   });
 }

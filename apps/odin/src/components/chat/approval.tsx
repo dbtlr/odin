@@ -1,4 +1,5 @@
 import type { ApprovalAnswer, ApprovalReason, ExchangeApproval, ThreadSummary } from '@odin/core';
+import { Link } from '@tanstack/react-router';
 import { Button } from '@ui-sdk/react/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible';
 import {
@@ -190,17 +191,68 @@ export function ApprovalSlip({ approval, name, onAnswer, heading }: SlipProps) {
   );
 }
 
+/** Who was behind the Run that asked: the owner in chat, or one Schedule's execution. */
+export type AskedFor = 'owner' | { readonly schedule: string };
+
+const Forward = () => (
+  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" className="forward">
+    <path
+      d="m6 3 5 5-5 5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+/**
+ * Opens the Policy page with a new rule for the tool this Approval asked
+ * about and the Run's Principal, its outcome left for the owner to pick.
+ * Only the Policy and the Judge ask in ways a rule can change.
+ */
+function MakeRuleLink({
+  approval,
+  asked,
+}: {
+  readonly approval: ExchangeApproval;
+  readonly asked: AskedFor;
+}) {
+  if (approval.why.source === 'owner-choice') {
+    return null;
+  }
+  return (
+    <Link
+      className="make-rule-link"
+      to="/chat"
+      search={(previous) => ({
+        thread: previous.thread,
+        settings: 'policy',
+        draftTool: approval.toolName,
+        draftSchedule: asked === 'owner' ? undefined : asked.schedule,
+      })}
+    >
+      Make a rule for this tool
+      <Forward />
+    </Link>
+  );
+}
+
 /** A slip once answered or retired: one line that opens to what was asked. */
 export function ApprovalFold({
   approval,
   name,
   trigger,
   ended,
+  asked,
 }: {
   readonly approval: ExchangeApproval;
   readonly name: string;
   readonly trigger?: Ref<HTMLButtonElement>;
   readonly ended?: EndedUnanswered;
+  /** The Run's Principal, which a new rule from the fold's link is for; without it the fold has no link. */
+  readonly asked?: AskedFor;
 }) {
   return (
     <Collapsible className="approval-fold">
@@ -212,6 +264,7 @@ export function ApprovalFold({
       <CollapsiblePanel className="details">
         <p className="slip-request">{question(approval).request}</p>
         <p className="fold-detail">{question(approval).detail ?? whyItAsked(approval.why, name)}</p>
+        {asked && <MakeRuleLink approval={approval} asked={asked} />}
       </CollapsiblePanel>
     </Collapsible>
   );
@@ -226,12 +279,14 @@ export function ApprovalEntry({
   name,
   answer,
   ended,
+  asked,
 }: {
   readonly approval: ExchangeApproval;
   readonly name: string;
   readonly answer?: AnswerApproval;
   /** Set for a Run that failed or was cut off, so an unanswered fold says so. */
   readonly ended?: EndedUnanswered;
+  readonly asked?: AskedFor;
 }) {
   const answered = useRef(false);
   const fold = useRef<HTMLButtonElement>(null);
@@ -243,7 +298,9 @@ export function ApprovalEntry({
     }
   }, [open]);
   if (!open) {
-    return <ApprovalFold approval={approval} name={name} trigger={fold} ended={ended} />;
+    return (
+      <ApprovalFold approval={approval} name={name} trigger={fold} ended={ended} asked={asked} />
+    );
   }
   return (
     <ApprovalSlip

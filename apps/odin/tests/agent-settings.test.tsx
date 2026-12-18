@@ -172,7 +172,7 @@ test('a save refused as stale keeps the draft until Discard loads the current va
     'Another device saved Instructions first.',
   );
   expect(field.value).toBe('Answer briefly. Use lists.');
-  expect((await row(/^Instructions/)).textContent).toContain('Not saved');
+  expect((await row(/^Instructions/)).textContent).toContain('Not saved, changed elsewhere');
 
   await user.click(screen.getByRole('button', { name: 'Save' }));
   expect(posts.at(-1)?.revision).toBe('b');

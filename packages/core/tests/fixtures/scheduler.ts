@@ -16,6 +16,7 @@ import type { OdinTool, ToolClass } from '../../src/tools.ts';
 import { scriptedCompletions } from './chat-completions.ts';
 import type { ScriptedReply } from './chat-completions.ts';
 import { agent, inForce, modelSelection } from './store-commands.ts';
+import { recordPolicy } from './test-tools.ts';
 
 /** The ids the scheduler gives executions in a test: `x1`, `x2`, and so on. */
 export function executionIds(): () => string {
@@ -50,7 +51,6 @@ export function testScheduler({
 } = {}) {
   const model = replies === undefined ? undefined : scriptedCompletions(replies);
   const scheduler = makeScheduler({
-    policy: Effect.succeed(policy),
     ...(judge !== undefined && { judge }),
     ...(memory !== undefined && { memory }),
     ...(liveRuns !== undefined && { liveRuns }),
@@ -76,7 +76,17 @@ export function testScheduler({
     inForce: Effect.succeed(inForce),
     newId,
   });
-  return { scheduler, model };
+  // The scheduler's Runs decide under the store's table, recorded before it claims.
+  const withPolicy = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.andThen(recordPolicy(policy), effect);
+  return {
+    scheduler: {
+      ...scheduler,
+      claim: (agentName: string) => withPolicy(scheduler.claim(agentName)),
+      tick: (agentName: string) => withPolicy(scheduler.tick(agentName)),
+    },
+    model,
+  };
 }
 
 /** Runs `program` on the store at the time `iso`, with the clock under the test's control. */

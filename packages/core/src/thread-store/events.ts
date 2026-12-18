@@ -392,10 +392,28 @@ export const PolicyRuleRef = Schema.Union([
 ]);
 export type PolicyRuleRef = typeof PolicyRuleRef.Type;
 
-/** The table in force, recorded whenever it differs from the last one recorded. `tableId` names it. */
+const policyTableRecordedV1 = Schema.TaggedStruct('PolicyTableRecorded', {
+  tableId: Schema.String,
+  table: PolicyTable,
+});
+
+/**
+ * Where a recorded Policy table came from: the configuration file that set
+ * up the store, the owner's save from the Policy page, or a start that
+ * recorded the server's new default rows under the same rules.
+ */
+export const PolicyTableSource = Schema.Literals(['file', 'owner', 'server']);
+export type PolicyTableSource = typeof PolicyTableSource.Type;
+
+/**
+ * A Policy table recorded in the store, which is in force until the next one.
+ * `tableId` names it by its table alone, never by its source. Version 1 was
+ * set up from the configuration file, so it reads as `file`.
+ */
 export const PolicyTableRecorded = Schema.TaggedStruct('PolicyTableRecorded', {
   tableId: Schema.String,
   table: PolicyTable,
+  source: PolicyTableSource,
 });
 
 /** Which of the owner's choices a tool's check protects: a Thread's title, its Topic, or what a Schedule may do. */
@@ -891,7 +909,7 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   RunContinued: 2,
   ThreadCompacted: 1,
   AssistantMessageRecorded: 3,
-  PolicyTableRecorded: 1,
+  PolicyTableRecorded: 2,
   ToolCallDecided: 4,
   ToolCallStarted: 2,
   ToolCallEnded: 3,
@@ -988,6 +1006,9 @@ const decodeToolCallDecidedV3 = Schema.decodeUnknownEffect(
 );
 const decodeApprovalRequestedV2 = Schema.decodeUnknownEffect(
   Schema.fromJsonString(approvalRequestedV2),
+);
+const decodePolicyTableRecordedV1 = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(policyTableRecordedV1),
 );
 const decodeCurrent = Schema.decodeUnknownEffect(Schema.fromJsonString(OdinEvent));
 
@@ -1122,6 +1143,13 @@ export function decodeStoredEvent({
   if (type === 'ApprovalRequested' && version === 1) {
     // Version 1 asked for the Policy or the Judge only, so it reads as written.
     return decodeApprovalRequestedV1(payload).pipe(Effect.mapError(() => invalid));
+  }
+  if (type === 'PolicyTableRecorded' && version === 1) {
+    // Only the configuration file set up a table before version 2.
+    return decodePolicyTableRecordedV1(payload).pipe(
+      Effect.mapError(() => invalid),
+      Effect.map((event): OdinEvent => ({ ...event, source: 'file' })),
+    );
   }
   if (!isOdinEventType(type) || currentEventVersion[type] !== version) {
     return Effect.fail(

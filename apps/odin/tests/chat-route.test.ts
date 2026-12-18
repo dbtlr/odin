@@ -8,12 +8,18 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
-import { ThreadStore, defaultPolicy, threadStoreLayer } from '@odin/core';
+import {
+  ThreadStore,
+  defaultPolicy,
+  policyFileDiffers,
+  savePolicy,
+  threadStoreLayer,
+} from '@odin/core';
 import type { AttachmentInput, Command } from '@odin/core';
 import { Effect, Option, Schema } from 'effect';
 import { createServer } from 'vite-plus';
 import type { ViteDevServer } from 'vite-plus';
-import { afterAll, afterEach, beforeAll, expect, test } from 'vite-plus/test';
+import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vite-plus/test';
 
 const appRoot = fileURLToPath(new URL('..', import.meta.url));
 const instructions = 'You are Odin. Answer briefly.';
@@ -2216,16 +2222,60 @@ async function restartWithMemory(memory: unknown, deny?: string) {
     Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
   )(await readFile(configFile, 'utf8'));
   await app.close();
-  await writeFile(
-    configFile,
-    JSON.stringify({
-      ...original,
-      memory,
-      policy: deny ? { rules: [{ tool: deny, outcome: 'deny' }] } : undefined,
+  await writeFile(configFile, JSON.stringify({ ...original, memory }));
+  app = await startApp();
+  // The store owns the Policy: the owner saves a deny from Settings, not the file.
+  await saveRules(deny ? [{ tool: deny, outcome: 'deny' }] : []);
+}
+
+/** Saves `rules` as the Policy in force, as the owner does from the Policy page. */
+function saveRules(rules: ReadonlyArray<Schema.Json>) {
+  return readStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      const { tableId } = Option.getOrThrow(yield* store.policyTable);
+      yield* savePolicy({ revision: tableId, rules });
     }),
   );
-  app = await startApp();
 }
+
+/** The Policy table the store holds now. */
+const tableInForce = () =>
+  readStore(
+    Effect.map(
+      Effect.flatMap(ThreadStore, (store) => store.policyTable),
+      Option.getOrThrow,
+    ),
+  );
+
+test('a restart with a changed policy section keeps the stored Policy and warns that the file differs', async () => {
+  await loadThread('policy-before');
+  const before = await tableInForce();
+  const warn = vi.spyOn(console, 'error');
+  const configFile = join(configDirectory, 'odin.config.json');
+  const original = await readFile(configFile, 'utf8');
+  try {
+    await app.close();
+    await writeFile(
+      configFile,
+      JSON.stringify({
+        ...Schema.decodeUnknownSync(
+          Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json)),
+        )(original),
+        policy: { rules: [{ tool: 'search_history', outcome: 'deny' }] },
+      }),
+    );
+    app = await startApp();
+    await loadThread('policy-after');
+    expect(await tableInForce()).toEqual(before);
+    expect(warn).toHaveBeenCalledWith(policyFileDiffers);
+  } finally {
+    warn.mockRestore();
+    await app.close();
+    await writeFile(configFile, original);
+    app = await startApp();
+  }
+});
 
 test('briefs can be edited without a provider and follow instructions in order across restarts', async () => {
   await restartWithMemory(false);

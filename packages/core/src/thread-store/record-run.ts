@@ -10,7 +10,7 @@ import { Cause, Clock, Deferred, Effect, Exit, Option, Ref, Stream } from 'effec
 import { ConfigError } from '../agent-config.ts';
 import { consultJudge, judgeCaseOf } from '../judge.ts';
 import type { Judge } from '../judge.ts';
-import { decidePolicy, defaultPolicy, policyPrincipalOf } from '../policy.ts';
+import { decidePolicy, policyPrincipalOf } from '../policy.ts';
 import type { PolicyDecision, PolicyInForce } from '../policy.ts';
 import { isToolOutput, toolRegistry } from '../tools.ts';
 import type { OdinTool, ToolRegistry } from '../tools.ts';
@@ -185,6 +185,35 @@ function actionFor(decision: PolicyDecision, checked: OwnerChoiceCheck | null): 
     }
   }
 }
+
+/**
+ * A call's decision as the loop acts on it: the commands that record it, what
+ * the tool's check read, what the loop does, and the version an advance
+ * approval binds the call to, which the tool enforces.
+ */
+interface Decided {
+  readonly commands: ReadonlyArray<Command>;
+  readonly checked: OwnerChoiceCheck | null;
+  readonly action: PolicyAction;
+  readonly expectedVersion: string | undefined;
+}
+
+/**
+ * How a review ended: its verdict committed with the call's decision, or the
+ * owner saved a table that decided the call again with another outcome.
+ */
+type Judged =
+  | { readonly kind: 'judged'; readonly decided: Decided }
+  | { readonly kind: 'decided again'; readonly decided: Decided };
+
+/** Whether the store refused a decision because the owner saved another table since. */
+const isTableChanged = (error: StoreError | CommandRejected): boolean =>
+  error._tag === 'CommandRejected' && error.rule === 'PolicyTableNotRecorded';
+
+const noPolicyTable = new StoreError({
+  message:
+    'Thread store: no Policy table is recorded, so no tool call can be decided. The server records one when it opens the store.',
+});
 
 /** How a tool call ends, as End tool call records it. */
 type ToolCallEnd = Omit<Extract<Command, { _tag: 'EndToolCall' }>, '_tag' | 'runId' | 'step'>;
@@ -367,9 +396,11 @@ export interface JudgeEvidence {
  * from `newToolCallId`, used everywhere after; the provider's id stays only in
  * the Model call's record of the response. A reply that called no
  * tool ends the Run, and Run completed commits next. Otherwise the Policy
- * decides each tool call before it starts (ADR-0003), from the Tool class and
- * the Principal of the Run's Input, and the decision commits with the call's
- * start, its refusal, or its Approval. A call the Policy reviews goes to
+ * decides each tool call before it starts (ADR-0003), under the table the
+ * store recorded last, from the Tool class and the Principal of the Run's
+ * Input, and the decision commits with the call's start, its refusal, or its
+ * Approval. When the owner saved another table before that commit, the call
+ * is decided again under it. A call the Policy reviews goes to
  * `judge`, whose verdict runs it or asks the owner. A call that runs is
  * recorded as started before its tool runs, and its result or error after,
  * with the time it took; a call that the Policy does not allow reaches its
@@ -395,7 +426,6 @@ export function recordRun({
   model,
   chunks,
   tools = toolRegistry([]),
-  policy = defaultPolicy,
   stop,
   maxModelCalls = maxModelCallsPerRun,
   newToolCallId = odinToolCallId,
@@ -420,8 +450,6 @@ export function recordRun({
   ) => Stream.Stream<StreamChunk, AIError | StoreError, ThreadStore>;
   /** The tools the Run can call. None by default. */
   readonly tools?: ToolRegistry;
-  /** The Policy table in force, which decides each tool call. The default rows alone by default. */
-  readonly policy?: PolicyInForce;
   readonly stop?: RunStop;
   /** The most Model calls the Run may make, counted across restarts and including one a restart cut off. */
   readonly maxModelCalls?: number;
@@ -769,6 +797,90 @@ export function recordRun({
           return ended;
         });
 
+      /** The Policy table in force now: the last one the store recorded (ADR-0003). */
+      const tableInForce: Effect.Effect<PolicyInForce, StoreError> = Effect.flatMap(
+        store.policyTable,
+        Option.match({
+          onNone: () => Effect.fail(noPolicyTable),
+          onSome: ({ tableId, table }) => Effect.succeed({ id: tableId, table }),
+        }),
+      );
+
+      /**
+       * Decides an open call under the table in force now: the Policy's
+       * outcome, the scheduler's advance approval for its own fixed call, and
+       * what the tool's check reads, which can only raise the outcome. The
+       * commands record the decision, naming the table, and commit with what
+       * the loop does with it.
+       */
+      const decideCall = (
+        call: ToolCallRecord,
+        tool: OdinTool,
+        principal: Principal,
+      ): Effect.Effect<Decided, StoreError, ThreadStore> =>
+        Effect.gen(function* () {
+          const policy = yield* tableInForce;
+          // The tool's check reads the store beside the Policy, which reads no
+          // arguments, and can only raise the Policy's outcome (ADR-0003).
+          const policyDecision = decidePolicy({
+            table: policy.table,
+            principal: policyPrincipalOf(principal),
+            tool,
+          });
+          // Only the scheduler's own call can use the Schedule's advance approval.
+          const { advanceApproval, ...decision } =
+            fixedCall !== undefined && call.id === fixedCall.id
+              ? decideFixedCall({
+                  decision: policyDecision,
+                  table: policy.table,
+                  tool,
+                  argumentsText: call.arguments,
+                  approval: fixedCall.approval,
+                })
+              : { ...policyDecision, advanceApproval: null };
+          const checked = checkRecord(yield* tool.check(call.arguments), decision.outcome);
+          const raised = checked?.raised === true;
+          return {
+            commands: [
+              {
+                _tag: 'DecideToolCall',
+                runId,
+                toolCallId: call.id,
+                toolClass: tool.toolClass,
+                principal,
+                tableId: policy.id,
+                ...decision,
+                outcome: raised ? 'ask' : decision.outcome,
+                ownerChoice: checked,
+                advanceApproval: raised ? null : advanceApproval,
+              },
+            ],
+            checked,
+            action: actionFor(decision, checked),
+            expectedVersion: raised ? undefined : advanceApproval?.version,
+          };
+        });
+
+      /**
+       * Runs `attempt`, and runs it again from the step it started at while
+       * the store refuses its decision because the owner saved another table
+       * after the call was decided, so the call is decided again under it.
+       */
+      const whileTableChanges = <A, R>(
+        attempt: Effect.Effect<A, StoreError | CommandRejected, R>,
+      ): Effect.Effect<A, StoreError | CommandRejected, R> =>
+        Effect.gen(function* () {
+          const { nextStep } = yield* Ref.get(recording);
+          return yield* attempt.pipe(
+            Effect.catchIf(isTableChanged, () =>
+              Effect.andThen(
+                Ref.update(recording, (state) => ({ ...state, nextStep })),
+                whileTableChanges(attempt),
+              ),
+            ),
+          );
+        });
+
       /**
        * Runs a call the Policy or the owner allowed, after recording
        * `commands` with its start when `start` is true. A call whose arguments
@@ -899,24 +1011,26 @@ export function recordRun({
        * `judge`, its own Context and the step of the reply that made the
        * call; it is no step of the Run, and its request and answer never
        * enter a reply's context. Its end commits in one transaction with
-       * `decided`, the verdict and the start, failure or Approval of the call,
-       * so a call is judged at most once. A call whose
-       * arguments do not fit fails without a Judge. A call cut off by a stop
-       * or a restart before that commit has no decision, so a Run that
-       * continues judges it again.
+       * the decision, the verdict and the start, failure or Approval of the
+       * call, so a call is judged at most once. When the owner saved another
+       * table since the call was decided, the call is decided again: a review
+       * keeps the verdict, which the table does not change, and any other
+       * outcome ends the Judge's Model call with no verdict and is acted on.
+       * A call whose arguments do not fit fails without a Judge. A call cut
+       * off by a stop or a restart before that commit has no decision, so a
+       * Run that continues judges it again.
        */
       const review = (
         call: ToolCallRecord,
         tool: OdinTool,
         principal: Principal,
-        decided: ReadonlyArray<Command>,
-        recorded: OwnerChoiceCheck | null,
-      ) =>
+        decided: Decided,
+      ): Effect.Effect<Option.Option<ToolCallEnd>, StoreError | CommandRejected, ThreadStore> =>
         Effect.gen(function* () {
-          const prepared = yield* Effect.exit(tool.prepare(call.arguments, recorded));
+          const prepared = yield* Effect.exit(tool.prepare(call.arguments, decided.checked));
           if (Exit.isFailure(prepared)) {
             return Option.some(
-              yield* endWith(decided, notStarted(call, failureReason(prepared.cause))),
+              yield* endWith(decided.commands, notStarted(call, failureReason(prepared.cause))),
             );
           }
           const modelCallId = randomUUID();
@@ -955,64 +1069,84 @@ export function recordRun({
             // Recovery treats a recorded write start as a possible effect. If the
             // owner revoked the grant during review, record the failure instead.
             const revoked = verdict === 'run' ? yield* revokedCall(call, tool) : undefined;
-            const next: Command = revoked
-              ? { _tag: 'EndToolCall', runId, step: yield* takeStep, ...revoked }
-              : verdict === 'run'
-                ? {
-                    _tag: 'StartToolCall',
-                    runId,
-                    step: yield* takeStep,
-                    toolCallId: call.id,
-                    toolClass: tool.toolClass,
-                    principal,
-                  }
-                : {
-                    _tag: 'RequestApproval',
-                    runId,
-                    toolCallId: call.id,
-                    approvalId: newApprovalId(),
-                    text: prepared.value.approval,
-                    why: { source: 'judge', reason: reading.reason },
-                  };
             const endedAt = yield* now;
-            yield* Effect.uninterruptible(
-              store
-                .endModelCall(
-                  {
-                    id: modelCallId,
-                    endedAt: new Date(endedAt).toISOString(),
-                    outcome: heard.finished ? 'finished' : 'failed',
-                    firstChunkMs:
-                      heard.firstChunkAt === undefined ? null : heard.firstChunkAt - startedAt,
-                    usage: heard.usage,
-                    finishReason: heard.finishReason,
-                    error: heard.error,
-                    response: [...heard.texts].map(([messageId, answer]) => ({
-                      messageId,
-                      text: answer,
-                    })),
-                  },
-                  [
-                    ...decided,
+            /** Ends the Judge's Model call and records `commands`, in one transaction. */
+            const endJudge = (commands: ReadonlyArray<Command>) =>
+              Effect.uninterruptible(
+                store
+                  .endModelCall(
                     {
-                      _tag: 'RecordJudgeVerdict',
-                      runId,
-                      toolCallId: call.id,
-                      verdict,
-                      reason: reading.reason,
-                      failure: reading.failure,
-                      modelCallId,
+                      id: modelCallId,
+                      endedAt: new Date(endedAt).toISOString(),
+                      outcome: heard.finished ? 'finished' : 'failed',
+                      firstChunkMs:
+                        heard.firstChunkAt === undefined ? null : heard.firstChunkAt - startedAt,
+                      usage: heard.usage,
+                      finishReason: heard.finishReason,
+                      error: heard.error,
+                      response: [...heard.texts].map(([messageId, answer]) => ({
+                        messageId,
+                        text: answer,
+                      })),
                     },
-                    next,
-                  ],
-                )
-                .pipe(Effect.andThen(Ref.set(committed, true))),
-            );
-            return { verdict, revoked };
+                    commands,
+                  )
+                  .pipe(Effect.andThen(Ref.set(committed, true))),
+              );
+            /** Records the verdict with `current`'s decision and the call's next step. */
+            const recordVerdict = (
+              current: Decided,
+            ): Effect.Effect<Judged, StoreError | CommandRejected, ThreadStore> =>
+              Effect.gen(function* () {
+                const { nextStep } = yield* Ref.get(recording);
+                const next: Command = revoked
+                  ? { _tag: 'EndToolCall', runId, step: yield* takeStep, ...revoked }
+                  : verdict === 'run'
+                    ? {
+                        _tag: 'StartToolCall',
+                        runId,
+                        step: yield* takeStep,
+                        toolCallId: call.id,
+                        toolClass: tool.toolClass,
+                        principal,
+                      }
+                    : {
+                        _tag: 'RequestApproval',
+                        runId,
+                        toolCallId: call.id,
+                        approvalId: newApprovalId(),
+                        text: prepared.value.approval,
+                        why: { source: 'judge', reason: reading.reason },
+                      };
+                const verdictRecorded: Command = {
+                  _tag: 'RecordJudgeVerdict',
+                  runId,
+                  toolCallId: call.id,
+                  verdict,
+                  reason: reading.reason,
+                  failure: reading.failure,
+                  modelCallId,
+                };
+                return yield* endJudge([...current.commands, verdictRecorded, next]).pipe(
+                  Effect.as<Judged>({ kind: 'judged', decided: current }),
+                  Effect.catchIf(isTableChanged, () =>
+                    Effect.gen(function* () {
+                      yield* Ref.update(recording, (state) => ({ ...state, nextStep }));
+                      const again = yield* decideCall(call, tool, principal);
+                      if (again.action.kind === 'review') {
+                        return yield* recordVerdict(again);
+                      }
+                      yield* endJudge([]);
+                      return { kind: 'decided again', decided: again } satisfies Judged;
+                    }),
+                  ),
+                );
+              });
+            return { judged: yield* recordVerdict(decided), verdict, revoked };
           });
           // A stop, or any other interruption, ends the Judge's Model call
           // with no verdict; the stop records the call as not run.
-          const { verdict, revoked } = yield* judging.pipe(
+          const { judged, verdict, revoked } = yield* judging.pipe(
             Effect.onInterrupt(() =>
               Effect.gen(function* () {
                 if (yield* Ref.get(committed)) {
@@ -1037,22 +1171,30 @@ export function recordRun({
               }),
             ),
           );
+          if (judged.kind === 'decided again') {
+            return yield* act(call, tool, principal, judged.decided);
+          }
           if (revoked) {
             return Option.some(revoked);
           }
           return verdict === 'run'
-            ? Option.some(yield* runAllowed(call, tool, principal, [], { start: false, recorded }))
+            ? Option.some(
+                yield* runAllowed(call, tool, principal, [], {
+                  start: false,
+                  recorded: judged.decided.checked,
+                }),
+              )
             : Option.none<ToolCallEnd>();
         });
 
       /**
        * Takes an asked call on from the owner's answer: it keeps waiting while
        * the Approval is unanswered, is refused when the owner declined, and
-       * otherwise runs exactly as approved, once. A deny in the Policy in force
-       * now refuses an approved call, and that deny is recorded as a decision
-       * with the refusal, so the record names the rule and the table. Any other
-       * outcome leaves the owner's answer standing, and the call is not decided
-       * again.
+       * otherwise runs exactly as approved, once. A deny in the table in force
+       * when the call is taken refuses an approved call, and that deny is
+       * recorded as a decision with the refusal, so the record names the rule
+       * and the table. Any other outcome leaves the owner's answer standing,
+       * and the call is not decided again.
        */
       const afterAnswer = (
         call: ToolCallRecord,
@@ -1077,6 +1219,7 @@ export function recordRun({
           if (state.answer === 'declined') {
             return yield* refused([], approvalAnswered.declined(state));
           }
+          const policy = yield* tableInForce;
           const decision = decidePolicy({
             table: policy.table,
             principal: policyPrincipalOf(principal),
@@ -1085,7 +1228,6 @@ export function recordRun({
           if (decision.outcome === 'deny') {
             return yield* refused(
               [
-                { _tag: 'RecordPolicyTable', tableId: policy.id, table: policy.table },
                 {
                   _tag: 'DecideToolCall',
                   runId,
@@ -1153,52 +1295,30 @@ export function recordRun({
           if (approval !== null) {
             return yield* afterAnswer(call, tool, principal, approval.state);
           }
-          // The tool's check reads the store beside the Policy, which reads no
-          // arguments, and can only raise the Policy's outcome (ADR-0003).
-          const policyDecision = decidePolicy({
-            table: policy.table,
-            principal: policyPrincipalOf(principal),
-            tool,
-          });
-          // Only the scheduler's own call can use the Schedule's advance approval.
-          const { advanceApproval, ...decision } = fixed
-            ? decideFixedCall({
-                decision: policyDecision,
-                table: policy.table,
-                tool,
-                argumentsText: call.arguments,
-                approval: fixedCall.approval,
-              })
-            : { ...policyDecision, advanceApproval: null };
-          const checked = checkRecord(yield* tool.check(call.arguments), decision.outcome);
-          const decided: ReadonlyArray<Command> = [
-            { _tag: 'RecordPolicyTable', tableId: policy.id, table: policy.table },
-            {
-              _tag: 'DecideToolCall',
-              runId,
-              toolCallId: call.id,
-              toolClass: tool.toolClass,
-              principal,
-              tableId: policy.id,
-              ...decision,
-              outcome: checked?.raised === true ? 'ask' : decision.outcome,
-              ownerChoice: checked,
-              advanceApproval: checked?.raised === true ? null : advanceApproval,
-            },
-          ];
-          const action = actionFor(decision, checked);
+          return yield* act(call, tool, principal, yield* decideCall(call, tool, principal));
+        }).pipe(whileTableChanges);
+
+      /** Does what `decided` says with a call, and commits its decision with that. */
+      const act = (
+        call: ToolCallRecord,
+        tool: OdinTool,
+        principal: Principal,
+        decided: Decided,
+      ): Effect.Effect<Option.Option<ToolCallEnd>, StoreError | CommandRejected, ThreadStore> =>
+        Effect.gen(function* () {
+          const { action, commands, checked, expectedVersion } = decided;
           switch (action.kind) {
             case 'run':
               return Option.some(
-                yield* runAllowed(call, tool, principal, decided, {
+                yield* runAllowed(call, tool, principal, commands, {
                   start: true,
                   recorded: checked,
-                  expectedVersion: checked?.raised === true ? undefined : advanceApproval?.version,
+                  expectedVersion,
                 }),
               );
             case 'refuse':
               return Option.some(
-                yield* endWith(decided, {
+                yield* endWith(commands, {
                   toolCallId: call.id,
                   outcome: 'refused',
                   content: action.reason,
@@ -1206,9 +1326,9 @@ export function recordRun({
                 }),
               );
             case 'review':
-              return yield* review(call, tool, principal, decided, checked);
+              return yield* review(call, tool, principal, decided);
             case 'ask':
-              return yield* askOwner(call, tool, decided, action.why, checked);
+              return yield* askOwner(call, tool, commands, action.why, checked);
             default: {
               const _exhaustive: never = action;
               return _exhaustive;

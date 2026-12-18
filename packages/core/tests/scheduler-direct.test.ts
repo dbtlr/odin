@@ -307,7 +307,12 @@ test('a firing runs on time while its destination waits for the owner’s Approv
             text: '',
             toolCalls: [{ id: 'call-1', name: 'send_note', arguments: '{"note":"hi"}' }],
           },
-          { _tag: 'RecordPolicyTable', tableId: defaultPolicy.id, table: defaultPolicy.table },
+          {
+            _tag: 'RecordPolicyTable',
+            tableId: defaultPolicy.id,
+            table: defaultPolicy.table,
+            source: 'file',
+          },
           {
             _tag: 'DecideToolCall',
             runId: 'r1',

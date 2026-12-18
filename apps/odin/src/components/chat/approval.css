@@ -155,3 +155,17 @@
     padding: 18px;
   }
 }
+/* The opened fold's link to a new Policy rule for the tool, for a Policy or Judge ask. */
+.make-rule-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: 6px 0 -12px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-action);
+}
+.make-rule-link .forward {
+  flex: none;
+}

@@ -1,9 +1,10 @@
 // Test tools the tool loop and recovery tests share: a read and a
 // consequential tool, each running `run` when called. No test runner imports
 // here, so a child process can load this file too.
-import type { Effect } from 'effect';
-import { Schema } from 'effect';
+import { Effect, Schema, Stream } from 'effect';
 import { policyInForce, readPolicy } from '../../src/policy.ts';
+import type { PolicyInForce } from '../../src/policy.ts';
+import { ThreadStore } from '../../src/thread-store/store.ts';
 import { defineTool } from '../../src/tools.ts';
 
 /**
@@ -17,6 +18,24 @@ export function toolCallIds(): () => string {
     return `odin-call-${made}`;
   };
 }
+
+/**
+ * Records `policy` as the table in force, as the server's setup records the
+ * file's table. It records nothing when `policy` is already in force.
+ */
+export const recordPolicy = (policy: PolicyInForce) =>
+  Effect.flatMap(ThreadStore, (store) =>
+    store.execute({
+      _tag: 'RecordPolicyTable',
+      tableId: policy.id,
+      table: policy.table,
+      source: 'file',
+    }),
+  );
+
+/** `run` with `policy` recorded as the table in force before it starts. */
+export const underPolicy = <A, E, R>(policy: PolicyInForce, run: Stream.Stream<A, E, R>) =>
+  Stream.unwrap(Effect.as(recordPolicy(policy), run));
 
 /** A Policy that lets the owner's consequential calls run without review, so a test can run one. */
 export const allowConsequential = policyInForce(

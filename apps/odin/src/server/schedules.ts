@@ -1,11 +1,4 @@
-import {
-  ThreadStore,
-  configuredJudge,
-  configuredPolicy,
-  makeScheduler,
-  startRun,
-  textAdapterFor,
-} from '@odin/core';
+import { ThreadStore, configuredJudge, makeScheduler, startRun, textAdapterFor } from '@odin/core';
 import type {
   ConnectionPool,
   MemoryProvider,
@@ -65,8 +58,9 @@ export interface ServerScheduler {
 
 /**
  * Makes the scheduler and its Judge when the store opens. Each Run reads
- * the saved Agent, its model, the Policy and the available Connection tools
- * when it starts or continues.
+ * the saved Agent, its model and the available Connection tools when it
+ * starts or continues, and decides each call under the Policy table the store
+ * holds when the call is decided.
  */
 export function serverScheduler({
   bootConfig,
@@ -133,7 +127,6 @@ export function serverScheduler({
       } satisfies ScheduledModel;
     });
     const scheduler = makeScheduler({
-      policy: Effect.map(config, configuredPolicy),
       ...(agent0 !== undefined && {
         judge: configuredJudge({
           config: bootConfig,

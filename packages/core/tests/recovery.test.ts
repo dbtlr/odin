@@ -19,7 +19,7 @@ import { toolRegistry } from '../src/tools.ts';
 import { agent, inForce, modelSelection, openTurn, owner } from './fixtures.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
 import { judgeAnswer, standInJudge } from './fixtures/stand-in-judge.ts';
-import { asksForNotes, lookupWord, sendNote } from './fixtures/test-tools.ts';
+import { asksForNotes, lookupWord, sendNote, underPolicy } from './fixtures/test-tools.ts';
 
 const childScript = fileURLToPath(new URL('fixtures/run-until-killed.ts', import.meta.url));
 
@@ -490,28 +490,30 @@ const recoverAndAnswer = Effect.gen(function* () {
   ]);
   const continueFrom = (step: number) => {
     const model = scriptedCompletions([{ text: 'Done.' }]);
-    return recordRun({
-      runId: 'r1',
-      threadId: 't1',
-      step: step + 1,
-      model: modelSelection,
-      tools,
-      policy: asksForNotes,
-      chunks: (wrapFetch) =>
-        Stream.unwrap(
-          Effect.map(threadModelMessages('t1'), (messages) =>
-            startRun({
-              agent,
-              adapter: model.adapter,
-              messages,
-              threadId: 't1',
-              runId: 'r1',
-              tools,
-              wrapFetch: model.wrapFetch(wrapFetch),
-            }),
+    return underPolicy(
+      asksForNotes,
+      recordRun({
+        runId: 'r1',
+        threadId: 't1',
+        step: step + 1,
+        model: modelSelection,
+        tools,
+        chunks: (wrapFetch) =>
+          Stream.unwrap(
+            Effect.map(threadModelMessages('t1'), (messages) =>
+              startRun({
+                agent,
+                adapter: model.adapter,
+                messages,
+                threadId: 't1',
+                runId: 'r1',
+                tools,
+                wrapFetch: model.wrapFetch(wrapFetch),
+              }),
+            ),
           ),
-        ),
-    }).pipe(Stream.runDrain);
+      }),
+    ).pipe(Stream.runDrain);
   };
   const recovered = yield* recover('o3');
   for (const { step } of recovered) {
@@ -681,30 +683,32 @@ const recoverAndJudge = Effect.gen(function* () {
   ]);
   const { judge, state } = standInJudge([judgeAnswer('run', 'The owner asked for it.')]);
   const model = scriptedCompletions([{ text: 'Done.' }]);
-  yield* recordRun({
-    runId: 'r1',
-    threadId: 't1',
-    step: (continued?.step ?? 0) + 1,
-    model: modelSelection,
-    tools,
-    policy: defaultPolicy,
-    judge,
-    newToolCallId: () => 'unused',
-    chunks: (wrapFetch) =>
-      Stream.unwrap(
-        Effect.map(threadModelMessages('t1'), (messages) =>
-          startRun({
-            agent,
-            adapter: model.adapter,
-            messages,
-            threadId: 't1',
-            runId: 'r1',
-            tools,
-            wrapFetch: model.wrapFetch(wrapFetch),
-          }),
+  yield* underPolicy(
+    defaultPolicy,
+    recordRun({
+      runId: 'r1',
+      threadId: 't1',
+      step: (continued?.step ?? 0) + 1,
+      model: modelSelection,
+      tools,
+      judge,
+      newToolCallId: () => 'unused',
+      chunks: (wrapFetch) =>
+        Stream.unwrap(
+          Effect.map(threadModelMessages('t1'), (messages) =>
+            startRun({
+              agent,
+              adapter: model.adapter,
+              messages,
+              threadId: 't1',
+              runId: 'r1',
+              tools,
+              wrapFetch: model.wrapFetch(wrapFetch),
+            }),
+          ),
         ),
-      ),
-  }).pipe(Stream.runDrain);
+    }),
+  ).pipe(Stream.runDrain);
   return {
     ran,
     judgeRequests: state.requests,

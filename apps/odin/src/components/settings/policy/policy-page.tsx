@@ -207,7 +207,7 @@ function ToolField({
           }
         }}
       >
-        <div className="select tool-box">
+        <div className="tool-box">
           <ComboboxInput className={rule.tool === undefined ? undefined : 'mono'} />
           <ComboboxTrigger aria-label="Show tools" className="tool-trigger">
             <Chevron />

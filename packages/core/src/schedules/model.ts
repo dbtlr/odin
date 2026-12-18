@@ -1,7 +1,7 @@
 import { Schema } from 'effect';
 import { ScheduleRule } from './rules.ts';
 
-// A Schedule as the Thread store keeps it (ADR-0012, docs/thread-store.md
+// A Schedule as the Thread store keeps it (docs/thread-store.md
 // "Schedules"). These are stored shapes: a change adds a new event version.
 
 /** One exact call the scheduler invokes: a tool by its full name and its complete arguments. */

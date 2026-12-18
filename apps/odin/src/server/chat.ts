@@ -58,7 +58,7 @@ import { serverVersion } from './server-version.ts';
 // The Thread store stays open for the life of the server process.
 const serverScope = Scope.makeUnsafe();
 let memory: MemoryProvider<never> | undefined;
-// The scheduler, once the store is open (ADR-0012).
+// The scheduler, once the store is open.
 let scheduling: ServerScheduler | undefined;
 let openedStore: Promise<Context.Context<ThreadStore>> | undefined;
 
@@ -123,7 +123,7 @@ const owner = { kind: 'owner' } as const;
  * The tools the Agent can call in one Run as it starts or continues: Odin's
  * own, which read and file the Agent's Threads, then the tools of each
  * Connection that answers, with a warning logged for each one left out. The
- * Policy decides each call before it starts (ADR-0003).
+ * Policy decides each call before it starts.
  */
 const serverToolsOf = (
   store: typeof ThreadStore.Service,
@@ -179,7 +179,7 @@ function judgeOf(config: OdinConfig, agent: AgentConfig, provider: string): Judg
   return configuredJudge({ config, agent, provider, env: process.env });
 }
 
-/** What is in force for a Run that starts or continues under `saved` (ADR-0007). */
+/** What is in force for a Run that starts or continues under `saved`. */
 function inForceOf(saved: SavedSettings): RunInForce {
   return {
     sections: saved.revisions,
@@ -424,8 +424,8 @@ export function openThreadStoreAtBoot(): Promise<void> {
 
 /**
  * Starts the model on a Thread's stored messages for a recorded Run, records
- * the Run as it streams, as step `step` (ADR-0009), and answers with its live
- * output `liveOutputId` (ADR-0006): a client that disconnects detaches, and
+ * the Run as it streams, as step `step`, and answers with its live
+ * output `liveOutputId`: a client that disconnects detaches, and
  * the Run keeps going until the model finishes or `stop` stops it. The Run's
  * stop handle is dropped when its stream ends.
  */
@@ -643,7 +643,7 @@ export function respondToStop(request: Request): Effect.Effect<Response> {
         return runEnded(runId, run.status);
       }
       // A Run that no server process is running has nothing to abort: one
-      // that waits for the owner holds no process (ADR-0010).
+      // that waits for the owner holds no process.
       const stopRecorded = store
         .execute({ _tag: 'StopRun', runId, principal: owner })
         .pipe(Effect.as({ tookHold: true, status: 'stopped' } as const));
@@ -812,7 +812,7 @@ export function respondToApproval(request: Request): Effect.Effect<Response> {
       const approval = Option.getOrUndefined(yield* store.approval(approvalId));
       const thread = Option.getOrUndefined(yield* store.thread(threadId));
       // An Approval of a Schedule's execution lives in its private history,
-      // and the scheduler continues the execution (ADR-0012).
+      // and the scheduler continues the execution.
       const execution =
         thread !== undefined && isPrivateHistory(thread.agentName)
           ? Option.getOrUndefined(yield* store.execution(threadId))

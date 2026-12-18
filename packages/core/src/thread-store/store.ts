@@ -73,7 +73,7 @@ export interface ThreadMessage {
   readonly toolCalls: ReadonlyArray<RequestedToolCall>;
   /** For a `tool` message, the tool call it is the result of. */
   readonly toolCallId: string | null;
-  /** For a `report` message, the Schedule and execution that delivered it (ADR-0012). */
+  /** For a `report` message, the Schedule and execution that delivered it. */
   readonly report: DeliveredReport | null;
 }
 
@@ -233,7 +233,7 @@ export class ThreadStore extends Context.Service<
     readonly contextPointer: (threadId: string) => Effect.Effect<Option.Option<number>, StoreError>;
     /** The Thread's latest working brief, or null before its first Compaction. */
     readonly workingBrief: (threadId: string) => Effect.Effect<string | null, StoreError>;
-    /** Writes a Model call's record as it begins (ADR-0009). Not an event. */
+    /** Writes a Model call's record as it begins. Not an event. */
     readonly startModelCall: (call: ModelCallStart) => Effect.Effect<void, StoreError>;
     /**
      * Keeps `body`, the exact request a Model call sent, as its Context. The

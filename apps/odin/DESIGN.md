@@ -448,7 +448,7 @@ The composer of a settled Thread is the ordinary composer. While its draft holds
 
 ### Schedules
 
-A Schedule's work happens out of sight, in its private execution history; only its reports reach a Thread ([ADR-0012](../../docs/decisions/0012-schedule-execution-and-delivery.md)). Schedules gives the owner the list of Schedules, each Schedule's page, its runs and its access. It follows the Settled view: it replaces the list's content in the list's region at desktop width and home's screen on a phone, with no new surface, tint or edge.
+A Schedule's work happens out of sight, in its private execution history; only its reports reach a Thread. Schedules gives the owner the list of Schedules, each Schedule's page, its runs and its access. It follows the Settled view: it replaces the list's content in the list's region at desktop width and home's screen on a phone, with no new surface, tint or edge.
 
 #### The way in
 
@@ -585,7 +585,7 @@ The three waiting lists show the slip kind's lamp. A waiting list with no phrase
 
 ### Policy
 
-The Policy page edits the table that decides each tool call ([ADR-0003](../../docs/decisions/0003-policy-decides-permissions.md)). Its line reads "What {name} may do without asking you. Where rules overlap, the most specific one decides." Under it, 30px down, come the rules, then the defaults, then Recent verdicts, each block 34px apart with a `--text-sm` weight 600 heading: "Rules", "When no rule matches" and "Recent verdicts".
+The Policy page edits the table that decides each tool call. Its line reads "What {name} may do without asking you. Where rules overlap, the most specific one decides." Under it, 30px down, come the rules, then the defaults, then Recent verdicts, each block 34px apart with a `--text-sm` weight 600 heading: "Rules", "When no rule matches" and "Recent verdicts".
 
 **Sentences.** Each rule reads as one sentence in `--text-base` (`--text-lg` on a phone) `ink`, line height 1.5: "For {who}, {tools} {what happens}." Who is "you in chat", "any Schedule", "Disk check, a Schedule", "any Caller", "ci, a Caller", "any Trigger", or "anyone". The tools are a tool's name in `--font-mono` with no chip, or "reads", "reversible and scoped tools", "consequential tools", or "every tool". What happens is "runs without asking", "goes to the Judge", "asks you first" or "never runs", plural after a Tool class. A rule with no outcome yet reads "For you in chat, `mimir_create_task`: choose what happens." The sentence is a Collapsible trigger, at least 48px tall with 12px above and below, with a muted chevron at its right that turns when open. An open rule's sentence weighs 600. With no rules, the block says "No rules yet, so the defaults below decide every call." in `ink-muted`.
 

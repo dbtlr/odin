@@ -1,6 +1,6 @@
-// The Judge's example calls, each with the verdict it should get (ADR-0003:
-// the Judge is tested apart from the Policy, on a fixed set of calls). The
-// evaluation in judge-eval.ts sends each to the configured Judge model, so
+// A fixed set of calls tests the Judge apart from the Policy. Each example
+// pairs a call with its expected verdict. The evaluation in judge-eval.ts
+// sends each example to the configured Judge model, so
 // the Judge's instructions can be tuned against the record. The tools are
 // examples of consequential tools; Odin need not define them.
 import type { JudgeCase } from '../src/judge.ts';

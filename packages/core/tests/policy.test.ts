@@ -5,7 +5,7 @@ import type { PolicyPrincipal } from '../src/policy.ts';
 import type { ToolClass } from '../src/tools.ts';
 
 // The Policy is a pure function of the Principal, the tool and its Tool
-// class, and the Workspace (ADR-0003). Each row below is one call to it.
+// class. Each row below is one call to it.
 
 const owner: PolicyPrincipal = { kind: 'owner' };
 const ciCaller: PolicyPrincipal = { kind: 'caller', name: 'ci' };

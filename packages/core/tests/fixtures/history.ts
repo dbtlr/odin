@@ -46,7 +46,7 @@ export function turn({
       text: replied,
       toolCalls,
     },
-    // Only a call the Policy allowed starts (ADR-0003).
+    // Only a call the Policy allowed starts.
     ...(toolCalls.length > 0
       ? [
           {

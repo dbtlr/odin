@@ -3,10 +3,9 @@ import type { ToolClass } from '../tools.ts';
 import { canonicalJson } from './model.ts';
 import type { AdvanceApproval } from './model.ts';
 
-// The scheduler's fixed call meets the Policy (ADR-0003, ADR-0012). An exact
-// advance approval satisfies the Schedule's general default rows, and
-// nothing else: a rule in the file still binds, an unreadable rule still
-// forces an ask for anything but a read, and a tool's own check still raises.
+// An exact advance approval satisfies only the Schedule's default rows.
+// An explicit rule still binds, an unreadable rule still forces an ask for
+// anything but a read, and a tool's own check can still raise the outcome.
 
 /** Whether `approval` covers this exact call: the tool, its complete arguments, and the version the tool enforces now. */
 export function approvalMatches(

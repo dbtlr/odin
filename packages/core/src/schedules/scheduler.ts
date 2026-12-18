@@ -29,10 +29,10 @@ import type {
 import { planFirings } from './plan.ts';
 import { nextFiring } from './rules.ts';
 
-// The scheduler (ADR-0012): claims due firings, runs each execution in its
+// The scheduler: claims due firings, runs each execution in its
 // Schedule's private history, records how it ended, and delivers its report
 // to the destination Thread once that Thread is free. One server process
-// runs it (ADR-0004). Every step is a Thread store command, so a restart
+// runs it. Every step is a Thread store command, so a restart
 // picks up where the log says.
 
 /** What a scheduled Agent's final reply is, exactly, when it has nothing to report. */

@@ -1,4 +1,4 @@
-// Reading a Schedule's private execution history on demand (ADR-0012): from
+// Reading a Schedule's private execution history on demand: from
 // the owner's chat, any Schedule of the Agent; never another Agent's.
 import { Effect, Schema } from 'effect';
 import { expect, test } from 'vite-plus/test';

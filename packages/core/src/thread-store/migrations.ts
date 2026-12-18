@@ -4,7 +4,7 @@ import { SqlClient } from 'effect/sql';
 
 // The Thread store's schema. A migration is never edited once it has shipped:
 // a change is a new migration, followed by a rebuild of the projections when a
-// projection's shape changed (ADR-0005).
+// projection's shape changed.
 
 const initialSchema = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -80,7 +80,7 @@ export const threadStoreMigrations = Migrator.fromRecord({
   }),
 
   // Attachment bytes live in a content table that is not a projection: no
-  // rebuild clears it, and no row is ever deleted (ADR-0008). A message names
+  // rebuild clears it, and no row is ever deleted. A message names
   // its attachments as JSON refs; every earlier message has none, so the
   // default needs no rebuild.
   '0004_attachments': Effect.gen(function* () {
@@ -96,7 +96,7 @@ export const threadStoreMigrations = Migrator.fromRecord({
     yield* sql`ALTER TABLE thread_filing ADD COLUMN settled_at TEXT`;
   }),
 
-  // A Run is recorded step by step (ADR-0009). The new Run columns and the
+  // A Run is recorded step by step. The new Run columns and the
   // context pointers are projections, filled here as a rebuild would fill
   // them: a Run's live output is its own id until it continues, a Run with a
   // recorded reply is at step 1 because that reply was its one model call, a
@@ -157,7 +157,7 @@ export const threadStoreMigrations = Migrator.fromRecord({
     yield* sql`CREATE TABLE context_parts (hash TEXT PRIMARY KEY, body TEXT NOT NULL)`;
   }),
 
-  // The Agent calls tools (ADR-0009). A reply's tool calls and a tool call's
+  // The Agent calls tools. A reply's tool calls and a tool call's
   // result are messages, and the tool calls of each Run are a projection of
   // their own. Every earlier reply called no tool, so the defaults and a Run's
   // last reply step, its last step, are what a rebuild would give.
@@ -187,7 +187,7 @@ export const threadStoreMigrations = Migrator.fromRecord({
     `;
   }),
 
-  // The Policy decides each tool call (ADR-0003). Each table recorded is a
+  // The Policy decides each tool call. Each table recorded is a
   // projection row, and a tool call's row holds its decision. No earlier
   // event records either, so the empty table and the null columns are what a
   // rebuild would give.
@@ -249,7 +249,7 @@ export const threadStoreMigrations = Migrator.fromRecord({
     `;
   }),
 
-  // A Run waits for the owner (ADR-0010). Each Approval is a projection row,
+  // A Run waits for the owner. Each Approval is a projection row,
   // and a Run's status can be waiting. No earlier event records an Approval,
   // so the empty table is what a rebuild would give. A table that is already
   // there is kept, so running the migration again changes nothing.
@@ -277,7 +277,7 @@ export const threadStoreMigrations = Migrator.fromRecord({
     yield* sql`CREATE INDEX IF NOT EXISTS approvals_by_run ON approvals (run_id, tool_call_id)`;
   }),
 
-  // The Judge reviews a call the Policy decides review (ADR-0003). A tool
+  // The Judge reviews a call the Policy decides review. A tool
   // call's row holds the Judge's verdict, its reason, why Odin could not read
   // the answer when it could not, and the Judge's Model call. No earlier event
   // records a verdict, so the null columns are what a rebuild would give. A
@@ -369,7 +369,7 @@ export const threadStoreMigrations = Migrator.fromRecord({
     }
   }),
 
-  // Schedules (ADR-0012). Earlier logs have no Schedule events, so the new
+  // Schedules. Earlier logs have no Schedule events, so the new
   // tables start empty, no earlier message is a report, and no earlier call
   // ran under an advance approval.
   '0017_schedules': Effect.gen(function* () {

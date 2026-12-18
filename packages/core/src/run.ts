@@ -18,16 +18,16 @@ export type RunMessages = Array<UIMessage | ModelMessage>;
 
 /**
  * Makes one Model call of a Run for an Agent, one chat() limited to one model
- * turn, and streams its chunks. The
- * Agent's instructions go to the model as the system prompt, and the model is
+ * turn, and streams its chunks. The Agent's instructions go to the model
+ * as the system prompt, and the model is
  * offered `tools` without their implementations: the call ends with any tool
- * calls the model makes, and Odin runs them between Model calls (ADR-0011).
+ * calls the model makes, and Odin runs them between Model calls.
  * Interrupting the stream aborts the model request. `wrapFetch` sees each
  * model request as it goes out, which is how a Model call's Context is
- * recorded (ADR-0009).
+ * recorded.
  *
  * The chunks are TanStack AI's own. Odin's stored event types come with the
- * Thread store (ADR-0002).
+ * Thread store.
  */
 export function startRun({
   agent,

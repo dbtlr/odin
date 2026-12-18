@@ -1,5 +1,5 @@
 // The MCP client behaviors Odin's Connections rely on, checked against test
-// MCP servers (ADR-0011). Odin lists a server's tools and calls them itself
+// MCP servers. Odin lists a server's tools and calls them itself
 // through `@tanstack/ai-mcp`, over `@modelcontextprotocol/client`. Each test's
 // name says which behavior it guards, so a library release that changes one
 // fails here first.

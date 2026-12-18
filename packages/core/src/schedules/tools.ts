@@ -26,7 +26,7 @@ import { deleteSchedule, pauseSchedule, resumeSchedule } from './operations.ts';
 import { CalendarDays, nextFiring } from './rules.ts';
 import type { ScheduleRule } from './rules.ts';
 
-// The Agent's Schedule tools in the owner's chat (ADR-0012). They make the
+// The Agent's Schedule tools in the owner's chat. They make the
 // same changes as the owner's UI, through the same operations. A Schedule is
 // not owner chat: these tools are offered to the owner's chat alone, never to
 // a scheduled execution. A call that would add a permission, such as a tool,

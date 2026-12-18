@@ -1,5 +1,5 @@
-// A Schedule's fixed action reported directly, with no Agent and no model
-// (ADR-0012): firing on time, quiet and unclear results, delivery to a busy
+// A Schedule's fixed action reported directly, with no Agent and no model:
+// firing on time, quiet and unclear results, delivery to a busy
 // Thread, and delivery exactly once across restarts.
 import { Effect, Exit, Option } from 'effect';
 import { expect, test } from 'vite-plus/test';

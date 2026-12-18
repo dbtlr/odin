@@ -1,7 +1,6 @@
 // The TanStack AI behaviors Odin's tool loop relies on, checked against model
-// stand-ins (ADR-0011). Each test's name says which behavior it guards, so a
-// library release that changes one fails here first. The results chose the
-// loop's shape; see the Changelog of docs/decisions/0011-loop-from-public-interfaces.md.
+// stand-ins. Each test's name says which behavior it guards, so a
+// library release that changes one fails here first.
 import {
   chat,
   maxIterations,

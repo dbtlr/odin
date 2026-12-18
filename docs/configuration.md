@@ -82,7 +82,7 @@ On first open, including the first upgrade from a version without settings, keep
 
 From then on, use the gear in the Thread list. Each section saves independently. A saved change survives restart and takes effect without restarting the server. A running Run keeps its original model and instructions. A new Run, and a Run that continues after a restart, uses the latest saved choices. Another device can edit a different section independently. If it has changed the same section, the server refuses the older edit. Keep a copy of any text you want to reuse, then choose **Discard** to load the current value. Drafts survive navigation within the page and disappear on reload.
 
-Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup. See [ADR-0007](decisions/0007-agent-settings.md).
+Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup.
 
 The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `compaction`, `memory`, `policy`, `notification` and `connections` sections are exceptions. Invalid [Compaction](#compaction) settings warn and fall back to defaults. Invalid [memory](#memory) settings warn and disable only the memory provider. For the others, a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)), and a Connection it cannot read warns and is left out (see [Connections](#connections)).
 
@@ -90,7 +90,7 @@ The Odin server rejects a field that is not in this reference, so a misspelled f
 
 ## The Policy
 
-The Policy decides every tool call before it starts ([ADR-0003](decisions/0003-policy-decides-permissions.md)). It gives each call one of four outcomes:
+The Policy decides every tool call before it starts. It gives each call one of four outcomes:
 
 | Outcome  | What happens                                                                                                                                                                                 |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -99,9 +99,9 @@ The Policy decides every tool call before it starts ([ADR-0003](decisions/0003-p
 | `ask`    | The Run waits for the owner's Approval. An approved call runs as approved; a declined call does not run, and the model is told the owner declined it.                                        |
 | `deny`   | The call does not run, and the model is told that the Policy denies it.                                                                                                                      |
 
-The Policy reads only who is behind the Run (its Principal), the tool and its Tool class, and the Workspace. It never reads a request, a tool call's arguments or a reply, so nothing the model writes can lower an outcome. A tool Odin defines may also carry its own check, which can only raise a call to an ask, and a review it raises skips the Judge: `rename_thread` and `move_thread` ask before they change a title or a Topic the owner set ([thread-store.md](thread-store.md#the-owners-choices)).
+The Policy reads only who is behind the Run (its Principal), the tool, and its Tool class. It never reads a request, a tool call's arguments or a reply, so nothing the model writes can lower an outcome. A tool Odin defines may also carry its own check, which can only raise a call to an ask, and a review it raises skips the Judge: `rename_thread` and `move_thread` ask before they change a title or a Topic the owner set ([thread-store.md](thread-store.md#the-owners-choices)).
 
-**The file sets the table up once.** The `policy` section is read when the server opens a Thread store that holds no Policy table, and that table is recorded in the store. From then on the owner edits the rules on the Policy page in Settings, and the store keeps every table saved ([ADR-0003](decisions/0003-policy-decides-permissions.md), [thread-store.md](thread-store.md#editing-the-policy)). A later change to the `policy` section does nothing. When the file has a `policy` section whose rules, readable or not, differ from the stored table's, the server logs a warning at start. A file with no `policy` section never warns, so removing the section once the store holds the table silences the warning:
+**The file sets the table up once.** The `policy` section is read when the server opens a Thread store that holds no Policy table, and that table is recorded in the store. From then on the owner edits the rules on the Policy page in Settings, and the store keeps every table saved ([thread-store.md](thread-store.md#editing-the-policy)). A later change to the `policy` section does nothing. When the file has a `policy` section whose rules, readable or not, differ from the stored table's, the server logs a warning at start. A file with no `policy` section never warns, so removing the section once the store holds the table silences the warning:
 
 ```text
 The policy section of the configuration file differs from the Policy in the Thread store, which Odin uses. Edit the Policy in Settings; Odin reads the file's policy section only to set up a new Thread store.
@@ -133,7 +133,7 @@ The optional top-level `policy` object holds a `rules` list. The Policy page edi
 | `workspace` | Optional. The name of a Workspace. Until Workspaces exist, a rule matches every Workspace, whatever it names here.                                                                                                       |
 | `outcome`   | Required. `allow`, `review`, `ask` or `deny`.                                                                                                                                                                            |
 
-The owner in chat is the Principal `owner`. A Schedule's execution is the Principal `schedule`, named by the Schedule's stable id, which never changes when the Schedule is renamed or moved: `{ "schedule": "disk-check" }` matches that Schedule alone ([ADR-0012](decisions/0012-schedule-execution-and-delivery.md)). Callers and Triggers do not start Runs yet; rules can name them ahead of time.
+The owner in chat is the Principal `owner`. A Schedule's execution is the Principal `schedule`, named by the Schedule's stable id, which never changes when the Schedule is renamed or moved: `{ "schedule": "disk-check" }` matches that Schedule alone. Callers and Triggers do not start Runs yet; rules can name them ahead of time.
 
 ### Which rule decides
 
@@ -292,7 +292,7 @@ The Agent sees each tool of a Connection as the Connection's name, an underscore
 
 A tool is left out, with a warning that names it, when its full name is not 1 to 64 letters, digits, underscores or hyphens, or when another tool, one Odin defines included, already has that name.
 
-**Tool class.** A tool's Tool class comes from the Connection's `tools` object and from nothing else. What a server says about its own tools, such as a read-only hint, is ignored, because the server is not trusted to say how risky its tools are ([ADR-0003](decisions/0003-policy-decides-permissions.md)). A tool that `tools` does not name is `consequential`. So with the default rows, the owner's call to an unclassified tool goes to the Judge, and any other Principal's call asks. Classify the tools you trust: under the default rows, a `read` tool runs unasked for every Principal, and a `reversible-scoped` one runs unasked for the owner.
+**Tool class.** A tool's Tool class comes from the Connection's `tools` object and from nothing else. What a server says about its own tools, such as a read-only hint, is ignored, because the server is not trusted to say how risky its tools are. A tool that `tools` does not name is `consequential`. So with the default rows, the owner's call to an unclassified tool goes to the Judge, and any other Principal's call asks. Classify the tools you trust: under the default rows, a `read` tool runs unasked for every Principal, and a `reversible-scoped` one runs unasked for the owner.
 
 **The Judge.** The Judge is sent a Connection tool's full name and its Tool class, and no description, because the server wrote the description ([thread-store.md](thread-store.md#the-judge)).
 

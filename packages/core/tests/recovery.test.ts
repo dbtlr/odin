@@ -460,7 +460,7 @@ test('after a restart, a call that is not a read and was cut off is recorded as 
   expect(result.r1).toEqual(Option.some('completed'));
 });
 
-// A Run that waits for the owner across a restart (ADR-0010). Each test
+// A Run that waits for the owner across a restart. Each test
 // kills the server at one window of an Approval's life, then recovers as the
 // next start does, and continues the Run under the Policy that pins send_note
 // to ask. send_note is not a read, so it must never run twice.

@@ -5,7 +5,7 @@ import { contextOfRequest, requestOfContext, storedPart } from './context.ts';
 import type { ContextPart, HeldContent, Segment } from './context.ts';
 import { RequestedToolCall } from './events.ts';
 
-// Model call and Context records (ADR-0009). They sit beside the event log in
+// Model call and Context records. They sit beside the event log in
 // the same database file and are not projections: a rebuild neither clears
 // nor reads them, and the store never deletes a row. A provider key's value
 // and the request's headers are never recorded.
@@ -56,7 +56,7 @@ export interface ModelCallEnd {
 
 /** A Model call as the store holds it. A call that a restart cut off has no end. */
 export interface ModelCallRecord extends ModelCallStart {
-  /** The request's fields other than its Context, or null until the request went out. */
+  /** Request parameters extracted when recording the Context, or null if unavailable. */
   readonly parameters: Schema.Json;
   readonly endedAt: string | null;
   readonly outcome: ModelCallOutcome | null;

@@ -1,4 +1,4 @@
-// The guidance the Schedule tools teach, shown end to end (ADR-0012): a
+// The guidance the Schedule tools teach, shown end to end: a
 // repeatable cleanup becomes a fixed, approved action that the scheduler
 // runs once per firing, and an unfamiliar target the action finds is
 // reported to the Thread, never acted on, because a discovery widens nothing.

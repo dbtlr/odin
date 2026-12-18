@@ -11,7 +11,7 @@ import type {
 } from './model.ts';
 import { ruleProblem } from './rules.ts';
 
-// The Thread store's decisions about Schedules (ADR-0012). Pure, like the
+// The Thread store's decisions about Schedules. Pure, like the
 // rest of the decider: the store loads the records and supplies the times.
 
 /** Where a Schedule stands: firing, paused, or deleted for good. */

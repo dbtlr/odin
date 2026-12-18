@@ -211,7 +211,7 @@ async function versionsOf(client: {
   return listed;
 }
 
-/** Starts a Connection's server through the MCP client of TanStack AI (ADR-0011). */
+/** Starts a Connection's server through the MCP client of TanStack AI. */
 export const connectMcp: ConnectClient = async (connection, { env, cwd, onClose }) => {
   const { transport } = connection;
   const client = await createMCPClient({

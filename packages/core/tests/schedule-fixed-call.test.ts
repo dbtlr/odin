@@ -4,8 +4,8 @@ import type { PolicyTable } from '../src/policy.ts';
 import { decideFixedCall } from '../src/schedules/fixed-call.ts';
 import type { ToolClass } from '../src/tools.ts';
 
-// How an advance approval meets the Policy for the scheduler's fixed call
-// (ADR-0003, ADR-0012). It satisfies the Schedule's default rows only.
+// How an advance approval meets the Policy for the scheduler's fixed call.
+// It satisfies the Schedule's default rows only.
 
 const schedule = { kind: 'schedule', name: 'disk-check' } as const;
 const approval = { tool: 'fleet_prune', arguments: { days: 7 }, version: '2' };

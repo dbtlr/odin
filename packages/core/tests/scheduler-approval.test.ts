@@ -1,4 +1,4 @@
-// Advance approval of a Schedule's fixed action (ADR-0003, ADR-0012), with a
+// Advance approval of a Schedule's fixed action, with a
 // bounded, script-backed tool that enforces its version, on a local MCP
 // stand-in. The scheduler invokes the approved call once per firing with no
 // prompt; nothing else can use the approval.

@@ -170,7 +170,8 @@ export function respondToVerdicts(): Effect.Effect<Response> {
           entry,
           titles,
           execution && {
-            scheduleName: schedule?.definition.name ?? '',
+            // A deleted Schedule's name lives on in the scope its execution ran with.
+            scheduleName: schedule?.definition.name ?? execution.scope.definition.name,
             dueAt: execution.dueAt,
           },
         ),

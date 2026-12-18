@@ -501,6 +501,8 @@ function Verdicts({
                   <Button
                     className="text-action make-rule"
                     aria-label={`Make a rule for ${verdict.tool}`}
+                    // A returning save replaces the draft, so a rule made now would be lost.
+                    disabled={policy.save?.kind === 'pending'}
                     onClick={() => onMakeRule(verdict.tool, verdict.principal)}
                   >
                     Make a rule
@@ -588,17 +590,18 @@ export function PolicyPage({ policy, phone, thread, name, request, onRequestOpen
       onRequestOpened?.();
     }
   });
-  const loaded = view !== undefined;
+  // A pending save replaces the draft when it returns, so a request waits for it.
+  const ready = view !== undefined && !pending;
   useEffect(() => {
     if (requestKey === undefined) {
       opened.current = undefined;
       return;
     }
-    if (loaded && opened.current !== requestKey) {
+    if (ready && opened.current !== requestKey) {
       opened.current = requestKey;
       openRequest();
     }
-  }, [requestKey, loaded]);
+  }, [requestKey, ready]);
   useLayoutEffect(() => {
     const key = focusRule.current;
     if (key === undefined) {

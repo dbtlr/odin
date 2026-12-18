@@ -437,6 +437,47 @@ test('Recent verdicts name where each call was made, and Make a rule opens a new
   expect(screen.getAllByRole('button', { name: /mimir_create_task: choose/ })).toHaveLength(1);
 });
 
+test('Make a rule waits while a save is pending, and a fold’s request opens its rule once the save returns', async () => {
+  let open: ((response: Response) => void) | undefined;
+  serve({
+    view: policy(),
+    verdicts,
+    save: () =>
+      new Promise<Response>((resolve) => {
+        open = resolve;
+      }),
+  });
+  const { user, router } = await openChat({ url: '/chat?settings=policy' });
+  await user.click(await rule(/^For you in chat, delete_thread/));
+  await user.click(screen.getByRole('radio', { name: 'Review' }));
+  await user.click(await saveButton());
+  expect(await screen.findByRole('button', { name: 'Saving…' })).toBeTruthy();
+  const make = screen.getByRole<HTMLButtonElement>('button', {
+    name: 'Make a rule for ops_restart_service',
+  });
+  expect(make.disabled).toBe(true);
+  await router.navigate({
+    to: '/chat',
+    search: { settings: 'policy', draftTool: 'lab_disk_usage', draftSchedule: 'disk' },
+  });
+  open?.(
+    Response.json(
+      policy({
+        revision: 'rev-2',
+        rules: [{ rule: 1, principal: 'owner', tool: 'delete_thread', outcome: 'review' }],
+      }),
+    ),
+  );
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Saving…' })).toBeNull());
+  expect(
+    await rule(/^For Disk check, a Schedule, lab_disk_usage: choose what happens\.New, not saved/),
+  ).toBeTruthy();
+  expect(
+    screen.getByRole('button', { name: /^For you in chat, delete_thread goes to the Judge\.$/ }),
+  ).toBeTruthy();
+  await waitFor(() => expect(router.state.location.search).toEqual({ settings: 'policy' }));
+});
+
 test('with no verdicts the section says what will show there', async () => {
   serve({ view: policy() });
   await openChat({ url: '/chat?settings=policy' });

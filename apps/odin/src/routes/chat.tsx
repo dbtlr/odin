@@ -34,20 +34,24 @@ import '../components/settings/settings.css';
 import { pageIdentityOf, sections } from '../components/settings/api.ts';
 import { Back, Gear } from '../components/settings/glyphs.tsx';
 import { emptyPhrases, phraseFor } from '../status-phrases.ts';
-import { SectionPage } from '../components/settings/section-page.tsx';
+import {
+  PolicyPage,
+  ScheduleRegion,
+  SectionPage,
+  usePreloadPages,
+} from '../components/pages-on-demand.tsx';
 import { SettingsIndex } from '../components/settings/settings-index.tsx';
-import { PolicyPage } from '../components/settings/policy/policy-page.tsx';
 import { usePolicy } from '../components/settings/policy/use-policy.ts';
 import { ScheduleFrom, SchedulePage, placeSearch } from '../components/schedules/place.ts';
 import type { SchedulePlace } from '../components/schedules/place.ts';
 import { ScheduleList } from '../components/schedules/schedule-list.tsx';
-import { ScheduleRegion, useScheduleDrafts } from '../components/schedules/schedule-region.tsx';
+import { useScheduleDrafts } from '../components/schedules/use-schedule-drafts.ts';
 import { useSchedules } from '../components/schedules/use-schedules.ts';
 import { useAgentSettings } from '../components/settings/use-agent-settings.ts';
 import { Link, createFileRoute } from '@tanstack/react-router';
 import { createServerFn } from '@tanstack/react-start';
 import { Effect, Option, Schema } from 'effect';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AgentAvatar } from '../components/agent-avatar.tsx';
 import { pageIdentity } from '../server/agent-identity.ts';
 import type { PageIdentity } from '../server/agent-identity.ts';
@@ -138,6 +142,7 @@ function Chat() {
   const settledView = !!settledSearch && !inSettings;
   const inSchedules = !!schedulesSearch && !inSettings && !settledView;
   const scheduleDrafts = useScheduleDrafts();
+  usePreloadPages();
   useEffect(() => {
     if (inSettings) {
       reloadSettings();
@@ -824,48 +829,52 @@ function Chat() {
         )}
       </aside>
       <div className="page" data-live={!!state}>
-        {section === 'policy' && (
-          <PolicyPage
-            policy={policy}
-            phone={phone}
-            thread={selected}
-            name={identity?.name ?? 'the Agent'}
-            request={
-              draftTool === undefined
-                ? undefined
-                : {
-                    tool: draftTool,
-                    principal: draftSchedule === undefined ? 'owner' : { schedule: draftSchedule },
-                  }
-            }
-            onRequestOpened={() =>
-              void navigate({
-                search: { thread: selected, settings: 'policy' },
-                replace: true,
-              })
-            }
-          />
-        )}
-        {section && section !== 'policy' && (
-          <SectionPage
-            key={section}
-            section={section}
-            state={agentSettings}
-            phone={phone}
-            thread={selected}
-          />
-        )}
-        {schedulePageOpen && identity && (
-          <ScheduleRegion
-            place={place}
-            state={scheduleState}
-            drafts={scheduleDrafts}
-            thread={selected}
-            phone={phone}
-            name={identity.name}
-            go={goSchedule}
-          />
-        )}
+        {/* An on-demand page shows nothing until its code arrives. */}
+        <Suspense fallback={null}>
+          {section === 'policy' && (
+            <PolicyPage
+              policy={policy}
+              phone={phone}
+              thread={selected}
+              name={identity?.name ?? 'the Agent'}
+              request={
+                draftTool === undefined
+                  ? undefined
+                  : {
+                      tool: draftTool,
+                      principal:
+                        draftSchedule === undefined ? 'owner' : { schedule: draftSchedule },
+                    }
+              }
+              onRequestOpened={() =>
+                void navigate({
+                  search: { thread: selected, settings: 'policy' },
+                  replace: true,
+                })
+              }
+            />
+          )}
+          {section && section !== 'policy' && (
+            <SectionPage
+              key={section}
+              section={section}
+              state={agentSettings}
+              phone={phone}
+              thread={selected}
+            />
+          )}
+          {schedulePageOpen && identity && (
+            <ScheduleRegion
+              place={place}
+              state={scheduleState}
+              drafts={scheduleDrafts}
+              thread={selected}
+              phone={phone}
+              name={identity.name}
+              go={goSchedule}
+            />
+          )}
+        </Suspense>
         {!inSettings && !schedulePageOpen && error && <Notice text={error} />}
         {!inSettings && !schedulePageOpen && identity && (
           <>

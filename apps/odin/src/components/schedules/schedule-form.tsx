@@ -18,7 +18,7 @@ import type { ReactNode } from 'react';
 import type { ScheduleDraft, ScheduleView } from '../../schedule-api.ts';
 import { TopicIcon } from '../chat/topic-icon.tsx';
 import { explanation } from '../chat/use-threads.ts';
-import { Note } from '../settings/section-page.tsx';
+import { Note } from '../settings/note.tsx';
 import { accessSummary, draftOf, ruleLabel, toolTitle } from './format.ts';
 import type { ScheduleFrom } from './place.ts';
 import {

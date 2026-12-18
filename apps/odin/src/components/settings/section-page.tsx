@@ -17,27 +17,12 @@ import { AgentAvatar } from '../agent-avatar.tsx';
 import { clock } from '../chat/status.tsx';
 import { avatarUrlOf, initialOf } from './api.ts';
 import type { AgentSettings, Section } from './api.ts';
-import { Alert, Back, Check, Progress } from './glyphs.tsx';
+import { Back, Progress } from './glyphs.tsx';
+import { Note } from './note.tsx';
 import { PhrasesEditor } from './phrases-editor.tsx';
 import { sectionTitles } from './settings-index.tsx';
 import { localProblem, shownValue } from './use-agent-settings.ts';
 import type { AgentSettingsState, SaveState } from './use-agent-settings.ts';
-
-/** A sentence under a field, led by its glyph. Refusals are alerts; other notes are status. */
-export function Note({
-  kind,
-  children,
-}: {
-  readonly kind: 'alert' | 'done' | 'info';
-  readonly children: ReactNode;
-}) {
-  return (
-    <p className="note" data-kind={kind} role={kind === 'alert' ? 'alert' : 'status'}>
-      {kind === 'alert' ? <Alert /> : <Check />}
-      <span>{children}</span>
-    </p>
-  );
-}
 
 const imageTypes = ['image/png', 'image/jpeg', 'image/webp'];
 const imageLimit = 1024 * 1024;

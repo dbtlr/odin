@@ -2,6 +2,7 @@ import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { vi } from 'vite-plus/test';
+import { loadPages } from '../src/components/pages-on-demand.tsx';
 import { getRouter } from '../src/router.tsx';
 import { Route } from '../src/routes/chat.tsx';
 
@@ -35,8 +36,10 @@ export async function openChat({
     avatarUrl: undefined,
   });
   Object.assign(router.routeTree.options, { shellComponent: undefined });
-  // Load the lazy route first, so a cold start doesn't spend findByRole's timeout.
+  // Load the lazy route and the on-demand pages first, so a cold start doesn't
+  // spend findByRole's timeout.
   await router.load();
+  await loadPages();
   render(<RouterProvider router={router} />);
   return { user: userEvent.setup(), router };
 }

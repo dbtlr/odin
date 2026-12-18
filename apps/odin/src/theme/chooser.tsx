@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { Back } from '../components/settings/glyphs.tsx';
-import { Note } from '../components/settings/section-page.tsx';
+import { Note } from '../components/settings/note.tsx';
 import { Highlight } from './highlight.tsx';
 import { Button } from '@ui-sdk/react/button';
 import type { Ref } from 'react';

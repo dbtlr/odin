@@ -50,7 +50,6 @@ import {
   whoLabel,
 } from './words.ts';
 import type { RuleValue, SentencePart } from './words.ts';
-import './policy.css';
 
 /** A sentence with each tool's name set as an identifier. */
 function Sentence({ parts }: { readonly parts: ReadonlyArray<SentencePart> }) {

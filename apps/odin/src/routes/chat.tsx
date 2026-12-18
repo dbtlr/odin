@@ -31,6 +31,8 @@ import {
 } from '../components/chat/use-threads.ts';
 import '../components/chat/chat.css';
 import '../components/settings/settings.css';
+// In the first stylesheet, so a link straight to the on-demand Policy page arrives styled.
+import '../components/settings/policy/policy.css';
 import { pageIdentityOf, sections } from '../components/settings/api.ts';
 import { Back, Gear } from '../components/settings/glyphs.tsx';
 import { emptyPhrases, phraseFor } from '../status-phrases.ts';

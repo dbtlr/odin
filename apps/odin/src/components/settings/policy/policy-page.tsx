@@ -36,7 +36,8 @@ import { Chevron } from '../../chat/chevron.tsx';
 import { activity, clock } from '../../chat/status.tsx';
 import { placeSearch } from '../../schedules/place.ts';
 import { Alert, Back, Check, Pen, Progress } from '../glyphs.tsx';
-import { Note, useFocusAfterSave } from '../section-page.tsx';
+import { Note } from '../note.tsx';
+import { useFocusAfterSave } from '../section-page.tsx';
 import { blockedReason, edited } from './use-policy.ts';
 import type { DraftEntry, PolicyState, RuleFor } from './use-policy.ts';
 import {
@@ -49,7 +50,6 @@ import {
   whoLabel,
 } from './words.ts';
 import type { RuleValue, SentencePart } from './words.ts';
-import './policy.css';
 
 /** A sentence with each tool's name set as an identifier. */
 function Sentence({ parts }: { readonly parts: ReadonlyArray<SentencePart> }) {

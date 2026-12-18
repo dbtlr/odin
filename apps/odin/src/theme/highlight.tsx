@@ -2,7 +2,7 @@ import { Button } from '@ui-sdk/react/button';
 import { Field, FieldDescription, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import type { RefObject } from 'react';
-import { Note } from '../components/settings/section-page.tsx';
+import { Note } from '../components/settings/note.tsx';
 import { palettes } from './palette.ts';
 import type { Theme, highlightCheck } from './palette.ts';
 

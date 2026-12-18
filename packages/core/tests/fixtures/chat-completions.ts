@@ -4,8 +4,8 @@
 // Model call's Context is recorded as it is for a real model. No test runner
 // imports here, so a child process can load this file too.
 import type { FetchWrapper } from '@tanstack/ai';
-import { openaiCompatibleText } from '@tanstack/ai-openai/compatible';
-import { Schema } from 'effect';
+import { Effect, Schema } from 'effect';
+import { textAdapterFor } from '../../src/model-adapter.ts';
 
 /** A recorded request body's messages and tools offered, as JSON values. */
 export const requestOf = Schema.decodeUnknownSync(
@@ -99,11 +99,18 @@ export function scriptedCompletions(replies: ReadonlyArray<ScriptedReply>) {
   };
   return {
     state,
-    adapter: openaiCompatibleText('test-model', {
-      baseURL: 'https://models.example/v1',
-      apiKey: 'test',
-      api: 'chat-completions',
-    }),
+    // The adapter Odin builds for a configured model, so a test sees its options.
+    adapter: Effect.runSync(
+      textAdapterFor({
+        model: {
+          provider: 'openai-compatible',
+          baseURL: 'https://models.example/v1',
+          model: 'test-model',
+          apiKeyEnv: 'TEST_MODEL_KEY',
+        },
+        env: { TEST_MODEL_KEY: 'test' },
+      }),
+    ),
     wrapFetch:
       (record: FetchWrapper): FetchWrapper =>
       (base) =>

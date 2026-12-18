@@ -39,6 +39,21 @@ test('a Thread URL loads the chat window without a redirect', async () => {
   expect(await response.text()).toContain('Loading Threads');
 });
 
+// These pages load on demand in the browser; a link straight to one still
+// gets the page in its first HTML, not an empty region.
+test('a link straight to a Settings or Schedule page renders that page on the server', async () => {
+  const pages = [
+    ['/chat?settings=policy', 'Loading the Policy…'],
+    ['/chat?settings=model', 'class="column settings-page"'],
+    ['/chat?schedules=true&page=new', 'Loading Schedules…'],
+  ] as const;
+  for (const [path, marker] of pages) {
+    const response = await fetch(pageUrl(path), { redirect: 'manual' });
+    expect(response.status, path).toBe(200);
+    expect(await response.text(), path).toContain(marker);
+  }
+});
+
 test('chat serves a scalable tab icon and a home screen icon for Apple devices', async () => {
   const html = await (await fetch(pageUrl('/chat'))).text();
   const tab = html.match(/<link[^>]+rel="icon"[^>]*>/)?.[0];

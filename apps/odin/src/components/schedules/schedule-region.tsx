@@ -1,28 +1,10 @@
-import { useCallback, useState } from 'react';
 import { Notice } from '../chat/composer.tsx';
-import type { Draft, Drafts } from './schedule-form.tsx';
+import type { Drafts } from './schedule-form.tsx';
 import { AccessPage, ActionPage, ScheduleForm, TimingPage } from './schedule-form.tsx';
 import type { PageContext } from './schedule-pages.tsx';
 import { RunHistory, RunPage, ScheduleOverview } from './schedule-pages.tsx';
 import type { SchedulePlace } from './place.ts';
 import type { useSchedules } from './use-schedules.ts';
-
-/** The drafts of Schedules on this page, kept across its pages until saved or discarded. */
-export function useScheduleDrafts(): Drafts {
-  const [drafts, setDrafts] = useState(new Map<string, Draft>());
-  const set = useCallback((key: string, draft: Draft | undefined) => {
-    setDrafts((old) => {
-      const next = new Map(old);
-      if (draft === undefined) {
-        next.delete(key);
-      } else {
-        next.set(key, draft);
-      }
-      return next;
-    });
-  }, []);
-  return { get: (key) => drafts.get(key), set };
-}
 
 /**
  * The Schedule page open in the Thread's region (DESIGN.md, "Schedules"),

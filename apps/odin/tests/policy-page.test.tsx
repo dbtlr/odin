@@ -251,6 +251,17 @@ test('Save sends the whole list from the loaded revision, shows Saving… and th
   expect((await indexRow()).textContent).toContain('1 rule · the rest by the defaults');
 });
 
+test('keyboard focus stays on the page after a successful Save', async () => {
+  serve({ view: policy() });
+  const { user } = await openChat({ url: '/chat?settings=policy' });
+  await user.click(await rule(/^For Disk check, a Schedule/));
+  await user.click(screen.getByRole('radio', { name: 'Review' }));
+  (await saveButton()).focus();
+  await user.keyboard('{Enter}');
+  await screen.findByText(/^Saved at /);
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add a rule' }));
+});
+
 test('a save refused as stale keeps the draft, turns Save off and leaves Discard to load the new rules', async () => {
   const server: Server = {
     view: policy(),

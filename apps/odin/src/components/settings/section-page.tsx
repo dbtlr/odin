@@ -328,6 +328,26 @@ function refusalFor(save: SaveState | undefined, edited: boolean) {
   };
 }
 
+/**
+ * Keeps keyboard focus on the page through a save: Save goes while it runs,
+ * so when it settles with focus lost, focus moves to the last control in the
+ * returned fieldset, the nearest survivor above the save bar.
+ */
+export function useFocusAfterSave(pending: boolean) {
+  const fields = useRef<HTMLFieldSetElement>(null);
+  const wasPending = useRef(false);
+  useLayoutEffect(() => {
+    if (wasPending.current && !pending && document.activeElement === document.body) {
+      const controls = fields.current?.querySelectorAll<HTMLElement>(
+        'input:not([type=hidden],[type=file]), textarea, button:not(:disabled)',
+      );
+      controls?.item(controls.length - 1)?.focus();
+    }
+    wasPending.current = pending;
+  }, [pending]);
+  return fields;
+}
+
 interface PageProps {
   readonly section: Section;
   readonly state: AgentSettingsState;
@@ -339,18 +359,8 @@ interface PageProps {
 export function SectionPage({ section, state, phone, thread }: PageProps) {
   const { settings, loadError } = state;
   const save = state.saves[section];
-  const fields = useRef<HTMLFieldSetElement>(null);
   const pending = save?.kind === 'pending';
-  const wasPending = useRef(false);
-  useLayoutEffect(() => {
-    if (wasPending.current && !pending && document.activeElement === document.body) {
-      const controls = fields.current?.querySelectorAll<HTMLElement>(
-        'input:not([type=hidden],[type=file]), textarea, button:not(:disabled)',
-      );
-      controls?.item(controls.length - 1)?.focus();
-    }
-    wasPending.current = pending;
-  }, [pending]);
+  const fields = useFocusAfterSave(pending);
   const edited = state.drafts[section] !== undefined;
   const refusal = refusalFor(save, edited);
   const unplaced =

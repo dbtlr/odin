@@ -36,7 +36,7 @@ import { Chevron } from '../../chat/chevron.tsx';
 import { activity, clock } from '../../chat/status.tsx';
 import { placeSearch } from '../../schedules/place.ts';
 import { Alert, Back, Check, Pen, Progress } from '../glyphs.tsx';
-import { Note } from '../section-page.tsx';
+import { Note, useFocusAfterSave } from '../section-page.tsx';
 import { blockedReason, edited } from './use-policy.ts';
 import type { DraftEntry, PolicyState, RuleFor } from './use-policy.ts';
 import {
@@ -562,6 +562,8 @@ export function PolicyPage({ policy, phone, thread, name, request, onRequestOpen
   const { view, loadError, entries, draft, save, loadVerdicts } = policy;
   const focusRule = useRef<string | undefined>(undefined);
   const opened = useRef<string | undefined>(undefined);
+  const pending = save?.kind === 'pending';
+  const fields = useFocusAfterSave(pending);
   useEffect(() => loadVerdicts(), [loadVerdicts]);
 
   function makeRule(tool: string, principal: RuleFor) {
@@ -625,7 +627,7 @@ export function PolicyPage({ policy, phone, thread, name, request, onRequestOpen
         )}
         {!view && !loadError && <p className="block-hint loading-policy">Loading the Policy…</p>}
         {view && (
-          <fieldset className="policy-fields" disabled={save?.kind === 'pending'}>
+          <fieldset ref={fields} className="policy-fields" disabled={pending}>
             {removed.map(
               (entry) =>
                 entry.kind === 'unreadable' && (
@@ -672,8 +674,12 @@ export function PolicyPage({ policy, phone, thread, name, request, onRequestOpen
                     ),
                 )}
               </div>
+              {/* Focus moves here after a save. The fieldset disables it natively
+                  while saving; without its own disabled attribute, which the Button
+                  drops a moment after the fieldset, it takes focus at once. */}
               <Button
                 className="text-action add-rule"
+                focusableWhenDisabled
                 onClick={() => {
                   focusRule.current = policy.add();
                 }}

@@ -205,7 +205,7 @@ type Judged =
   | { readonly kind: 'judged'; readonly decided: Decided }
   | { readonly kind: 'decided again'; readonly decided: Decided };
 
-/** Whether the store refused a decision because the owner saved another table since. */
+/** Whether a newer Policy table superseded a decision or an approved call’s start check. */
 const isTableChanged = (error: StoreError | CommandRejected): boolean =>
   error._tag === 'CommandRejected' && error.rule === 'PolicyTableNotRecorded';
 
@@ -862,8 +862,8 @@ export function recordRun({
 
       /**
        * Runs `attempt`, and runs it again from the step it started at while
-       * the store refuses its decision because the owner saved another table
-       * after the call was decided, so the call is decided again under it.
+       * the store rejects a decision or approved start under a stale table.
+       * The rejected transaction consumed no step.
        */
       const whileTableChanges = <A, R>(
         attempt: Effect.Effect<A, StoreError | CommandRejected, R>,
@@ -895,11 +895,13 @@ export function recordRun({
         commands: ReadonlyArray<Command>,
         {
           start,
+          approvedTableId,
           recorded,
           note: modelNote,
           expectedVersion = call.advanceApproval?.version,
         }: {
           readonly start: boolean;
+          readonly approvedTableId?: string;
           readonly recorded: OwnerChoiceCheck | null;
           readonly note?: string;
           /** The version an advance approval binds the call to, which the tool enforces. */
@@ -928,6 +930,7 @@ export function recordRun({
               ...commands,
               {
                 _tag: 'StartToolCall',
+                ...(approvedTableId !== undefined && { tableId: approvedTableId }),
                 runId,
                 step: yield* takeStep,
                 toolCallId: call.id,
@@ -1190,7 +1193,7 @@ export function recordRun({
        * Takes an asked call on from the owner's answer: it keeps waiting while
        * the Approval is unanswered, is refused when the owner declined, and
        * otherwise runs exactly as approved, once. A deny in the table in force
-       * when the call is taken refuses an approved call, and that deny is
+       * when the call would start refuses it, and that deny is
        * recorded as a decision with the refusal, so the record names the rule
        * and the table. Any other outcome leaves the owner's answer standing,
        * and the call is not decided again.
@@ -1243,6 +1246,7 @@ export function recordRun({
           return Option.some(
             yield* runAllowed(call, tool, principal, [], {
               start: true,
+              approvedTableId: policy.id,
               recorded: call.ownerChoice,
               note: approvalAnswered.approved(state),
             }),

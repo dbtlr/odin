@@ -844,7 +844,8 @@ export const makeThreadStore = Effect.gen(function* () {
         policyTable:
           command._tag === 'RecordPolicyTable' ||
           command._tag === 'SavePolicyTable' ||
-          command._tag === 'DecideToolCall'
+          command._tag === 'DecideToolCall' ||
+          (command._tag === 'StartToolCall' && command.tableId !== undefined)
             ? ((yield* lastPolicyTable)?.id ?? null)
             : null,
         heldContent: new Map(

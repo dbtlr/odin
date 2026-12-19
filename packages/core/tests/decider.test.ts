@@ -986,7 +986,10 @@ describe('Approvals', () => {
       answeredAt: '2026-12-14T10:00:01.000Z',
       waitedMs: 1000,
     });
-    expect(events(withToolCalls([approved]), start)).toMatchObject([
+    const state = { ...withToolCalls([approved]), policyTable: defaultPolicy.id };
+    expect(rejection(state, start)).toBe('PolicyTableNotRecorded');
+    expect(rejection(state, { ...start, tableId: 'stale' })).toBe('PolicyTableNotRecorded');
+    expect(events(state, { ...start, tableId: defaultPolicy.id })).toMatchObject([
       { _tag: 'ToolCallStarted', toolCallId: 'call-1' },
     ]);
   });

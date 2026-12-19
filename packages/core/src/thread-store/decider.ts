@@ -187,7 +187,7 @@ export interface DecisionState {
   readonly heldContent: ReadonlyMap<string, HeldContent>;
   /** For a command on a Run, the tool calls of the Run, in the order its replies made them. */
   readonly toolCalls: ReadonlyArray<ToolCallRecord>;
-  /** For Record Policy table, Save Policy table and Decide tool call, the id of the last table recorded, or null. */
+  /** The last recorded table id for Policy commands, tool decisions and approved starts, or null. */
   readonly policyTable: string | null;
   /** For a command about a Schedule, the records it is decided against. */
   readonly scheduling: ScheduleState;
@@ -368,6 +368,8 @@ export type Command =
     }
   | {
       readonly _tag: 'StartToolCall';
+      /** Required on an owner-approved call, whose original decision committed before the wait. */
+      readonly tableId?: string;
       readonly runId: string;
       readonly step: number;
       readonly toolCallId: string;
@@ -904,6 +906,16 @@ export function decide(state: DecisionState, command: Command): Decision {
         return reject(
           'ToolCallNotAllowed',
           `Tool call ${command.toolCallId} cannot start: neither the Policy, the Judge nor the owner has allowed it.`,
+        );
+      }
+      if (
+        command._tag === 'StartToolCall' &&
+        approved(call) &&
+        command.tableId !== state.policyTable
+      ) {
+        return reject(
+          'PolicyTableNotRecorded',
+          `The approved call ${call.id} needs the latest Policy table.`,
         );
       }
       if (

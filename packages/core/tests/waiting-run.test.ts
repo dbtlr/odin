@@ -349,6 +349,136 @@ test('a declined call never reaches its implementation, and the model is told th
   expect(result.status).toEqual(Option.some('completed'));
 });
 
+/** Save once after the continued Run reads its table, before it can commit a start or refusal. */
+function approveDuringSave(
+  tools: ToolRegistry,
+  policy: PolicyInForce,
+  rules: ReadonlyArray<Schema.Json>,
+) {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    yield* answer({ approvalId: 'approval-1', answer: 'approved', tools, policy }).pipe(
+      Effect.provideService(ThreadStore, {
+        ...store,
+        policyTable: store.policyTable.pipe(
+          Effect.tap((read) => {
+            if (Option.getOrThrow(read).tableId !== policy.id) {
+              return Effect.void;
+            }
+            return savePolicy({ revision: policy.id, rules }).pipe(
+              Effect.provideService(ThreadStore, store),
+              Effect.orDie,
+            );
+          }),
+        ),
+      }),
+    );
+    const calls = yield* store.runToolCalls('r1');
+    yield* store.rebuildProjections;
+    expect(yield* store.runToolCalls('r1')).toEqual(calls);
+    return yield* log;
+  });
+}
+
+test('a deny saved after the approved call reads the Policy prevents its start', async () => {
+  const { tools, sent } = noteTool();
+  const rules = [{ tool: 'send_note', outcome: 'deny' }];
+  const events = await withStore(
+    Effect.gen(function* () {
+      yield* openTurn;
+      yield* parkOnNote(tools);
+      return yield* approveDuringSave(tools, asksForNotes, rules);
+    }),
+  );
+
+  expect(sent).toEqual([]);
+  expect(events.some((event) => event._tag === 'ToolCallStarted')).toBe(false);
+  expect(events.filter((event) => event._tag === 'ToolCallDecided')).toMatchObject([
+    { outcome: 'ask', tableId: asksForNotes.id },
+    { outcome: 'deny', tableId: policyOf({ rules }).id, rule: { source: 'file', rule: 1 } },
+  ]);
+  expect(events.filter((event) => event._tag === 'ToolCallEnded')).toMatchObject([
+    { step: 3, outcome: 'refused' },
+  ]);
+});
+
+test.each(['deny', 'ask'])(
+  'a review rule saved after reading %s keeps the existing Approval',
+  async (outcome) => {
+    const { tools, sent } = noteTool();
+    const initial = [{ tool: 'send_note', outcome }];
+    const rules = [{ tool: 'send_note', outcome: 'review' }];
+    const events = await withStore(
+      Effect.gen(function* () {
+        yield* openTurn;
+        yield* parkOnNote(tools);
+        yield* savePolicy({ revision: asksForNotes.id, rules: initial });
+        return yield* approveDuringSave(tools, policyOf({ rules: initial }), rules);
+      }),
+    );
+
+    expect(sent).toEqual(['hi']);
+    expect(events.filter((event) => event._tag === 'ApprovalRequested')).toHaveLength(1);
+    expect(events.filter((event) => event._tag === 'ToolCallDecided')).toMatchObject([
+      { outcome: 'ask' },
+    ]);
+    expect(events.findLast((event) => event._tag === 'PolicyTableRecorded')).toMatchObject({
+      tableId: policyOf({ rules }).id,
+      source: 'owner',
+    });
+    expect(events.filter((event) => event._tag === 'ToolCallStarted')).toMatchObject([
+      { step: 3, principal: owner, arguments: '{"note":"hi"}' },
+    ]);
+    expect(events.filter((event) => event._tag === 'ToolCallEnded')).toMatchObject([
+      { step: 4, outcome: 'returned' },
+    ]);
+  },
+);
+
+test('a deny saved after the approved start commits does not revoke the call', async () => {
+  const { tools, sent } = noteTool();
+  const events = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* openTurn;
+      yield* parkOnNote(tools);
+      const deny = savePolicy({
+        revision: asksForNotes.id,
+        rules: [{ tool: 'send_note', outcome: 'deny' }],
+      }).pipe(Effect.provideService(ThreadStore, store), Effect.orDie);
+      yield* answer({
+        approvalId: 'approval-1',
+        answer: 'approved',
+        tools,
+        policy: asksForNotes,
+      }).pipe(
+        Effect.provideService(ThreadStore, {
+          ...store,
+          executeAll: (commands) =>
+            store
+              .executeAll(commands)
+              .pipe(
+                Effect.tap((records) =>
+                  records.some(({ event }) => event._tag === 'ToolCallStarted')
+                    ? deny
+                    : Effect.void,
+                ),
+              ),
+        }),
+      );
+      return yield* log;
+    }),
+  );
+
+  expect(sent).toEqual(['hi']);
+  const start = events.findIndex((event) => event._tag === 'ToolCallStarted');
+  expect(events.slice(start, start + 3)).toMatchObject([
+    { _tag: 'ToolCallStarted' },
+    { _tag: 'PolicyTableRecorded', source: 'owner' },
+    { _tag: 'ToolCallEnded', outcome: 'returned' },
+  ]);
+});
+
 test('an approval does not run a call that a table the owner saved while the Run waited denies, and the model is told why', async () => {
   const { tools, sent } = noteTool();
   const denies = [{ tool: 'send_note', outcome: 'deny' }];

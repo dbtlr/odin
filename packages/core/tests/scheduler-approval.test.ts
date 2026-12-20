@@ -7,7 +7,12 @@ import { Effect, Option, Schema } from 'effect';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { answerApproval } from '../src/thread-store/approvals.ts';
 import { defaultPolicy, policyInForce, readPolicy } from '../src/policy.ts';
-import { createSchedule, editSchedule, grantAdvanceApproval } from '../src/schedules/operations.ts';
+import {
+  createSchedule,
+  editSchedule,
+  grantAdvanceApproval,
+  revokeAdvanceApproval,
+} from '../src/schedules/operations.ts';
 import type { ScheduleDefinition } from '../src/schedules/model.ts';
 import { makeScheduler } from '../src/schedules/scheduler.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
@@ -363,3 +368,55 @@ test('Workspace review keeps the approved version even after the Judge lets a fi
   expect(files(server)).toEqual(['old-1.log']);
   expect(calls).toMatchObject([{ decision: 'review', verdict: 'run', advanceApproval: approval }]);
 });
+
+test.each(['revoke', 'replace'])(
+  'a Workspace review cannot use an approval changed before the decision commits (%s)',
+  async (change) => {
+    const server = await pruneServer();
+    server.seed('old-1.log');
+    const policy = policyInForce(
+      readPolicy({ rules: [{ workspace: 'lab', tool: 'fleet_prune', outcome: 'review' }] }),
+    );
+    const { judge } = standInJudge([judgeAnswer('run', 'This action was approved.')]);
+    const result = await withStore(
+      at(
+        '2027-01-04T06:00:00.000Z',
+        Effect.gen(function* () {
+          yield* setUp();
+          yield* setTime('2027-01-04T07:30:00.000Z');
+          const store = yield* ThreadStore;
+          // Commit the edit after the verdict arrives, just before recording the start.
+          yield* schedulerFor(server, { policy, judge })
+            .tick('Odin')
+            .pipe(
+              Effect.provideService(ThreadStore, {
+                ...store,
+                endModelCall: (call, commands) =>
+                  Effect.gen(function* () {
+                    if (commands.some((command) => command._tag === 'StartToolCall')) {
+                      const edit =
+                        change === 'revoke'
+                          ? revokeAdvanceApproval('prune')
+                          : grantAdvanceApproval('prune', { ...approval, version: '3' });
+                      yield* edit.pipe(Effect.provideService(ThreadStore, store));
+                    }
+                    return yield* store.endModelCall(call, commands);
+                  }),
+              }),
+            );
+          return {
+            calls: yield* store.runToolCalls('x1'),
+            approvals: yield* store.approvals('x1'),
+            events: (yield* store.events).map(({ event }) => event._tag),
+          };
+        }),
+      ),
+    );
+    expect(server.ran).toEqual([]);
+    expect(result.events).not.toContain('ToolCallStarted');
+    expect(result.calls).toMatchObject([{ decision: 'ask', verdict: null, advanceApproval: null }]);
+    expect(result.approvals).toMatchObject([
+      { why: { source: 'policy', rule: { source: 'default', row: 'schedule-consequential' } } },
+    ]);
+  },
+);

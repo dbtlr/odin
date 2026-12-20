@@ -18,7 +18,7 @@ import { StoreError, ThreadStore } from '../thread-store/store.ts';
 import type { OwnerMessage, RunToolCall, ThreadMessage } from '../thread-store/store.ts';
 import type { ExecutionRecord, ScheduleRecord } from './decide.ts';
 import { scheduleHistoryName, scheduleHistoryTool } from './history-tool.ts';
-import { canonicalJson } from './model.ts';
+import { sameApproval } from './model.ts';
 import type {
   AdvanceApproval,
   ExecutionOutcome,
@@ -100,12 +100,9 @@ export function accessNow(execution: ExecutionRecord, current: ScheduleRecord | 
     };
   }
   const now = current.definition.access;
-  const approval =
-    execution.scope.approval !== null &&
-    current.approval !== null &&
-    canonicalJson(execution.scope.approval) === canonicalJson(current.approval)
-      ? execution.scope.approval
-      : null;
+  const approval = sameApproval(execution.scope.approval, current.approval)
+    ? execution.scope.approval
+    : null;
   return {
     access: {
       tools: started.tools.filter((tool) => now.tools.includes(tool)),

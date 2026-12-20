@@ -833,9 +833,11 @@ export const makeThreadStore = Effect.gen(function* () {
         ),
       );
       return {
-        scheduling: isScheduleCommand(command)
-          ? yield* scheduleState(command)
-          : emptyDecisionState.scheduling,
+        scheduling:
+          isScheduleCommand(command) ||
+          (command._tag === 'DecideToolCall' && command.advanceApproval)
+            ? yield* scheduleState(command)
+            : emptyDecisionState.scheduling,
         context:
           command._tag === 'CompactThread' && Option.isSome(runRecord)
             ? yield* compactionContext(runRecord.value.threadId)
@@ -880,7 +882,7 @@ export const makeThreadStore = Effect.gen(function* () {
     });
 
   /** Loads the records a command about a Schedule is decided against. */
-  const scheduleState = (command: ScheduleCommand) =>
+  const scheduleState = (command: ScheduleCommand | Extract<Command, { _tag: 'DecideToolCall' }>) =>
     Effect.gen(function* () {
       const executionId =
         command._tag === 'EndExecution' ||
@@ -893,7 +895,11 @@ export const makeThreadStore = Effect.gen(function* () {
           ? Option.none<ExecutionRecord>()
           : yield* scheduleRecords.execution(executionId).pipe(Effect.mapError(toStoreError));
       const scheduleId =
-        'scheduleId' in command ? command.scheduleId : Option.getOrUndefined(execution)?.scheduleId;
+        command._tag === 'DecideToolCall' && command.principal.kind === 'schedule'
+          ? command.principal.scheduleId
+          : 'scheduleId' in command
+            ? command.scheduleId
+            : Option.getOrUndefined(execution)?.scheduleId;
       const schedule =
         scheduleId === undefined
           ? Option.none<ScheduleRecord>()

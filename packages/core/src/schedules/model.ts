@@ -107,6 +107,11 @@ export function canonicalJson(value: unknown): string {
   return JSON.stringify(value) ?? 'null';
 }
 
+/** Whether two advance approvals name the same tool, the same complete arguments and the same version. */
+export function sameApproval(a: AdvanceApproval | null, b: AdvanceApproval | null): boolean {
+  return a === null || b === null ? a === b : canonicalJson(a) === canonicalJson(b);
+}
+
 /** Whether `approval` covers exactly `action`: the same tool and the same complete arguments. */
 export function approvalCovers(approval: AdvanceApproval, action: FixedAction): boolean {
   return (

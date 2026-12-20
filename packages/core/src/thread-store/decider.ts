@@ -2,6 +2,7 @@ import { Data, Result } from 'effect';
 import type { AttachmentRef } from '../attachments.ts';
 import { decideSchedule } from '../schedules/decide.ts';
 import type { ScheduleCommand, ScheduleState } from '../schedules/decide.ts';
+import { sameApproval } from '../schedules/model.ts';
 import type { AdvanceApproval } from '../schedules/model.ts';
 import { invisible } from '../invisible.ts';
 import { ownerTable } from '../policy.ts';
@@ -495,6 +496,7 @@ export type RejectionRule =
   | 'ToolCallNotRefusable'
   | 'ToolCallNotReviewed'
   | 'PolicyTableNotRecorded'
+  | 'StaleAdvanceApproval'
   | 'StalePolicyTable'
   | 'UnreadablePolicyRule'
   | 'ToolCallNotAsked'
@@ -1048,6 +1050,17 @@ function decideToolCall(
   const deniesApproved = command.outcome === 'deny' && call.decision !== 'deny' && approved(call);
   if (call.decision !== null && !deniesApproved) {
     return reject('ToolCallNotOpen', `Tool call ${call.id} has already been decided.`);
+  }
+  // The decision and start commit together. A Judge may have been reading
+  // the call while the owner changed the Schedule’s advance approval.
+  if (command.advanceApproval) {
+    const current =
+      command.principal.kind === 'schedule'
+        ? state.scheduling.schedules.get(command.principal.scheduleId)?.approval
+        : null;
+    if (!sameApproval(command.advanceApproval, current ?? null)) {
+      return reject('StaleAdvanceApproval', 'The Schedule no longer has this advance approval.');
+    }
   }
   if (state.policyTable !== command.tableId) {
     return reject(

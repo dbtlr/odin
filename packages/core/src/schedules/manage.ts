@@ -4,7 +4,7 @@ import { CommandRejected } from '../thread-store/decider.ts';
 import type { StoreError } from '../thread-store/store.ts';
 import { ThreadStore } from '../thread-store/store.ts';
 import type { ScheduleRecord } from './decide.ts';
-import { canonicalJson } from './model.ts';
+import { canonicalJson, sameApproval } from './model.ts';
 import type {
   AdvanceApproval,
   FixedAction,
@@ -91,11 +91,6 @@ export function scopeOf(schedule: Pick<ScheduleRecord, 'definition' | 'approval'
 /** The scheduler's fixed call of `work`, or null for Agent work. */
 export function actionOf(work: ScheduleWork): FixedAction | null {
   return work.kind === 'action' ? work.action : null;
-}
-
-/** Whether two advance approvals name the same tool, the same complete arguments and the same version. */
-export function sameApproval(a: AdvanceApproval | null, b: AdvanceApproval | null): boolean {
-  return a === null || b === null ? a === b : canonicalJson(a) === canonicalJson(b);
 }
 
 /**

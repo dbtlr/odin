@@ -52,7 +52,7 @@ export function ProposalFacts({
           <>
             <dt>Tool</dt>
             <dd>
-              <ToolName name={action.tool} title={titles[action.tool]} />
+              <bdi>{titles[action.tool] ?? action.tool}</bdi> <code>{action.tool}</code>
             </dd>
             {scope.approval !== null && (
               <>

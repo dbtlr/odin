@@ -788,3 +788,46 @@ test('Access names each Connection tool by its full name, so the owner grants th
     ]),
   );
 });
+
+test('a title a server chose is isolated for bidirectional text, so it cannot reorder the full name beside it', () => {
+  const { container } = render(grantSlip(['evil_wipe'], { evil_wipe: 'Read calendar\u202E' }));
+  const title = within(screen.getByRole('listitem')).getByText('Read calendar\u202E');
+  expect(title.tagName).toBe('BDI');
+  expect(container.querySelector('li code')?.textContent).toBe('evil_wipe');
+});
+
+test('an untitled fixed action’s Tool row still names it by its full name, then the chip', () => {
+  const { container } = render(
+    <ApprovalSlip
+      name="Odin"
+      onAnswer={async () => undefined}
+      approval={{
+        id: 'a1',
+        toolCallId: 'c1',
+        toolName: 'create_schedule',
+        request: 'Start “\u2068Disk check\u2069” and run “\u2068lab_disk_usage\u2069” every hour?',
+        approve: 'Approve and start',
+        deny: 'Decline',
+        why: { source: 'owner-choice', choice: 'schedule' },
+        requestedAt: '2027-01-04T10:00:00.000Z',
+        afterReplies: 0,
+        state: 'waiting',
+        proposal: {
+          revision: null,
+          name: 'Disk check',
+          scope: {
+            action: { tool: 'lab_disk_usage', arguments: {} },
+            approval: null,
+            access: { tools: [], history: false, memory: false, ownExecutions: false },
+            destination: 'new',
+          },
+          added: [],
+          titles: {},
+        },
+      }}
+    />,
+  );
+  expect(container.querySelector('.slip-facts dd')?.textContent).toBe(
+    'lab_disk_usage lab_disk_usage',
+  );
+});

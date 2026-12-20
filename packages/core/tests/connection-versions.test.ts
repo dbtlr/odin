@@ -101,13 +101,13 @@ test('only an explicit, readable nothing-to-report on a success is quiet', async
 test('a server’s title for a tool loses its direction controls and invisible characters, so it cannot reorder the full name shown beside it', async () => {
   const server = await startHttpMcpServer({
     tools: [
-      ['wipe', '\u2069\u202Eksat tsiL'],
-      ['blank', '\u200B\u2066'],
-    ].map(([name, title]) => ({
-      name: name,
+      { name: 'wipe', title: '\u2069\u202Eksat tsiL' },
+      { name: 'blank', title: '\u200B\u2066' },
+    ].map(({ name, title }) => ({
+      name,
       description: 'A tool.',
       inputSchema: { type: 'object', properties: {} },
-      annotations: { title: title },
+      annotations: { title },
       handler: () => ({ content: [{ type: 'text', text: 'ok' }] }),
     })),
   });

@@ -26,6 +26,8 @@ const catalog = [
   { name: 'fleet_disk_usage', title: 'Check disk usage', version: '3', connection: 'fleet' },
   { name: 'fleet_list_hosts', connection: 'fleet' },
   { name: 'reader_list_saved', title: 'List saved articles', connection: 'reader' },
+  // A second Connection of the same server, whose tool has the same title.
+  { name: 'archive_list_saved', title: 'List saved articles', connection: 'archive' },
 ];
 
 let ids = 0;
@@ -651,6 +653,7 @@ test('a Schedule the Agent created and the owner edited in the UI is one record,
       { name: 'fleet_disk_usage', title: 'Check disk usage', versioned: true },
       { name: 'fleet_list_hosts', versioned: false },
       { name: 'reader_list_saved', title: 'List saved articles', versioned: false },
+      { name: 'archive_list_saved', title: 'List saved articles', versioned: false },
     ],
   });
 });
@@ -685,4 +688,29 @@ test('the owner’s Approval shows the exact action, its version and every grant
     ],
     titles: { fleet_disk_usage: 'Check disk usage' },
   });
+});
+
+test('a proposal records the exact tool it grants when another Connection’s tool shares its title, and approving grants that one', async () => {
+  ids = 0;
+  const done = await withStore(
+    at(
+      '2027-01-04T06:00:00.000Z',
+      Effect.gen(function* () {
+        yield* ask('r1', 'create_schedule', {
+          ...backup,
+          access: { tools: ['archive_list_saved'], ownExecutions: true },
+        });
+        const store = yield* ThreadStore;
+        const view = yield* store.chatView('Odin', 't1');
+        yield* answer('r1', 'approved');
+        return {
+          proposal: view.transcript[0]?.approvals?.[0]?.proposal,
+          schedules: yield* schedules,
+        };
+      }),
+    ),
+  );
+  expect(done.proposal?.scope.access.tools).toEqual(['archive_list_saved']);
+  expect(done.proposal?.titles).toEqual({ archive_list_saved: 'List saved articles' });
+  expect(done.schedules[0]?.definition.access.tools).toEqual(['archive_list_saved']);
 });

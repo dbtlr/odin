@@ -1,5 +1,6 @@
 import type { ScheduleProposal } from '@odin/core/schedules/model';
 import type { Schema } from 'effect';
+import { ToolName } from '../schedules/tool-name.tsx';
 
 /** Arguments as the slip shows them: compact JSON, whole. */
 const argumentsText = (
@@ -9,7 +10,8 @@ const argumentsText = (
 /**
  * What a Schedule's proposal grants, in its Approval slip (DESIGN.md, "A
  * proposal in the Thread"): the fixed action by its display name, its full
- * name, its version and its complete arguments; each tool; history and
+ * name, its version and its complete arguments; each granted tool by its
+ * display name and full name, one to a line; history and
  * memory; then a line that says what stays off. Every value came from the
  * check's record of the call, so the owner approves exactly what runs.
  */
@@ -22,7 +24,6 @@ export function ProposalFacts({
   readonly name: string;
 }) {
   const { scope, titles } = proposal;
-  const titleOf = (tool: string) => titles[tool] ?? tool;
   const action = scope.action;
   const agentWorks =
     scope.access.tools.length > 0 ||
@@ -51,7 +52,7 @@ export function ProposalFacts({
           <>
             <dt>Tool</dt>
             <dd>
-              {titleOf(action.tool)} <code>{action.tool}</code>
+              <ToolName name={action.tool} title={titles[action.tool]} />
             </dd>
             {scope.approval !== null && (
               <>
@@ -68,7 +69,15 @@ export function ProposalFacts({
         {scope.access.tools.length > 0 && (
           <>
             <dt>Tools</dt>
-            <dd>{scope.access.tools.map(titleOf).join(', ')}</dd>
+            <dd>
+              <ul className="slip-tools">
+                {scope.access.tools.map((tool) => (
+                  <li key={tool}>
+                    <ToolName name={tool} title={titles[tool]} />
+                  </li>
+                ))}
+              </ul>
+            </dd>
           </>
         )}
         {(scope.access.history || scope.access.ownExecutions) && (

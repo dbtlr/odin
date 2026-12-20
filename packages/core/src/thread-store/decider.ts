@@ -355,6 +355,8 @@ export type Command =
       readonly ownerChoice?: OwnerChoiceCheck | null;
       /** The advance approval that satisfied a Schedule default for allow or review. None when omitted. */
       readonly advanceApproval?: AdvanceApproval | null;
+      /** Commit precondition only. A Judge may see an approval even when an explicit rule decides. */
+      readonly approvalShownToJudge?: AdvanceApproval;
     }
   | {
       readonly _tag: 'RecordJudgeVerdict';
@@ -1053,12 +1055,20 @@ function decideToolCall(
   }
   // The decision and start commit together. A Judge may have been reading
   // the call while the owner changed the Schedule’s advance approval.
-  if (command.advanceApproval) {
+  const {
+    _tag,
+    ownerChoice = null,
+    advanceApproval = null,
+    approvalShownToJudge,
+    ...decision
+  } = command;
+  const expected = advanceApproval ?? approvalShownToJudge;
+  if (expected) {
     const current =
       command.principal.kind === 'schedule'
         ? state.scheduling.schedules.get(command.principal.scheduleId)?.approval
         : null;
-    if (!sameApproval(command.advanceApproval, current ?? null)) {
+    if (!sameApproval(expected, current ?? null)) {
       return reject('StaleAdvanceApproval', 'The Schedule no longer has this advance approval.');
     }
   }
@@ -1068,7 +1078,6 @@ function decideToolCall(
       `Tool call ${call.id} was decided from a Policy table that is not the last one recorded.`,
     );
   }
-  const { _tag, ownerChoice = null, advanceApproval = null, ...decision } = command;
   return accept({ _tag: 'ToolCallDecided', threadId, ...decision, ownerChoice, advanceApproval });
 }
 

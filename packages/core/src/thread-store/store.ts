@@ -835,7 +835,8 @@ export const makeThreadStore = Effect.gen(function* () {
       return {
         scheduling:
           isScheduleCommand(command) ||
-          (command._tag === 'DecideToolCall' && command.advanceApproval)
+          (command._tag === 'DecideToolCall' &&
+            (command.advanceApproval || command.approvalShownToJudge))
             ? yield* scheduleState(command)
             : emptyDecisionState.scheduling,
         context:

@@ -856,6 +856,13 @@ export function recordRun({
                 outcome: raised ? 'ask' : decision.outcome,
                 ownerChoice: checked,
                 advanceApproval: raised ? null : advanceApproval,
+                // A Policy retry can keep review but switch from a default
+                // to an explicit rule. The verdict still relies on its evidence.
+                ...(!raised &&
+                  decision.outcome === 'review' &&
+                  fixedApproval && {
+                    approvalShownToJudge: fixedApproval,
+                  }),
               },
             ],
             checked,

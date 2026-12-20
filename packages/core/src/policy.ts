@@ -257,13 +257,29 @@ export function readPolicy(section: Json | undefined): PolicyTable {
   );
 }
 
-/** One warning per unreadable rule: which rule, what is wrong, and what Odin does until it is fixed. */
+const workspaceEffects: Readonly<Record<PolicyOutcome, string>> = {
+  allow: 'This rule grants no access.',
+  review:
+    'Matching calls require review everywhere unless they already require Approval or are denied.',
+  ask: 'Matching calls require Approval everywhere unless denied.',
+  deny: 'Matching calls are denied everywhere.',
+};
+
+/** Warn about limitations of the table in force, including on restart. */
 export function policyWarnings(table: PolicyTable): ReadonlyArray<string> {
-  return table.unreadable.map(({ rule, problem }) =>
+  const warnings = table.unreadable.map(({ rule, problem }) =>
     rule === null
       ? `The policy section cannot be read: it ${problem}. Until it is fixed every tool call other than a read asks the owner first.`
       : `The policy’s rule ${rule} cannot be read: it ${problem}. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.`,
   );
+  for (const { rule, workspace, outcome } of table.rules) {
+    if (workspace !== null) {
+      warnings.push(
+        `Policy rule ${rule} names Workspace ${JSON.stringify(workspace)}. Odin cannot check the Workspace yet. ${workspaceEffects[outcome]}`,
+      );
+    }
+  }
+  return warnings;
 }
 
 const storedForm = Schema.encodeSync(Schema.fromJsonString(PolicyTableSchema));
@@ -364,8 +380,7 @@ const specificity = (selector: PrincipalSelector | ToolSelector): number =>
 
 /**
  * Whether `a` ranks above `b`: at least as specific on every column and more
- * specific on one. The Workspace column ranks every rule alike until
- * Workspaces exist, as it matches every rule alike.
+ * specific on one. Only rules without a Workspace compete on specificity.
  */
 function outranks(a: Candidate, b: Candidate): boolean {
   const principal = specificity(a.principal) - specificity(b.principal);
@@ -379,54 +394,65 @@ function outranks(a: Candidate, b: Candidate): boolean {
  */
 function winner(matching: ReadonlyArray<Candidate>): Candidate | undefined {
   const top = matching.filter((candidate) => !matching.some((other) => outranks(other, candidate)));
-  return top.reduce<Candidate | undefined>(
-    (best, candidate) =>
-      best === undefined || strictness[candidate.outcome] > strictness[best.outcome]
-        ? candidate
-        : best,
-    undefined,
-  );
+  return top.reduce<Candidate | undefined>(stricter, undefined);
 }
 
-/**
- * Decides a tool call. Matching rules in the saved table rank
- * first; the default rows decide only when none does. While the table holds
- * an unreadable rule, an allow or a review for a call other than a read
- * becomes ask. The Workspace column matches any Workspace until Workspaces
- * exist, so a call names none.
- */
-export function decidePolicy({
-  table,
-  principal,
-  tool,
-}: {
+/** Keep the first candidate on a tie, including the ordinary decision. */
+function stricter(best: Candidate | undefined, candidate: Candidate): Candidate {
+  return best === undefined || strictness[candidate.outcome] > strictness[best.outcome]
+    ? candidate
+    : best;
+}
+
+interface PolicyCall {
   readonly table: PolicyTable;
   readonly principal: PolicyPrincipal;
   readonly tool: { readonly name: string; readonly toolClass: ToolClass };
-}): PolicyDecision {
+}
+
+export function decidePolicy(call: PolicyCall): PolicyDecision {
+  return evaluatePolicy(call, false).decision;
+}
+
+/**
+ * Only the scheduler can satisfy a default in advance. Apply that before
+ * Workspace restrictions so even a restriction tied with the default holds.
+ */
+export function evaluatePolicy({ table, principal, tool }: PolicyCall, approvedFixedCall: boolean) {
   const matches = (candidate: Candidate) =>
     matchesPrincipal(candidate.principal, principal) && matchesTool(candidate.tool, tool);
   const fromFile = table.rules
-    .map((rule): Candidate => ({ ...rule, ref: { source: 'file', rule: rule.rule } }))
+    .map((rule) => ({ ...rule, ref: { source: 'file' as const, rule: rule.rule } }))
     .filter(matches);
   const fromDefaults = table.defaults
     .map((row): Candidate => ({ ...row, ref: { source: 'default', row: row.row } }))
     .filter(matches);
   // The last default row matches every call, so a winner always exists.
-  const decided: Candidate = winner(fromFile) ??
+  const ordinary: Candidate = winner(fromFile.filter((rule) => rule.workspace === null)) ??
     winner(fromDefaults) ?? {
       ref: { source: 'default', row: 'any-other' },
       principal: any,
       tool: any,
       outcome: 'ask',
     };
+  const satisfied =
+    approvedFixedCall &&
+    principal.kind === 'schedule' &&
+    ordinary.ref.source === 'default' &&
+    (ordinary.outcome === 'ask' || ordinary.outcome === 'review');
+  const base: Candidate = satisfied ? { ...ordinary, outcome: 'allow' } : ordinary;
+  // No call has a Workspace yet. Every matching restriction can tighten
+  // the result, even when a more specific rule would grant access.
+  const decided = fromFile
+    .filter((rule) => rule.workspace !== null)
+    .reduce<Candidate>(stricter, base);
   const raise =
     table.unreadable.length > 0 &&
     tool.toolClass !== 'read' &&
     (decided.outcome === 'allow' || decided.outcome === 'review');
+  const outcome = raise ? 'ask' : decided.outcome;
   return {
-    outcome: raise ? 'ask' : decided.outcome,
-    rule: decided.ref,
-    raisedForUnreadableRule: raise,
+    decision: { outcome, rule: decided.ref, raisedForUnreadableRule: raise },
+    usedApproval: satisfied && (outcome === 'allow' || outcome === 'review'),
   };
 }

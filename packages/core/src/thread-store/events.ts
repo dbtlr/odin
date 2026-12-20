@@ -492,8 +492,8 @@ const toolCallDecidedV2 = Schema.TaggedStruct('ToolCallDecided', {
 
 /**
  * The same decision at version 3, where the Principal can be a Schedule and
- * `advanceApproval` is the Schedule's advance approval that let the
- * scheduler's fixed call run, or null. Version 2 was the owner's alone and
+ * `advanceApproval` satisfied a Schedule default for allow or review,
+ * or is null. Version 2 was the owner's alone and
  * used no advance approval.
  */
 const toolCallDecidedV3 = Schema.TaggedStruct('ToolCallDecided', {

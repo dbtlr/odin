@@ -96,12 +96,12 @@ The Policy decides every tool call before it starts. It gives each call one of f
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `allow`  | The call runs, unless the tool's own check raises it to an ask (below).                                                                                                                      |
 | `review` | A [Judge](#the-judge) reads the call, and lets it run or raises it to an ask, which waits for the owner's Approval as `ask` does. A call the tool's own check raises asks without the Judge. |
-| `ask`    | The Run waits for the owner's Approval. An approved call runs as approved; a declined call does not run, and the model is told the owner declined it.                                        |
+| `ask`    | The Run waits for the owner's Approval. If the owner declines, Odin tells the model. A Policy denial before the call starts still blocks an approved call.                                   |
 | `deny`   | The call does not run, and the model is told that the Policy denies it.                                                                                                                      |
 
 The Policy reads only who is behind the Run (its Principal), the tool, and its Tool class. It never reads a request, a tool call's arguments or a reply, so nothing the model writes can lower an outcome. A tool Odin defines may also carry its own check, which can only raise a call to an ask, and a review it raises skips the Judge: `rename_thread` and `move_thread` ask before they change a title or a Topic the owner set ([thread-store.md](thread-store.md#the-owners-choices)).
 
-**The file sets the table up once.** The `policy` section is read when the server opens a Thread store that holds no Policy table, and that table is recorded in the store. From then on the owner edits the rules on the Policy page in Settings, and the store keeps every table saved ([thread-store.md](thread-store.md#editing-the-policy)). A later change to the `policy` section does nothing. When the file has a `policy` section whose rules, readable or not, differ from the stored table's, the server logs a warning at start. A file with no `policy` section never warns, so removing the section once the store holds the table silences the warning:
+**The file sets the table up once.** The `policy` section is read when the server opens a Thread store that holds no Policy table, and that table is recorded in the store. From then on the owner edits the rules on the Policy page in Settings, and the store keeps every table saved ([thread-store.md](thread-store.md#editing-the-policy)). A later change to the `policy` section does nothing. When the file has a `policy` section whose rules, readable or not, differ from the stored table's, the server logs a warning at start. Removing the section silences this mismatch warning. Warnings about the stored rules still appear.
 
 ```text
 The policy section of the configuration file differs from the Policy in the Thread store, which Odin uses. Edit the Policy in Settings; Odin reads the file's policy section only to set up a new Thread store.
@@ -111,7 +111,7 @@ A store that recorded a table from the file before this version keeps that table
 
 ### The table
 
-The optional top-level `policy` object holds a `rules` list. The Policy page edits the same rules and shows them in words. Each rule matches calls on three columns and gives an outcome. A column the rule leaves out matches anything.
+The optional top-level `policy` object holds a `rules` list. The Policy page edits the same rules and shows them in words. The Principal and tool determine which calls a rule matches. An omitted selector matches anything. A Workspace name limits what the rule can do until Odin can identify a call’s Workspace.
 
 ```json
 {
@@ -130,20 +130,20 @@ The optional top-level `policy` object holds a `rules` list. The Policy page edi
 | `principal` | Optional. A kind: `owner`, `caller`, `schedule` or `trigger`. Or one named Principal, as an object with one key: `{ "caller": "ci" }`, `{ "schedule": "nightly" }` or `{ "trigger": "deploys" }`. The owner has no name. |
 | `tool`      | Optional. The name of one tool.                                                                                                                                                                                          |
 | `toolClass` | Optional. A Tool class: `read`, `reversible-scoped` or `consequential`. A rule names a tool or a Tool class, not both.                                                                                                   |
-| `workspace` | Optional. The name of a Workspace. Until Workspaces exist, a rule matches every Workspace, whatever it names here.                                                                                                       |
+| `workspace` | Optional. The name of a Workspace. The rule can only [tighten the outcome](#workspace-rules) for matching calls everywhere.                                                                                              |
 | `outcome`   | Required. `allow`, `review`, `ask` or `deny`.                                                                                                                                                                            |
 
 The owner in chat is the Principal `owner`. A Schedule's execution is the Principal `schedule`, named by the Schedule's stable id, which never changes when the Schedule is renamed or moved: `{ "schedule": "disk-check" }` matches that Schedule alone. Callers and Triggers do not start Runs yet; rules can name them ahead of time.
 
 ### Which rule decides
 
-Among the rules that match a call:
+First consider only matching rules without a Workspace name.
 
-1. On each column, a name is more specific than a kind or a Tool class, and a kind or a Tool class is more specific than leaving the column out. Until Workspaces exist, the `workspace` column counts the same for every rule.
+1. On each column, a name is more specific than a kind or a Tool class, and a kind or a Tool class is more specific than leaving the column out.
 2. A rule outranks another only when it is at least as specific on every column and more specific on at least one. For example, `{ "principal": { "caller": "ci" }, "tool": "delete_prod" }` outranks both `{ "principal": "caller", "tool": "delete_prod" }` and `{ "principal": { "caller": "ci" }, "toolClass": "consequential" }`.
 3. The rules that no other matching rule outranks tie, and a tie takes the strictest outcome, in the order `deny`, `ask`, `review`, `allow`. So `{ "principal": "caller", "tool": "delete_prod", "outcome": "deny" }` and `{ "principal": { "caller": "ci" }, "toolClass": "consequential", "outcome": "allow" }` tie for the Caller `ci` calling `delete_prod`, and the call is denied.
 
-Any rule in the table that matches a call outranks every default row. The default rows decide only when no rule in the table matches:
+If no such rule matches, start with the matching default row.
 
 | Principal           | `read` | `reversible-scoped` | `consequential` |
 | ------------------- | ------ | ------------------- | --------------- |
@@ -153,7 +153,24 @@ Any rule in the table that matches a call outranks every default row. The defaul
 
 A store set up from a file with no `policy` section starts with no rules, so the default rows decide every call until the owner adds one. The default rows belong to the server and cannot be edited. The rows are recorded as `owner-read`, `owner-reversible-scoped`, `owner-consequential`, `schedule-read`, `schedule-reversible-scoped`, `schedule-consequential`, `any-read` and `any-other`.
 
-**A Schedule's fixed action.** The owner can approve one exact call in advance for one Schedule: the tool, its complete arguments and the version the tool enforces when it runs ([Versions and reports](#versions-and-reports)). The scheduler invokes that call itself, once per firing. When the call matches the approval exactly, the approval satisfies a Schedule default row that would review or ask, so the call runs without a prompt and without the Judge. It satisfies nothing else. A rule in the table still decides: `deny` refuses the call, `ask` asks the owner, and `review` sends it to the Judge, which is shown the approved action and can still raise the call to an ask. While any rule is unreadable, the call asks unless it is a read, even when its default row already asked. A tool's own check still raises the call. A tool that lists no version, another tool, other arguments or another version get ordinary Policy, and so does every call the Agent makes, even one identical to the approved call. See [thread-store.md](thread-store.md#schedules).
+**A Schedule's fixed action.** Only the scheduler can use an [advance approval](#versions-and-reports), once per firing for the exact tool, arguments and enforced version. It can satisfy a Schedule default of `review` or `ask`, giving `allow` before Workspace restrictions and the unreadable-rule check. It never overrides an explicit rule or a tool’s own check. A Judge reviewing the call still sees the approved action. A different tool, different arguments, a missing or changed version and every call the Agent makes follow ordinary Policy. See [Schedules](thread-store.md#schedules).
+
+### Workspace rules
+
+Odin cannot identify a call’s Workspace yet. It accepts a valid Workspace name at setup and on save, keeps the name through edits and warns about each such rule at every start. Settings explains the effect under the rule, even if its Connection is unavailable. The same behavior applies to rules already in the Thread store.
+
+After deciding the call without Workspace rules, apply the strictest outcome from **all** Workspace rules matching the Principal and tool, regardless of the Workspace name or rule specificity. Change the decision only when that outcome is stricter. The restriction applies everywhere the Principal and tool match.
+
+| Workspace outcome | Effect                                                       |
+| ----------------- | ------------------------------------------------------------ |
+| `allow`           | Grants no access. Other rules and defaults still decide.     |
+| `review`          | Sends an allowed call to the Judge. An ask or denial stands. |
+| `ask`             | Requires the owner’s Approval unless the call is denied.     |
+| `deny`            | Blocks the call even when a more specific rule allows it.    |
+
+For example, a Schedule’s consequential call normally asks. A Workspace `review` leaves that ask in place. If an exact advance approval satisfies the default, the same Workspace rule requires review. A Workspace `allow` alone would leave the approved call free to run.
+
+A valid Workspace name does not make a rule unreadable. Apply the unreadable-rule check below after Workspace restrictions. The tool’s own check can still raise an allow or review to an ask.
 
 ### A rule the server cannot read
 
@@ -165,7 +182,7 @@ An unreadable rule never fails the file. It can reach the stored table only when
 The policy’s rule 2 cannot be read: it names the Tool class "destructive", which is not read, reversible-scoped or consequential. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.
 ```
 
-While any rule is unreadable, the readable rules and the default rows still decide each call, with one change: when the outcome for a call whose tool is not a `read` is `allow` or `review`, it becomes `ask`. A `deny` stays `deny`, and a read keeps its outcome. The unreadable rule might have denied or asked about anything, so no call other than a read that it could have covered runs unasked. A read keeps its outcome, so a rule that was meant to deny a read and cannot be read leaves that read allowed until it is fixed. To lift this, remove the rule on the Policy page, adding a readable rule in its place when one is meant. The save takes effect at once.
+While any rule is unreadable, the readable rules and the default rows still decide each call, with one change: when the outcome for a call whose tool is not a `read` is `allow` or `review`, it becomes `ask`. A `deny` stays `deny`, and a read keeps its outcome. The unreadable rule might have denied or asked about anything, so no call other than a read that it could have covered runs unasked. A broken denial on a read therefore leaves that read allowed if the readable rules and defaults allow it. To lift this, remove the rule on the Policy page, adding a readable rule in its place when one is meant. The save takes effect at once.
 
 Each tool call is decided under the table stored when it is decided, so a save applies to the next call, also in a Run that has already started. Each tool call's record names the table, the rule and the outcome that decided it. See [The Policy's records](thread-store.md#the-policys-records).
 

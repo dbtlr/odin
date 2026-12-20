@@ -16,11 +16,16 @@ import {
   catalogProblem,
   createManagedSchedule,
   editManagedSchedule,
-  sameApproval,
   scopeOf,
 } from './manage.ts';
 import type { Permission, ScheduleCatalog } from './manage.ts';
-import { canonicalJson, FixedAction, MissedFirings, ScheduleReporting } from './model.ts';
+import {
+  canonicalJson,
+  sameApproval,
+  FixedAction,
+  MissedFirings,
+  ScheduleReporting,
+} from './model.ts';
 import type { AdvanceApproval, ScheduleDefinition, ScheduleProposal } from './model.ts';
 import { deleteSchedule, pauseSchedule, resumeSchedule } from './operations.ts';
 import { CalendarDays, nextFiring } from './rules.ts';

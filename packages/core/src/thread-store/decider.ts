@@ -2,6 +2,7 @@ import { Data, Result } from 'effect';
 import type { AttachmentRef } from '../attachments.ts';
 import { decideSchedule } from '../schedules/decide.ts';
 import type { ScheduleCommand, ScheduleState } from '../schedules/decide.ts';
+import { sameApproval } from '../schedules/model.ts';
 import type { AdvanceApproval } from '../schedules/model.ts';
 import { invisible } from '../invisible.ts';
 import { ownerTable } from '../policy.ts';
@@ -151,7 +152,7 @@ export interface ToolCallRecord {
   readonly verdict: JudgeVerdict | null;
   /** What the tool's check of the owner's choice read when the call was decided, if it ran. */
   readonly ownerChoice: OwnerChoiceCheck | null;
-  /** The Schedule's advance approval that let the scheduler's fixed call run, if one did. */
+  /** The advance approval that satisfied a Schedule default for allow or review, if any. */
   readonly advanceApproval: AdvanceApproval | null;
 }
 
@@ -352,8 +353,10 @@ export type Command =
       readonly raisedForUnreadableRule: boolean;
       /** What the tool's check of the owner's choice read. None for a tool with no check, or a check that did not run. */
       readonly ownerChoice?: OwnerChoiceCheck | null;
-      /** The Schedule's advance approval that lets the scheduler's fixed call run. None when omitted. */
+      /** The advance approval that satisfied a Schedule default for allow or review. None when omitted. */
       readonly advanceApproval?: AdvanceApproval | null;
+      /** Commit precondition only. A Judge may see an approval even when an explicit rule decides. */
+      readonly approvalShownToJudge?: AdvanceApproval;
     }
   | {
       readonly _tag: 'RecordJudgeVerdict';
@@ -495,6 +498,7 @@ export type RejectionRule =
   | 'ToolCallNotRefusable'
   | 'ToolCallNotReviewed'
   | 'PolicyTableNotRecorded'
+  | 'StaleAdvanceApproval'
   | 'StalePolicyTable'
   | 'UnreadablePolicyRule'
   | 'ToolCallNotAsked'
@@ -1049,13 +1053,31 @@ function decideToolCall(
   if (call.decision !== null && !deniesApproved) {
     return reject('ToolCallNotOpen', `Tool call ${call.id} has already been decided.`);
   }
+  // The decision and start commit together. A Judge may have been reading
+  // the call while the owner changed the Schedule’s advance approval.
+  const {
+    _tag,
+    ownerChoice = null,
+    advanceApproval = null,
+    approvalShownToJudge,
+    ...decision
+  } = command;
+  const expected = advanceApproval ?? approvalShownToJudge;
+  if (expected) {
+    const current =
+      command.principal.kind === 'schedule'
+        ? state.scheduling.schedules.get(command.principal.scheduleId)?.approval
+        : null;
+    if (!sameApproval(expected, current ?? null)) {
+      return reject('StaleAdvanceApproval', 'The Schedule no longer has this advance approval.');
+    }
+  }
   if (state.policyTable !== command.tableId) {
     return reject(
       'PolicyTableNotRecorded',
       `Tool call ${call.id} was decided from a Policy table that is not the last one recorded.`,
     );
   }
-  const { _tag, ownerChoice = null, advanceApproval = null, ...decision } = command;
   return accept({ _tag: 'ToolCallDecided', threadId, ...decision, ownerChoice, advanceApproval });
 }
 

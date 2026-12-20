@@ -1,4 +1,5 @@
-import type { PolicyDecision, PolicyTable } from '../policy.ts';
+import { evaluatePolicy } from '../policy.ts';
+import type { PolicyDecision, PolicyPrincipal, PolicyTable } from '../policy.ts';
 import type { ToolClass } from '../tools.ts';
 import { canonicalJson } from './model.ts';
 import type { AdvanceApproval } from './model.ts';
@@ -29,19 +30,15 @@ export function approvalMatches(
   );
 }
 
-/**
- * The decision for the scheduler's fixed call: the Policy's, or allow when an
- * exact advance approval satisfies a Schedule default row that would review
- * or ask. `advanceApproval` is the approval it used, or null.
- */
+/** Check the exact action before deciding which Schedule default it can satisfy. */
 export function decideFixedCall({
-  decision,
+  principal,
   table,
   tool,
   argumentsText,
   approval,
 }: {
-  readonly decision: PolicyDecision;
+  readonly principal: PolicyPrincipal;
   readonly table: PolicyTable;
   readonly tool: {
     readonly name: string;
@@ -51,19 +48,9 @@ export function decideFixedCall({
   readonly argumentsText: string;
   readonly approval: AdvanceApproval | null;
 }): PolicyDecision & { readonly advanceApproval: AdvanceApproval | null } {
-  const ordinary = { ...decision, advanceApproval: null };
-  if (decision.outcome === 'deny' || !approvalMatches(approval, tool, argumentsText)) {
-    return ordinary;
-  }
-  // While a rule cannot be read, nothing but a read runs without asking.
-  if (table.unreadable.length > 0 && tool.toolClass !== 'read') {
-    return { ...ordinary, outcome: 'ask', raisedForUnreadableRule: true };
-  }
-  if (
-    decision.rule.source !== 'default' ||
-    (decision.outcome !== 'review' && decision.outcome !== 'ask')
-  ) {
-    return ordinary;
-  }
-  return { ...decision, outcome: 'allow', advanceApproval: approval };
+  const { decision, usedApproval } = evaluatePolicy(
+    { table, principal, tool },
+    approvalMatches(approval, tool, argumentsText),
+  );
+  return { ...decision, advanceApproval: usedApproval ? approval : null };
 }

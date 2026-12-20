@@ -7,9 +7,15 @@ import { Effect, Option, Schema } from 'effect';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { answerApproval } from '../src/thread-store/approvals.ts';
 import { defaultPolicy, policyInForce, readPolicy } from '../src/policy.ts';
-import { createSchedule, editSchedule, grantAdvanceApproval } from '../src/schedules/operations.ts';
+import {
+  createSchedule,
+  editSchedule,
+  grantAdvanceApproval,
+  revokeAdvanceApproval,
+} from '../src/schedules/operations.ts';
 import type { ScheduleDefinition } from '../src/schedules/model.ts';
 import { makeScheduler } from '../src/schedules/scheduler.ts';
+import { savePolicy } from '../src/thread-store/policy-in-force.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { agent, inForce, tempStoreRunner } from './fixtures.ts';
 import { startPruneServer } from './fixtures/prune-server.ts';
@@ -334,4 +340,139 @@ test('an explicit review rule sends the call to the Judge, which sees the approv
     approvedAction: { tool: 'fleet_prune', arguments: '{"keep":7}', version: '2' },
     ownerMessages: [],
   });
+});
+
+test('Workspace review keeps the approved version even after the Judge lets a fixed call run', async () => {
+  const server = await pruneServer();
+  server.seed('old-1.log');
+  const policy = policyInForce(
+    readPolicy({ rules: [{ workspace: 'lab', tool: 'fleet_prune', outcome: 'review' }] }),
+  );
+  const judge = standInJudge([judgeAnswer('run', 'Reviewed the approved action.')], {
+    onRequest: () => {
+      server.versions.enforced = '3';
+    },
+  });
+  const calls = await withStore(
+    at(
+      '2027-01-04T06:00:00.000Z',
+      Effect.gen(function* () {
+        yield* setUp();
+        yield* setTime('2027-01-04T07:30:00.000Z');
+        yield* schedulerFor(server, { policy, judge: judge.judge }).tick('Odin');
+        return yield* (yield* ThreadStore).runToolCalls('x1');
+      }),
+    ),
+  );
+  expect(server.ran).toEqual([]);
+  expect(server.refused).toEqual(['2']);
+  expect(files(server)).toEqual(['old-1.log']);
+  expect(calls).toMatchObject([{ decision: 'review', verdict: 'run', advanceApproval: approval }]);
+});
+
+/** Commit one owner edit just before each attempted Judge verdict and tool start. */
+function editBeforeStart(
+  store: typeof ThreadStore.Service,
+  ...edits: Array<Effect.Effect<unknown, unknown, ThreadStore>>
+) {
+  return Effect.provideService(ThreadStore, {
+    ...store,
+    endModelCall: (call, commands) =>
+      Effect.gen(function* () {
+        if (commands.some((command) => command._tag === 'StartToolCall')) {
+          const edit = edits.shift();
+          if (edit) {
+            yield* edit.pipe(Effect.provideService(ThreadStore, store), Effect.orDie);
+          }
+        }
+        return yield* store.endModelCall(call, commands);
+      }),
+  });
+}
+
+test.each(['revoke', 'replace'])(
+  'a Workspace review cannot use an approval changed before the decision commits (%s)',
+  async (change) => {
+    const server = await pruneServer();
+    server.seed('old-1.log');
+    const policy = policyInForce(
+      readPolicy({ rules: [{ workspace: 'lab', tool: 'fleet_prune', outcome: 'review' }] }),
+    );
+    const { judge } = standInJudge([judgeAnswer('run', 'This action was approved.')]);
+    const result = await withStore(
+      at(
+        '2027-01-04T06:00:00.000Z',
+        Effect.gen(function* () {
+          yield* setUp();
+          yield* setTime('2027-01-04T07:30:00.000Z');
+          const store = yield* ThreadStore;
+          const edit =
+            change === 'revoke'
+              ? revokeAdvanceApproval('prune')
+              : grantAdvanceApproval('prune', { ...approval, version: '3' });
+          yield* schedulerFor(server, { policy, judge })
+            .tick('Odin')
+            .pipe(editBeforeStart(store, edit));
+          return {
+            calls: yield* store.runToolCalls('x1'),
+            approvals: yield* store.approvals('x1'),
+            events: (yield* store.events).map(({ event }) => event._tag),
+          };
+        }),
+      ),
+    );
+    expect(server.ran).toEqual([]);
+    expect(result.events).not.toContain('ToolCallStarted');
+    expect(result.calls).toMatchObject([{ decision: 'ask', verdict: null, advanceApproval: null }]);
+    expect(result.approvals).toMatchObject([
+      { why: { source: 'policy', rule: { source: 'default', row: 'schedule-consequential' } } },
+    ]);
+  },
+);
+
+test('a Policy retry cannot reuse the Judge’s verdict after the approval it saw is withdrawn', async () => {
+  const server = await pruneServer('reversible-scoped');
+  const policy = policyInForce(
+    readPolicy({ rules: [{ workspace: 'lab', tool: 'fleet_prune', outcome: 'review' }] }),
+  );
+  const { judge } = standInJudge([
+    judgeAnswer('run', 'This action was approved.'),
+    judgeAnswer('ask', 'The approval is gone.'),
+  ]);
+  const result = await withStore(
+    at(
+      '2027-01-04T06:00:00.000Z',
+      Effect.gen(function* () {
+        yield* setUp();
+        yield* setTime('2027-01-04T07:30:00.000Z');
+        const store = yield* ThreadStore;
+        // The first retry still requires review, now independently of the default.
+        const explicitReview = savePolicy({
+          revision: policy.id,
+          rules: [{ tool: 'fleet_prune', outcome: 'review' }],
+        });
+        yield* schedulerFor(server, { policy, judge })
+          .tick('Odin')
+          .pipe(editBeforeStart(store, explicitReview, revokeAdvanceApproval('prune')));
+        const reviews = (yield* store.modelCalls('x1')).filter((call) => call.purpose === 'judge');
+        const requests = yield* Effect.forEach(reviews, ({ id }) => store.contextRequest(id));
+        const verdicts = (yield* store.events).flatMap(({ event }) =>
+          event._tag === 'JudgeVerdictRecorded' ? [event] : [],
+        );
+        return { reviews, requests, verdicts };
+      }),
+    ),
+  );
+  expect(server.ran).toEqual([]);
+  const evidence = result.requests.map((request) => {
+    const { messages } = Schema.decodeUnknownSync(Schema.fromJsonString(JudgeRequest))(
+      Option.getOrThrow(request),
+    );
+    const sent: unknown = JSON.parse(messages.at(-1)?.content ?? '');
+    return sent;
+  });
+  expect(evidence).toHaveLength(2);
+  expect(evidence[0]).toHaveProperty('approvedAction.version', '2');
+  expect(evidence[1]).not.toHaveProperty('approvedAction');
+  expect(result.verdicts).toMatchObject([{ verdict: 'ask', modelCallId: result.reviews[1].id }]);
 });

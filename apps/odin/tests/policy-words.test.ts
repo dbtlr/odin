@@ -113,3 +113,9 @@ test('an unreadable rule’s problem uses the glossary’s Tool classes and curl
     'It names the Tool class “destructive”, which is not read, reversible and scoped, or consequential.',
   );
 });
+
+test('a Workspace rule covering all tools cannot suggest it authorizes some of them', () => {
+  expect(said({ workspace: 'lab', outcome: 'allow' })).toBe(
+    'For anyone, this rule can’t authorize any tool.',
+  );
+});

@@ -209,6 +209,9 @@ type Judged =
 const isTableChanged = (error: StoreError | CommandRejected): boolean =>
   error._tag === 'CommandRejected' && error.rule === 'PolicyTableNotRecorded';
 
+const isApprovalChanged = (error: StoreError | CommandRejected): boolean =>
+  error._tag === 'CommandRejected' && error.rule === 'StaleAdvanceApproval';
+
 const noPolicyTable = new StoreError({
   message:
     'Thread store: no Policy table is recorded, so no tool call can be decided. The server records one when it opens the store.',
@@ -796,6 +799,9 @@ export function recordRun({
           return ended;
         });
 
+      // A retry can lose the execution’s approval but never acquire a new one.
+      let fixedApproval = fixedCall?.approval ?? null;
+
       /** The Policy table in force now: the last one the store recorded. */
       const tableInForce: Effect.Effect<PolicyInForce, StoreError> = Effect.flatMap(
         store.policyTable,
@@ -821,22 +827,20 @@ export function recordRun({
           const policy = yield* tableInForce;
           // The tool's check reads the store beside the Policy, which reads no
           // arguments, and can only raise the Policy's outcome.
-          const policyDecision = decidePolicy({
+          const policyCall = {
             table: policy.table,
             principal: policyPrincipalOf(principal),
             tool,
-          });
+          };
           // Only the scheduler's own call can use the Schedule's advance approval.
           const { advanceApproval, ...decision } =
             fixedCall !== undefined && call.id === fixedCall.id
               ? decideFixedCall({
-                  decision: policyDecision,
-                  table: policy.table,
-                  tool,
+                  ...policyCall,
                   argumentsText: call.arguments,
-                  approval: fixedCall.approval,
+                  approval: fixedApproval,
                 })
-              : { ...policyDecision, advanceApproval: null };
+              : { ...decidePolicy(policyCall), advanceApproval: null };
           const checked = checkRecord(yield* tool.check(call.arguments), decision.outcome);
           const raised = checked?.raised === true;
           return {
@@ -852,6 +856,13 @@ export function recordRun({
                 outcome: raised ? 'ask' : decision.outcome,
                 ownerChoice: checked,
                 advanceApproval: raised ? null : advanceApproval,
+                // A Policy retry can keep review but switch from a default
+                // to an explicit rule. The verdict still relies on its evidence.
+                ...(!raised &&
+                  decision.outcome === 'review' &&
+                  fixedApproval && {
+                    approvalShownToJudge: fixedApproval,
+                  }),
               },
             ],
             checked,
@@ -862,20 +873,26 @@ export function recordRun({
 
       /**
        * Runs `attempt`, and runs it again from the step it started at while
-       * the store rejects a decision or approved start under a stale table.
+       * the store rejects a stale Policy table or advance approval.
        * The rejected transaction consumed no step.
        */
-      const whileTableChanges = <A, R>(
+      const retryStaleDecision = <A, R>(
         attempt: Effect.Effect<A, StoreError | CommandRejected, R>,
       ): Effect.Effect<A, StoreError | CommandRejected, R> =>
         Effect.gen(function* () {
           const { nextStep } = yield* Ref.get(recording);
           return yield* attempt.pipe(
-            Effect.catchIf(isTableChanged, () =>
-              Effect.andThen(
-                Ref.update(recording, (state) => ({ ...state, nextStep })),
-                whileTableChanges(attempt),
-              ),
+            Effect.catchIf(
+              (error) => isTableChanged(error) || isApprovalChanged(error),
+              (error) => {
+                if (isApprovalChanged(error)) {
+                  fixedApproval = null;
+                }
+                return Effect.andThen(
+                  Ref.update(recording, (state) => ({ ...state, nextStep })),
+                  retryStaleDecision(attempt),
+                );
+              },
             ),
           );
         });
@@ -1014,10 +1031,11 @@ export function recordRun({
        * call; it is no step of the Run, and its request and answer never
        * enter a reply's context. Its end commits in one transaction with
        * the decision, the verdict and the start, failure or Approval of the
-       * call, so a call is judged at most once. When the owner saved another
+       * call, so only one verdict commits. When the owner saved another
        * table since the call was decided, the call is decided again: a review
        * keeps the verdict, which the table does not change, and any other
        * outcome ends the Judge's Model call with no verdict and is acted on.
+       * A withdrawn advance approval discards the verdict and retries without it.
        * A call whose arguments do not fit fails without a Judge. A call cut
        * off by a stop or a restart before that commit has no decision, so a
        * Run that continues judges it again.
@@ -1058,7 +1076,7 @@ export function recordRun({
               argumentsText: call.arguments,
               principal,
               ownerMessages: evidence.ownerMessages,
-              approvedAction: evidence.approvedAction,
+              approvedAction: fixedCall === undefined ? evidence.approvedAction : fixedApproval,
             });
             const { heard, reading } = yield* consultJudge({
               judge,
@@ -1131,6 +1149,10 @@ export function recordRun({
                 };
                 return yield* endJudge([...current.commands, verdictRecorded, next]).pipe(
                   Effect.as<Judged>({ kind: 'judged', decided: current }),
+                  // A verdict based on a withdrawn approval cannot be reused.
+                  Effect.catchIf(isApprovalChanged, (error) =>
+                    Effect.andThen(endJudge([]), Effect.fail(error)),
+                  ),
                   Effect.catchIf(isTableChanged, () =>
                     Effect.gen(function* () {
                       yield* Ref.update(recording, (state) => ({ ...state, nextStep }));
@@ -1184,6 +1206,7 @@ export function recordRun({
                 yield* runAllowed(call, tool, principal, [], {
                   start: false,
                   recorded: judged.decided.checked,
+                  expectedVersion: judged.decided.expectedVersion,
                 }),
               )
             : Option.none<ToolCallEnd>();
@@ -1299,7 +1322,7 @@ export function recordRun({
             return yield* afterAnswer(call, tool, principal, approval.state);
           }
           return yield* act(call, tool, principal, yield* decideCall(call, tool, principal));
-        }).pipe(whileTableChanges);
+        }).pipe(retryStaleDecision);
 
       /** Does what `decided` says with a call, and commits its decision with that. */
       const act = (

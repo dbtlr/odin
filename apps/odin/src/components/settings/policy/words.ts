@@ -101,8 +101,46 @@ export function ruleSentence({
     return [start, subject, ': choose what happens.'];
   }
   const verbs = rule.toolClass === undefined ? singular : plural;
-  const where = rule.workspace === undefined ? '' : ` in the Workspace ${rule.workspace}`;
-  return [start, subject, ` ${verbs[rule.outcome]}${where}.`];
+  if (rule.workspace !== undefined) {
+    switch (rule.outcome) {
+      case 'allow':
+        return [
+          `${start}this rule can’t authorize `,
+          subject === 'every tool' ? 'any tool' : subject,
+          '.',
+        ];
+      case 'review':
+        return [
+          start,
+          subject,
+          rule.toolClass === undefined
+            ? ' goes to the Judge unless it needs your Approval or is denied.'
+            : ' go to the Judge unless they need your Approval or are denied.',
+        ];
+      case 'ask':
+        return [start, subject, ` ${verbs.ask} unless denied.`];
+      case 'deny':
+        break;
+    }
+  }
+  return [start, subject, ` ${verbs[rule.outcome]}.`];
+}
+
+/** The same explanation stays with the rule when the editor opens. */
+export function workspaceWarning({ workspace, outcome }: RuleValue) {
+  if (workspace === undefined || outcome === undefined) {
+    return undefined;
+  }
+  if (outcome === 'allow') {
+    return `Odin can’t apply Allow to “${workspace}” until it can check the Workspace.`;
+  }
+  const restriction =
+    outcome === 'deny'
+      ? 'denial'
+      : outcome === 'review'
+        ? 'review requirement'
+        : 'Approval requirement';
+  return `This ${restriction} applies everywhere until Odin can check the Workspace “${workspace}”.`;
 }
 
 /** The plain text of a sentence, for a label or a note. */
@@ -182,13 +220,15 @@ export function defaultSentences(defaults: PolicyView['defaults']): ReadonlyArra
 
 /** The hint under Tool: the Tool class with the glossary's term, and where the tool comes from. */
 export function toolHint(
-  rule: Pick<RuleValue, 'tool' | 'toolClass'>,
+  rule: Pick<RuleValue, 'tool' | 'toolClass' | 'workspace'>,
   tools: ReadonlyArray<PolicyTool>,
 ): string {
   if (rule.tool !== undefined) {
     const listed = tools.find(({ name }) => name === rule.tool);
     if (listed === undefined) {
-      return 'No tool by this name is offered now. The rule applies once one is.';
+      return rule.workspace === undefined
+        ? 'No tool by this name is offered now. The rule applies once one is.'
+        : 'No tool by this name is offered now.';
     }
     const from =
       listed.connection === undefined ? 'Odin’s own tools' : `the ${listed.connection} Connection`;

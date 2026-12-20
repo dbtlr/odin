@@ -48,6 +48,7 @@ import {
   toolHint,
   unreadableName,
   whoLabel,
+  workspaceWarning,
 } from './words.ts';
 import type { RuleValue, SentencePart } from './words.ts';
 
@@ -82,6 +83,14 @@ const Plus = () => (
     <path d="M10 4v12M4 10h12" />
   </svg>
 );
+
+const workspaceOutcomes: Readonly<Record<PolicyOutcome, string>> = {
+  allow: 'Grants no extra access. Other rules and defaults still decide.',
+  review:
+    'Requires Judge review everywhere unless the call already needs your Approval or is denied.',
+  ask: 'Requires your Approval everywhere unless the call is denied.',
+  deny: 'Blocks the call everywhere.',
+};
 
 const outcomes: ReadonlyArray<{
   readonly value: PolicyOutcome;
@@ -333,7 +342,9 @@ function RuleEditor({
               <div>
                 <FieldLabel className="outcome-label">{outcome.label}</FieldLabel>
                 <FieldDescription className="outcome-explain">
-                  {outcome.explain(name)}
+                  {value.workspace === undefined
+                    ? outcome.explain(name)
+                    : workspaceOutcomes[outcome.value]}
                 </FieldDescription>
               </div>
             </Field>
@@ -365,6 +376,7 @@ function RuleItem({
       ? save.error
       : undefined;
   const isOpen = policy.open === entry.key;
+  const warning = workspaceWarning(entry.value);
   const marker = refusal ? (
     <span className="rule-marker">
       <Alert />
@@ -389,6 +401,12 @@ function RuleItem({
           <span className="sentence">
             <Sentence parts={ruleSentence({ rule: entry.value, schedules: view.schedules })} />
           </span>
+          {warning && (
+            <span className="rule-marker workspace-warning">
+              <Alert />
+              <span>{warning}</span>
+            </span>
+          )}
           {marker}
         </span>
         <Chevron />
@@ -616,6 +634,7 @@ export function PolicyPage({ policy, phone, thread, name, request, onRequestOpen
   });
 
   const rules = entries.filter((entry) => entry.kind === 'rule');
+  const hasWorkspace = rules.some(({ value }) => value.workspace !== undefined);
   const kept = entries.filter((entry) => entry.kind === 'unreadable' && !entry.removed);
   const removed = entries.filter((entry) => entry.kind === 'unreadable' && entry.removed);
   const refusal = save?.kind === 'refused' ? save : undefined;
@@ -630,7 +649,8 @@ export function PolicyPage({ policy, phone, thread, name, request, onRequestOpen
         )}
         <h1>Policy</h1>
         <p className="section-line">
-          What {name} may do without asking you. Where rules overlap, the most specific one decides.
+          What {name} may do without asking you.
+          {!hasWorkspace && ' Where rules overlap, the most specific one decides.'}
         </p>
         {loadError && !view && (
           <div className="load-error">
@@ -722,9 +742,11 @@ export function PolicyPage({ policy, phone, thread, name, request, onRequestOpen
         {view && <SaveBar policy={policy} />}
         {view && (
           <section className="policy-block defaults-block" aria-labelledby="defaults-heading">
-            <h2 id="defaults-heading">When no rule matches</h2>
+            <h2 id="defaults-heading">{hasWorkspace ? 'Defaults' : 'When no rule matches'}</h2>
             <p className="block-hint">
-              Odin’s defaults decide. Any rule above outranks them, and they can’t be edited.
+              {hasWorkspace
+                ? 'When no rule without a Workspace matches, Odin starts with these defaults. Workspace rules can only make them stricter.'
+                : 'Odin’s defaults decide. Any rule above outranks them, and they can’t be edited.'}
             </p>
             <ul className="default-sentences">
               {defaultSentences(view.defaults).map((sentence) => (

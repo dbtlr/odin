@@ -589,3 +589,38 @@ test('an answered Policy or Judge ask links to a new rule for its tool; an ask o
   );
   expect(screen.queryByRole('button', { name: 'Saving…' })).toBeNull();
 });
+
+test('a missing Connection keeps its Workspace warning through edits without promising access', async () => {
+  const scoped = { principal: 'schedule', tool: 'lab_send', workspace: 'sandbox' } as const;
+  const posts = serve({
+    view: policy({ rules: [{ rule: 1, ...scoped, outcome: 'allow' }] }),
+    save: () => Response.json(policy({ rules: [{ rule: 1, ...scoped, outcome: 'deny' }] })),
+  });
+  const { user } = await openChat({ url: '/chat?settings=policy' });
+  const trigger = await rule(/^For any Schedule, this rule can’t authorize lab_send/);
+  const warning = 'Odin can’t apply Allow to “sandbox” until it can check the Workspace.';
+  expect(trigger.textContent).toContain(warning);
+  expect(screen.queryByText(/most specific one decides|Any rule above outranks/)).toBeNull();
+  await user.click(trigger);
+  expect(trigger.textContent).toContain(warning);
+  expect(screen.getByText('No tool by this name is offered now.')).toBeTruthy();
+  expect(
+    screen.getByText('Grants no extra access. Other rules and defaults still decide.'),
+  ).toBeTruthy();
+  for (const [choice, effect] of [
+    ['Review', 'goes to the Judge unless it needs your Approval or is denied'],
+    ['Ask', 'asks you first unless denied'],
+    ['Deny', 'never runs'],
+  ] as const) {
+    await user.click(screen.getByRole('radio', { name: choice }));
+    expect(trigger.textContent).toContain(`lab_send ${effect}.`);
+    expect(trigger.textContent).toContain(
+      'applies everywhere until Odin can check the Workspace “sandbox”.',
+    );
+    expect(trigger.textContent).toContain('Edited, not saved');
+  }
+  await user.click(await saveButton());
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Save' })).toBeNull());
+  expect(posts).toEqual([{ revision: 'rev-1', rules: [{ ...scoped, outcome: 'deny' }] }]);
+  expect(trigger.textContent).toContain('This denial applies everywhere');
+});

@@ -286,10 +286,17 @@ const rows: ReadonlyArray<Row> = [
     rule: { source: 'file', rule: 1 },
   },
 
-  // The Workspace column matches any Workspace until Workspaces exist, and
-  // ranks as any.
+  // A Workspace rule can only tighten the decision without it.
   {
-    name: 'a rule that names a Workspace matches and ties with one that does not',
+    name: 'a Workspace allow cannot replace the default review',
+    rules: [{ toolClass: 'consequential', workspace: 'scratch', outcome: 'allow' }],
+    principal: owner,
+    tool: sendNote,
+    outcome: 'review',
+    rule: { source: 'default', row: 'owner-consequential' },
+  },
+  {
+    name: 'a Workspace allow cannot replace an explicit ask',
     rules: [
       { toolClass: 'consequential', workspace: 'scratch', outcome: 'allow' },
       { toolClass: 'consequential', outcome: 'ask' },
@@ -298,6 +305,41 @@ const rows: ReadonlyArray<Row> = [
     tool: sendNote,
     outcome: 'ask',
     rule: { source: 'file', rule: 2 },
+  },
+
+  {
+    name: 'a Workspace review leaves a Schedule’s default ask in force',
+    rules: [{ tool: 'send_note', workspace: 'home', outcome: 'review' }],
+    principal: nightly,
+    tool: sendNote,
+    outcome: 'ask',
+    rule: { source: 'default', row: 'schedule-consequential' },
+  },
+  {
+    name: 'the first strictest Workspace rule holds even against a more specific grant',
+    rules: [
+      { tool: 'send_note', principal: 'owner', outcome: 'allow' },
+      { tool: 'send_note', workspace: 'scratch', outcome: 'ask' },
+      { workspace: 'home', outcome: 'deny' },
+      { tool: 'send_note', workspace: 'scratch', outcome: 'deny' },
+    ],
+    principal: owner,
+    tool: sendNote,
+    outcome: 'deny',
+    rule: { source: 'file', rule: 3 },
+  },
+  {
+    name: 'only matching Workspace restrictions apply and ties keep the ordinary rule',
+    rules: [
+      { workspace: 'scratch', outcome: 'ask' },
+      { principal: 'schedule', workspace: 'home', outcome: 'deny' },
+      { toolClass: 'read', workspace: 'home', outcome: 'deny' },
+      { outcome: 'ask' },
+    ],
+    principal: owner,
+    tool: sendNote,
+    outcome: 'ask',
+    rule: { source: 'file', rule: 4 },
   },
 
   // An unreadable rule: the readable rules apply, and no call other than a

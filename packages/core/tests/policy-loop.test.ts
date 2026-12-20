@@ -768,3 +768,40 @@ test('rebuilding the projections keeps what each decision’s check read', async
   ]);
   expect(rebuilt).toEqual(live);
 });
+
+test.each([
+  { scoped: 'allow', outcome: 'review', row: 'owner-consequential', runs: 1 },
+  { scoped: 'review', outcome: 'review', row: null, runs: 1 },
+  { scoped: 'ask', outcome: 'ask', row: null, runs: 0 },
+  { scoped: 'deny', outcome: 'deny', row: null, runs: 0 },
+])(
+  'a Workspace $scoped records the rule that actually governs the tool call',
+  async ({ scoped, outcome, row, runs }) => {
+    const { tool, ran } = countedTool('send_note', row ? 'consequential' : 'reversible-scoped');
+    const { judge, state } = standInJudge([judgeAnswer('run', 'Send it.')]);
+    const policy = configuredPolicyOf({
+      rules: [{ tool: tool.name, workspace: 'lab', outcome: scoped }],
+    });
+    const events = await withStore(
+      Effect.gen(function* () {
+        yield* turn({
+          runId: 'r1',
+          inputId: 'i1',
+          responses: [{ toolCalls: [call('call-1', tool.name)] }, { text: 'Done.' }],
+          tools: toolRegistry([tool]),
+          policy,
+          judge,
+        });
+        return yield* log;
+      }),
+    );
+    expect(events.find(({ _tag }) => _tag === 'ToolCallDecided')).toMatchObject({
+      tableId: policy.id,
+      rule: row ? { source: 'default', row } : { source: 'file', rule: 1 },
+      outcome,
+      raisedForUnreadableRule: false,
+    });
+    expect(state.requests).toBe(outcome === 'review' ? 1 : 0);
+    expect(ran).toHaveLength(runs);
+  },
+);

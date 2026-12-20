@@ -821,22 +821,20 @@ export function recordRun({
           const policy = yield* tableInForce;
           // The tool's check reads the store beside the Policy, which reads no
           // arguments, and can only raise the Policy's outcome.
-          const policyDecision = decidePolicy({
+          const policyCall = {
             table: policy.table,
             principal: policyPrincipalOf(principal),
             tool,
-          });
+          };
           // Only the scheduler's own call can use the Schedule's advance approval.
           const { advanceApproval, ...decision } =
             fixedCall !== undefined && call.id === fixedCall.id
               ? decideFixedCall({
-                  decision: policyDecision,
-                  table: policy.table,
-                  tool,
+                  ...policyCall,
                   argumentsText: call.arguments,
                   approval: fixedCall.approval,
                 })
-              : { ...policyDecision, advanceApproval: null };
+              : { ...decidePolicy(policyCall), advanceApproval: null };
           const checked = checkRecord(yield* tool.check(call.arguments), decision.outcome);
           const raised = checked?.raised === true;
           return {
@@ -1184,6 +1182,7 @@ export function recordRun({
                 yield* runAllowed(call, tool, principal, [], {
                   start: false,
                   recorded: judged.decided.checked,
+                  expectedVersion: judged.decided.expectedVersion,
                 }),
               )
             : Option.none<ToolCallEnd>();

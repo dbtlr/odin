@@ -335,3 +335,31 @@ test('an explicit review rule sends the call to the Judge, which sees the approv
     ownerMessages: [],
   });
 });
+
+test('Workspace review keeps the approved version even after the Judge lets a fixed call run', async () => {
+  const server = await pruneServer();
+  server.seed('old-1.log');
+  const policy = policyInForce(
+    readPolicy({ rules: [{ workspace: 'lab', tool: 'fleet_prune', outcome: 'review' }] }),
+  );
+  const judge = standInJudge([judgeAnswer('run', 'Reviewed the approved action.')], {
+    onRequest: () => {
+      server.versions.enforced = '3';
+    },
+  });
+  const calls = await withStore(
+    at(
+      '2027-01-04T06:00:00.000Z',
+      Effect.gen(function* () {
+        yield* setUp();
+        yield* setTime('2027-01-04T07:30:00.000Z');
+        yield* schedulerFor(server, { policy, judge: judge.judge }).tick('Odin');
+        return yield* (yield* ThreadStore).runToolCalls('x1');
+      }),
+    ),
+  );
+  expect(server.ran).toEqual([]);
+  expect(server.refused).toEqual(['2']);
+  expect(files(server)).toEqual(['old-1.log']);
+  expect(calls).toMatchObject([{ decision: 'review', verdict: 'run', advanceApproval: approval }]);
+});

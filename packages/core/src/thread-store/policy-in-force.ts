@@ -23,7 +23,7 @@ import type { RecordedPolicyTable } from './store.ts';
  * store with a table keeps it, and warns when the file has a policy section
  * whose rules differ from the stored ones. Either way the stored rules are
  * recorded again under the server's default rows when those changed, and
- * each stored rule the server cannot read warns.
+ * each unreadable rule or Workspace rule in force warns.
  */
 export function setUpPolicy(
   section: Schema.Json | undefined,

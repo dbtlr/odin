@@ -98,7 +98,7 @@ test('once the store holds a table, a changed file records nothing and warns tha
   );
 });
 
-test('a file whose rules are the stored ones, or that has no policy section, never warns', async () => {
+test('matching or absent file rules cause no mismatch warning', async () => {
   const log = await withStore(
     Effect.gen(function* () {
       yield* setUpPolicy(asksForNotes);
@@ -110,6 +110,22 @@ test('a file whose rules are the stored ones, or that has no policy section, nev
 
   expect(log).toHaveLength(1);
   expect(warnings()).toEqual([]);
+});
+
+test('startup warns for the Workspace rules in force, including edits after setup', async () => {
+  const rule = { tool: 'lab_send', workspace: 'sandbox', outcome: 'allow' };
+  await withStore(setUpPolicy({ rules: [rule] }));
+  expect(warnings()).toEqual([
+    'Policy rule 1 names Workspace "sandbox". Odin cannot check the Workspace yet. This rule grants no access.',
+  ]);
+  const revision = (await withStore(inForce)).tableId;
+  const saved = await withStore(savePolicy({ revision, rules: [{ ...rule, outcome: 'deny' }] }));
+  warn.mockClear();
+  await withStore(setUpPolicy(undefined));
+  expect(await withStore(inForce)).toEqual(saved);
+  expect(warnings()).toEqual([
+    'Policy rule 1 names Workspace "sandbox". Odin cannot check the Workspace yet. Matching calls are denied everywhere.',
+  ]);
 });
 
 test('an unreadable rule the file differs on counts as a difference', async () => {

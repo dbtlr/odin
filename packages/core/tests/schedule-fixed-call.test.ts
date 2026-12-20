@@ -1,5 +1,5 @@
 import { expect, test } from 'vite-plus/test';
-import { decidePolicy, policyInForce, readPolicy } from '../src/policy.ts';
+import { policyInForce, readPolicy } from '../src/policy.ts';
 import type { PolicyTable } from '../src/policy.ts';
 import { decideFixedCall } from '../src/schedules/fixed-call.ts';
 import type { ToolClass } from '../src/tools.ts';
@@ -33,7 +33,7 @@ const decide = (
   } = {},
 ) =>
   decideFixedCall({
-    decision: decidePolicy({ table, principal: schedule, tool }),
+    principal: schedule,
     table,
     tool,
     argumentsText,
@@ -107,3 +107,19 @@ test('an unreadable rule cannot turn an explicit deny into an Approval', () => {
     advanceApproval: null,
   });
 });
+
+test.each(['allow', 'review', 'ask', 'deny'] as const)(
+  'a Workspace %s applies after an exact Schedule approval satisfies the default',
+  (outcome) => {
+    const table = readPolicy({ rules: [{ workspace: 'sandbox', outcome }] });
+    expect(decide(table)).toEqual({
+      outcome,
+      rule:
+        outcome === 'allow'
+          ? { source: 'default', row: 'schedule-consequential' }
+          : { source: 'file', rule: 1 },
+      raisedForUnreadableRule: false,
+      advanceApproval: outcome === 'allow' || outcome === 'review' ? approval : null,
+    });
+  },
+);

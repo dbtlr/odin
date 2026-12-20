@@ -124,7 +124,7 @@ test('the table set up from the file reads with its unreadable rule, the default
 test('a save replaces the rules, and a save from the older revision is refused with 409', async () => {
   const before = await read();
   const rules = [
-    { principal: 'owner', tool: 'lab_list_saved', outcome: 'allow' },
+    { principal: 'owner', tool: 'lab_list_saved', workspace: 'lab', outcome: 'allow' },
     { principal: { schedule: 'disk' }, toolClass: 'consequential', outcome: 'deny' },
   ];
   const saved = await save({ revision: before.revision, rules });

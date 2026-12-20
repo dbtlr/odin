@@ -151,7 +151,7 @@ export interface ToolCallRecord {
   readonly verdict: JudgeVerdict | null;
   /** What the tool's check of the owner's choice read when the call was decided, if it ran. */
   readonly ownerChoice: OwnerChoiceCheck | null;
-  /** The Schedule's advance approval that let the scheduler's fixed call run, if one did. */
+  /** The advance approval that satisfied a Schedule default for allow or review, if any. */
   readonly advanceApproval: AdvanceApproval | null;
 }
 
@@ -352,7 +352,7 @@ export type Command =
       readonly raisedForUnreadableRule: boolean;
       /** What the tool's check of the owner's choice read. None for a tool with no check, or a check that did not run. */
       readonly ownerChoice?: OwnerChoiceCheck | null;
-      /** The Schedule's advance approval that lets the scheduler's fixed call run. None when omitted. */
+      /** The advance approval that satisfied a Schedule default for allow or review. None when omitted. */
       readonly advanceApproval?: AdvanceApproval | null;
     }
   | {

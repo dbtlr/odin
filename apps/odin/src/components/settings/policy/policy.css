@@ -139,6 +139,13 @@
 .rule-marker svg {
   flex: none;
 }
+.rule-marker.workspace-warning {
+  align-items: flex-start;
+  overflow-wrap: anywhere;
+}
+.workspace-warning svg {
+  margin-top: 1px;
+}
 .rule-editor {
   display: flex;
   flex-direction: column;

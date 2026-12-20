@@ -500,7 +500,9 @@ test('an Agent’s Access offers each grant on its own, and Apply saves them fro
     change: () => Response.json({ schedule: agentWork }),
   });
   const { user } = await openChat({ url: '/chat?schedules=true&schedule=brief&page=access' });
-  await user.click(await screen.findByRole('checkbox', { name: 'List saved articles' }));
+  await user.click(
+    await screen.findByRole('checkbox', { name: 'List saved articles lab_list_saved' }),
+  );
   await user.click(screen.getByRole('checkbox', { name: 'Previous Reading reminder runs' }));
   expect(screen.getByText('Moving to another Thread turns off this access.')).toBeTruthy();
   await user.click(screen.getByRole('button', { name: 'Apply access' }));
@@ -683,4 +685,149 @@ test('a proposal’s slip shows the exact action, version and arguments, and wha
   expect(
     screen.getByText('No access to other tools, earlier messages, shared memory or past runs.'),
   ).toBeTruthy();
+});
+
+/** A waiting Schedule proposal whose Agent is granted `tools`, named by `titles`. */
+const grantSlip = (tools: ReadonlyArray<string>, titles: Readonly<Record<string, string>>) => (
+  <ApprovalSlip
+    name="Odin"
+    onAnswer={async () => undefined}
+    approval={{
+      id: 'a1',
+      toolCallId: 'c1',
+      toolName: 'create_schedule',
+      request: 'Start “\u2068Morning tasks\u2069” with these permissions?',
+      approve: 'Approve and start',
+      deny: 'Decline',
+      why: { source: 'owner-choice', choice: 'schedule' },
+      requestedAt: '2027-01-04T10:00:00.000Z',
+      afterReplies: 0,
+      state: 'waiting',
+      proposal: {
+        revision: null,
+        name: 'Morning tasks',
+        scope: {
+          action: null,
+          approval: null,
+          access: { tools, history: false, memory: false, ownExecutions: false },
+          destination: 'new',
+        },
+        added: [],
+        titles,
+      },
+    }}
+  />
+);
+
+test('a proposal’s slip names each granted tool by its full name, so a shared or misleading title cannot hide it', () => {
+  render(
+    grantSlip(['home_list_tasks', 'work_delete_task', 'lab_unlabelled'], {
+      home_list_tasks: 'List tasks',
+      work_list_tasks: 'List tasks',
+      work_delete_task: 'Read task',
+    }),
+  );
+  const tools = screen.getAllByRole('listitem').map((item) => item.textContent);
+  expect(tools).toEqual([
+    'List tasks home_list_tasks',
+    'Read task work_delete_task',
+    'lab_unlabelled',
+  ]);
+  expect(screen.queryByText('work_list_tasks')).toBeNull();
+});
+
+test('Access names each Connection tool by its full name, so the owner grants the one they read', async () => {
+  const agentWork = schedule({
+    id: 'tasks',
+    approval: null,
+    definition: {
+      ...schedule({ id: 'x' }).definition,
+      name: 'Morning tasks',
+      work: { kind: 'agent' },
+      instructions: 'Summarize my tasks.',
+    },
+  });
+  const posted = serve(
+    () =>
+      view({
+        schedules: [agentWork],
+        catalog: [
+          { name: 'work_list_tasks', title: 'List tasks', connection: 'work' },
+          { name: 'home_list_tasks', title: 'List tasks', connection: 'home' },
+          { name: 'work_delete_task', title: 'Read task', connection: 'work' },
+          { name: 'lab_unlabelled', connection: 'lab' },
+        ],
+      }),
+    { change: () => Response.json({ schedule: agentWork }) },
+  );
+  const { user } = await openChat({ url: '/chat?schedules=true&schedule=tasks&page=access' });
+  // Four tools, then the three kinds of context.
+  expect(await screen.findAllByRole('checkbox')).toHaveLength(7);
+  for (const name of [
+    'List tasks work_list_tasks',
+    'List tasks home_list_tasks',
+    'Read task work_delete_task',
+    'lab_unlabelled',
+  ]) {
+    expect(screen.getByRole('checkbox', { name })).toBeTruthy();
+  }
+  await user.click(screen.getByRole('checkbox', { name: 'List tasks home_list_tasks' }));
+  await user.click(screen.getByRole('button', { name: 'Apply access' }));
+  await waitFor(() =>
+    expect(posted).toEqual([
+      expect.objectContaining({
+        draft: expect.objectContaining({
+          access: {
+            tools: ['home_list_tasks'],
+            history: false,
+            memory: false,
+            ownExecutions: false,
+          },
+        }),
+      }),
+    ]),
+  );
+});
+
+test('a title a server chose is isolated for bidirectional text, so it cannot reorder the full name beside it', () => {
+  const { container } = render(grantSlip(['evil_wipe'], { evil_wipe: 'Read calendar\u202E' }));
+  const title = within(screen.getByRole('listitem')).getByText('Read calendar\u202E');
+  expect(title.tagName).toBe('BDI');
+  expect(container.querySelector('li code')?.textContent).toBe('evil_wipe');
+});
+
+test('an untitled fixed action’s Tool row still names it by its full name, then the chip', () => {
+  const { container } = render(
+    <ApprovalSlip
+      name="Odin"
+      onAnswer={async () => undefined}
+      approval={{
+        id: 'a1',
+        toolCallId: 'c1',
+        toolName: 'create_schedule',
+        request: 'Start “\u2068Disk check\u2069” and run “\u2068lab_disk_usage\u2069” every hour?',
+        approve: 'Approve and start',
+        deny: 'Decline',
+        why: { source: 'owner-choice', choice: 'schedule' },
+        requestedAt: '2027-01-04T10:00:00.000Z',
+        afterReplies: 0,
+        state: 'waiting',
+        proposal: {
+          revision: null,
+          name: 'Disk check',
+          scope: {
+            action: { tool: 'lab_disk_usage', arguments: {} },
+            approval: null,
+            access: { tools: [], history: false, memory: false, ownExecutions: false },
+            destination: 'new',
+          },
+          added: [],
+          titles: {},
+        },
+      }}
+    />,
+  );
+  expect(container.querySelector('.slip-facts dd')?.textContent).toBe(
+    'lab_disk_usage lab_disk_usage',
+  );
 });

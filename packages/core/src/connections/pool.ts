@@ -8,6 +8,7 @@ import type { JSONSchema, SchemaInput } from '@tanstack/ai';
 import { createMCPClient } from '@tanstack/ai-mcp';
 import { stdioTransport } from '@tanstack/ai-mcp/stdio';
 import { Effect } from 'effect';
+import { invisible } from '../invisible.ts';
 import { isCallableToolName } from '../tools.ts';
 import type { OdinTool } from '../tools.ts';
 import type { ConnectionConfig } from './config.ts';
@@ -200,10 +201,12 @@ async function versionsOf(client: {
     for (const tool of page.tools) {
       const version: unknown = tool._meta?.[connectionMeta.version];
       // The server's name for people, shown beside the tool's own name; never trusted for more.
-      const title: unknown = tool.title ?? tool.annotations?.title;
+      // Without direction controls and other invisible characters, it cannot reorder that name.
+      const given: unknown = tool.title ?? tool.annotations?.title;
+      const title = typeof given === 'string' ? given.replaceAll(invisible, '').trim() : '';
       listed.set(tool.name, {
         ...(typeof version === 'string' && version !== '' && { version }),
-        ...(typeof title === 'string' && title.trim() !== '' && { title: title.trim() }),
+        ...(title !== '' && { title }),
       });
     }
     cursor = page.nextCursor;

@@ -35,6 +35,7 @@ import {
 } from './timing.ts';
 import type { PageContext } from './schedule-pages.tsx';
 import { BackTo, PlaceLink } from './schedule-pages.tsx';
+import { ToolName } from './tool-name.tsx';
 import { changeSchedule } from './use-schedules.ts';
 
 // New Schedule, Edit Schedule, and the pages they open: When to run, Access
@@ -169,7 +170,7 @@ function Check({
   onChange,
   disabled,
 }: {
-  readonly label: string;
+  readonly label: ReactNode;
   readonly hint?: string;
   readonly checked: boolean;
   readonly onChange: (checked: boolean) => void;
@@ -949,7 +950,7 @@ export function AccessPage({
               {tools.map((tool) => (
                 <Check
                   key={tool.name}
-                  label={tool.title ?? tool.name}
+                  label={<ToolName name={tool.name} title={tool.title} />}
                   checked={access.tools.includes(tool.name)}
                   onChange={(on) =>
                     setAccess({

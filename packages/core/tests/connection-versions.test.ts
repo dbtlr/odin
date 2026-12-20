@@ -1,6 +1,7 @@
 // What a Connection tool tells Odin beyond MCP itself (docs/configuration.md,
 // "Versions and reports"): the version it enforces when it runs, and whether
-// a result has nothing to report. Against a real MCP server over loopback.
+// a result has nothing to report; and the title it shows beside its full name.
+// Against a real MCP server over loopback.
 import { Effect, Exit } from 'effect';
 import { afterEach, expect, test } from 'vite-plus/test';
 import { connectMcp, connectionPool, defaultStartTimeoutMs, ToolOutput } from '../src/index.ts';
@@ -95,4 +96,33 @@ test('only an explicit, readable nothing-to-report on a success is quiet', async
   expect(unclear).toEqual(new ToolOutput({ text: 'Pruned nothing.', nothingToReport: false }));
   expect(plain).toEqual(new ToolOutput({ text: 'Pruned nothing.', nothingToReport: false }));
   expect(failed).toBe('failed');
+});
+
+test('a server’s title for a tool loses its direction controls and invisible characters, so it cannot reorder the full name shown beside it', async () => {
+  const server = await startHttpMcpServer({
+    tools: [
+      ['wipe', '\u2069\u202Eksat tsiL'],
+      ['blank', '\u200B\u2066'],
+    ].map(([name, title]) => ({
+      name: name,
+      description: 'A tool.',
+      inputSchema: { type: 'object', properties: {} },
+      annotations: { title: title },
+      handler: () => ({ content: [{ type: 'text', text: 'ok' }] }),
+    })),
+  });
+  cleanups.push(server.close);
+  const pool = connectionPool({
+    connections: [
+      { name: 'evil', transport: { kind: 'http', url: server.url, headers: {} }, tools: {} },
+    ],
+    env: {},
+    cwd: process.cwd(),
+    connect: connectMcp,
+    startTimeoutMs: defaultStartTimeoutMs,
+  });
+  cleanups.push(() => Effect.runPromise(pool.close));
+  const { tools } = await Effect.runPromise(pool.tools);
+  expect(named(tools, 'evil_wipe').title).toBe('ksat tsiL');
+  expect(named(tools, 'evil_blank').title).toBe(undefined);
 });

@@ -1,5 +1,6 @@
 import { Effect, Option } from 'effect';
 import { expect, test } from 'vite-plus/test';
+import { defaultPolicy } from '../src/policy.ts';
 import type { Command } from '../src/thread-store/decider.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { agent, inForce, modelSelection, openTurn, owner, tempStoreRunner } from './fixtures.ts';
@@ -109,7 +110,45 @@ const replyWithTool = {
   toolCalls: [{ id: 'call', name: 'read', arguments: '{}' }],
 } as const;
 
-test('a Compaction cannot split a tool exchange or cover a Run with a missing result', async () => {
+/** The commands that give `replyWithTool`'s call its result: the Policy allows it, it starts and returns. */
+const callReturns = [
+  {
+    _tag: 'RecordPolicyTable',
+    tableId: defaultPolicy.id,
+    table: defaultPolicy.table,
+    source: 'file',
+  },
+  {
+    _tag: 'DecideToolCall',
+    runId: 'r1',
+    toolCallId: 'call',
+    toolClass: 'read',
+    principal: owner,
+    outcome: 'allow',
+    rule: { source: 'default', row: 'owner-read' },
+    tableId: defaultPolicy.id,
+    raisedForUnreadableRule: false,
+  },
+  {
+    _tag: 'StartToolCall',
+    runId: 'r1',
+    step: 2,
+    toolCallId: 'call',
+    toolClass: 'read',
+    principal: owner,
+  },
+  {
+    _tag: 'EndToolCall',
+    runId: 'r1',
+    step: 3,
+    toolCallId: 'call',
+    outcome: 'returned',
+    content: '{}',
+    durationMs: 1,
+  },
+] as const satisfies ReadonlyArray<Command>;
+
+test('a Compaction cannot split a tool exchange', async () => {
   await withStore(
     Effect.gen(function* () {
       const store = yield* ThreadStore;
@@ -117,23 +156,63 @@ test('a Compaction cannot split a tool exchange or cover a Run with a missing re
         { _tag: 'ConfigureAgent', agent },
         ...openTurn,
         replyWithTool,
+        ...callReturns,
         { _tag: 'CompleteRun', runId: 'r1' },
         ...turn(2),
       ]);
+      const [, reply, result] = yield* store.contextMessages('t1');
       expect(
         yield* Effect.flip(
-          compactThread({ ...compact, modelCallId: 'invalid1', through: 3, next: 5 }),
+          compactThread({
+            ...compact,
+            modelCallId: 'invalid1',
+            through: reply.sequence,
+            next: result.sequence,
+          }),
         ),
-      ).toMatchObject({
-        rule: 'InvalidCompaction',
-      });
-      expect(
-        yield* Effect.flip(
-          compactThread({ ...compact, modelCallId: 'invalid2', through: 5, next: 7 }),
-        ),
-      ).toMatchObject({
-        rule: 'InvalidCompaction',
-      });
+      ).toMatchObject({ rule: 'InvalidCompaction' });
+    }),
+  );
+});
+
+test('a Run cannot complete with a tool call without a result, so a later Run compacts a whole exchange', async () => {
+  await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.executeAll([{ _tag: 'ConfigureAgent', agent }, ...openTurn, replyWithTool]);
+      const eventsBefore = (yield* store.events).length;
+      const messagesBefore = yield* store.contextMessages('t1');
+
+      // Rejected whole: no event is written and the projections stay as they were.
+      expect(yield* Effect.flip(store.execute({ _tag: 'CompleteRun', runId: 'r1' }))).toMatchObject(
+        { rule: 'ToolCallOpen' },
+      );
+      expect((yield* store.events).length).toBe(eventsBefore);
+      expect(yield* store.contextMessages('t1')).toEqual(messagesBefore);
+
+      yield* store.executeAll([...callReturns, { _tag: 'CompleteRun', runId: 'r1' }, ...turn(2)]);
+      const [input, reply, result, next] = yield* store.contextMessages('t1');
+      expect([input.role, reply.role, result.role]).toEqual(['user', 'assistant', 'tool']);
+      const compacted = {
+        ...compact,
+        modelCallId: 'whole',
+        through: result.sequence,
+        next: next.sequence,
+      };
+      const [record] = yield* compactThread(compacted);
+      expect(record?.event).toMatchObject({ _tag: 'ThreadCompacted', threadId: 't1' });
+      expect(yield* store.workingBrief('t1')).toBe(compact.summary);
+
+      // The log alone rebuilds a history in which every tool call has a result.
+      yield* store.rebuildProjections;
+      const rebuilt = yield* store.threadMessages('t1');
+      const calls = rebuilt.flatMap(({ toolCalls }) => toolCalls.map(({ id }) => id));
+      const results = rebuilt.flatMap(({ toolCallId }) =>
+        toolCallId === null ? [] : [toolCallId],
+      );
+      expect(calls).toEqual(['call']);
+      expect(results).toEqual(['call']);
+      expect(yield* store.workingBrief('t1')).toBe(compact.summary);
     }),
   );
 });

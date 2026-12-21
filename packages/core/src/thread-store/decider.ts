@@ -507,6 +507,7 @@ export type RejectionRule =
   | 'ApprovalAnswered'
   | 'RunNotWaiting'
   | 'RunWaitingForOwner'
+  | 'ToolCallOpen'
   | 'ScheduleNotFound'
   | 'ScheduleExists'
   | 'InvalidSchedule'
@@ -836,7 +837,15 @@ export function decide(state: DecisionState, command: Command): Decision {
         return reject('RunEnded', `Run ${command.runId} has already ${run.status}.`);
       }
       if (command._tag === 'CompleteRun') {
-        return completeRun(run, state);
+        // A Run that completes leaves no tool call without a result, so the
+        // Thread's next Context has a result for every call.
+        const open = state.toolCalls.find(({ ended }) => !ended);
+        return open === undefined
+          ? completeRun(run, state)
+          : reject(
+              'ToolCallOpen',
+              `Run ${command.runId} has tool call ${open.id} without a result. End every tool call before completing the Run.`,
+            );
       }
       if (command._tag === 'CompactThread') {
         if (command.summary.trim() === '' || !coversWholeRuns(state.context, command)) {
@@ -1105,13 +1114,15 @@ function recordJudgeVerdict(
 
 /**
  * Whether a Run's recorded steps already end its loop, so that it only needs
- * Run completed: its last recorded step is a reply that called no tool.
+ * Run completed: its last recorded step is a reply that called no tool, and
+ * every tool call of the Run has a result.
  */
 function loopEnded(run: RunRecord, toolCalls: ReadonlyArray<ToolCallRecord>): boolean {
   return (
     run.lastStep > 0 &&
     run.lastStep === run.lastReplyStep &&
-    !toolCalls.some(({ replyStep }) => replyStep === run.lastReplyStep)
+    !toolCalls.some(({ replyStep }) => replyStep === run.lastReplyStep) &&
+    toolCalls.every(({ ended }) => ended)
   );
 }
 

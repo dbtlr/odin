@@ -650,6 +650,39 @@ describe('Tool calls', () => {
       { _tag: 'RunFailed', threadId: 't1', runId: 'r1', reason: 'boom' },
     ]);
   });
+
+  test.each<[string, ToolCallRecord]>([
+    ['never started', requested('call-1')],
+    ['waiting for an owner decision', asked('call-1')],
+    ['started but not ended', { ...decided('call-1', 'allow'), started: true }],
+  ])('a completion is refused while a tool call is %s', (_case, call) => {
+    const state = withToolCalls([call], { lastStep: 1 });
+    const command: Command = { _tag: 'CompleteRun', runId: 'r1' };
+
+    expect(rejection(state, command)).toBe('ToolCallOpen');
+  });
+
+  test('a completion names the first open tool call and what to do', () => {
+    const state = withToolCalls([{ ...requested('call-1'), ended: true }, requested('call-2')]);
+    const result = decide(state, { _tag: 'CompleteRun', runId: 'r1' });
+
+    if (Result.isSuccess(result)) {
+      throw new Error('Expected a rejection');
+    }
+    expect(result.failure.message).toBe(
+      'Run r1 has tool call call-2 without a result. End every tool call before completing the Run.',
+    );
+  });
+
+  test('a completion succeeds once every tool call has a result', () => {
+    const state = withToolCalls([{ ...requested('call-1'), started: true, ended: true }], {
+      lastStep: 3,
+    });
+
+    expect(events(state, { _tag: 'CompleteRun', runId: 'r1' })).toEqual([
+      { _tag: 'RunCompleted', threadId: 't1', runId: 'r1' },
+    ]);
+  });
 });
 
 describe('Recover Run with tool calls', () => {
@@ -662,6 +695,22 @@ describe('Recover Run with tool calls', () => {
         threadId: 't1',
         runId: 'r1',
         step: 1,
+        liveOutputId: 'o2',
+        inForce,
+        cause: 'restart',
+      },
+    ]);
+  });
+
+  test('continues rather than completes a Run whose last reply called no tool while an earlier call has no result', () => {
+    const state = withToolCalls([requested('call-1')], { lastStep: 2, lastReplyStep: 2 });
+
+    expect(events(state, recover)).toEqual([
+      {
+        _tag: 'RunContinued',
+        threadId: 't1',
+        runId: 'r1',
+        step: 2,
         liveOutputId: 'o2',
         inForce,
         cause: 'restart',

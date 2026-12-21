@@ -15,7 +15,7 @@ export interface ModelAnswer {
   readonly firstChunkAt: number | undefined;
 }
 
-const nothingHeard: ModelAnswer = {
+export const nothingHeard: ModelAnswer = {
   texts: new Map(),
   finished: false,
   usage: null,
@@ -50,25 +50,30 @@ function hear(heard: ModelAnswer, chunk: StreamChunk, at: number): ModelAnswer {
   }
 }
 
-/** Collect a tool-free Model call, keeping partial text for its record even on timeout. */
+/**
+ * Collect a tool-free Model call, keeping partial text for its record even on
+ * timeout. A caller that must also keep it when the call is interrupted passes
+ * its own `hearing`, which holds what was heard so far.
+ */
 export function collectAnswer<E extends { readonly message: string }>(
   chunks: Stream.Stream<StreamChunk, E>,
   timeoutMs: number,
   name: string,
+  hearing?: Ref.Ref<ModelAnswer>,
 ) {
   return Effect.gen(function* () {
     // Heard chunk by chunk, so a call cut short keeps what it had streamed.
-    const hearing = yield* Ref.make(nothingHeard);
+    const heardSoFar = hearing ?? (yield* Ref.make(nothingHeard));
     const listened = yield* Stream.runForEach(chunks, (chunk) =>
       Effect.flatMap(Clock.currentTimeMillis, (at) =>
-        Ref.update(hearing, (heard) => hear(heard, chunk, at)),
+        Ref.update(heardSoFar, (heard) => hear(heard, chunk, at)),
       ),
     ).pipe(
       Effect.as(null),
       Effect.catch((error) => Effect.succeed(error.message || String(error))),
       Effect.timeoutOption(timeoutMs),
     );
-    const streamed = yield* Ref.get(hearing);
+    const streamed = yield* Ref.get(heardSoFar);
     const cutShort = Option.match(listened, {
       onNone: () => `${name} did not answer within ${timeoutMs} milliseconds.`,
       onSome: (failure) => failure,

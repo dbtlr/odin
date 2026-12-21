@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { maxIterations } from '@tanstack/ai';
 import type { FetchWrapper } from '@tanstack/ai';
 import { chat } from '@tanstack/ai-effect';
+import type { Ref } from 'effect';
 import { Effect, Option, Schema, Stream } from 'effect';
 import { ConfigError, configuredProviders, ProviderModel } from './agent-config.ts';
 import type { AgentConfig, OdinConfig } from './agent-config.ts';
@@ -15,7 +16,12 @@ export interface Compaction {
   /** The provider and model that write the working brief. */
   readonly provider: string;
   readonly model: string;
-  readonly summarize: (history: string, wrapFetch: FetchWrapper) => Effect.Effect<ModelAnswer>;
+  /** `hearing` holds what has streamed so far, for a caller that is interrupted. */
+  readonly summarize: (
+    history: string,
+    wrapFetch: FetchWrapper,
+    hearing?: Ref.Ref<ModelAnswer>,
+  ) => Effect.Effect<ModelAnswer>;
 }
 
 const tokens = Schema.Int.check(Schema.isGreaterThan(0));
@@ -93,7 +99,7 @@ function summaryClient({
   model,
   env,
 }: Parameters<typeof textAdapterFor>[0]): Compaction['summarize'] {
-  return (history, wrapFetch) => {
+  return (history, wrapFetch, hearing) => {
     const adapterForBrief = textAdapterFor({ model, env }).pipe(
       Effect.mapError(
         () =>
@@ -115,7 +121,7 @@ function summaryClient({
         }),
       ),
     );
-    return Effect.map(collectAnswer(chunks, 120_000, 'Compaction'), ({ heard }) =>
+    return Effect.map(collectAnswer(chunks, 120_000, 'Compaction', hearing), ({ heard }) =>
       validateBrief(heard),
     );
   };

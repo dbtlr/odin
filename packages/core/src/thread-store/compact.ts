@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { convertSchemaToJsonSchema } from '@tanstack/ai';
 import type { FetchWrapper, ModelMessage } from '@tanstack/ai';
-import { Clock, Effect } from 'effect';
+import { Clock, Effect, Ref } from 'effect';
 import type { Compaction } from '../compaction.ts';
+import { nothingHeard } from '../model-answer.ts';
 import type { ToolRegistry } from '../tools.ts';
 import { briefMessage, replyContext } from './model-messages.ts';
 import { ThreadStore } from './store.ts';
@@ -119,21 +120,26 @@ export function prepareReply(check: Check) {
       model: model.model,
       startedAt: new Date(startedAt).toISOString(),
     });
-    const heard = yield* model.summarize(input, check.record(id)).pipe(
+    // An interruption keeps the response as received: the text so far and
+    // when the first chunk came. The brief is never published from it.
+    const hearing = yield* Ref.make(nothingHeard);
+    const heard = yield* model.summarize(input, check.record(id), hearing).pipe(
       Effect.onInterrupt(() =>
         Effect.gen(function* () {
           const stopped = yield* check.stopping;
+          const received = yield* Ref.get(hearing);
           yield* store
             .endModelCall(
               {
                 id,
                 endedAt: new Date(yield* Clock.currentTimeMillis).toISOString(),
                 outcome: stopped ? 'stopped' : 'failed',
-                firstChunkMs: null,
+                firstChunkMs:
+                  received.firstChunkAt === undefined ? null : received.firstChunkAt - startedAt,
                 error: stopped ? null : 'Compaction interrupted.',
                 finishReason: null,
                 usage: null,
-                response: [],
+                response: [...received.texts].map(([messageId, text]) => ({ messageId, text })),
               },
               [],
             )

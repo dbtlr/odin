@@ -66,6 +66,7 @@ export {
   type ToolRegistry,
 } from './tools.ts';
 export { configuredCompaction, type Compaction } from './compaction.ts';
+export { leftOut } from './complete-arguments.ts';
 export { readAttachmentTool } from './attachment-tool.ts';
 export { historyTools, type HistoryStore } from './history-tools/index.ts';
 export { filingTools, type FilingStore } from './filing-tools/index.ts';

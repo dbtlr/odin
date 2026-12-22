@@ -36,6 +36,7 @@
   line-height: 1.4;
 }
 .slip-detail {
+  text-wrap: pretty;
   margin-top: 4px;
   color: var(--color-ink-muted);
 }
@@ -54,10 +55,15 @@
 }
 .approval-fold .fold {
   max-width: 100%;
+  padding-block: 6px;
 }
 .approval-fold .fold-sentence {
   font-size: inherit;
   min-width: 0;
+}
+.approval-fold .fold-when {
+  font-size: inherit;
+  white-space: nowrap;
 }
 .fold .kind {
   flex: none;
@@ -110,12 +116,68 @@
   background: none;
   border-radius: 0;
 }
+/* The slip scrolls over its pinned buttons: DESIGN.md, "Complete arguments". */
+.slip-popup,
+.slip-popup .slip {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.slip-scroll {
+  --slip-side: 20px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* 12px under the last value, so a 44px target there is never cut. */
+  padding: 0 var(--slip-side) 12px;
+  outline: none;
+}
+.slip-scroll[data-above]::before {
+  content: '';
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: block;
+  height: 24px;
+  margin-bottom: -24px;
+  background: linear-gradient(var(--color-slip) 15%, transparent);
+  pointer-events: none;
+}
+.slip-foot {
+  position: relative;
+  padding: 0 20px;
+}
+.slip-foot[data-below]::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 100%;
+  height: 24px;
+  background: linear-gradient(transparent, var(--color-slip) 85%);
+  pointer-events: none;
+}
+.slip-foot .slip-controls {
+  margin-top: 4px;
+}
+/* The padding is part of the 8px that keeps this target clear of the buttons. */
+.slip-below {
+  padding-bottom: 4px;
+}
+.slip-below button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-action);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
 .slip-popover {
   width: 344px;
   max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 48px);
   border: 1px solid var(--color-edge-control);
   border-radius: var(--radius-md);
-  padding: 18px 20px;
+  padding: 18px 0;
 }
 .slip-pointer {
   position: absolute;
@@ -137,8 +199,16 @@
   width: 100%;
   max-height: 90dvh;
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  padding: 13px 22px calc(18px + env(safe-area-inset-bottom));
-  overflow-y: auto;
+  padding: 13px 0 calc(18px + env(safe-area-inset-bottom));
+}
+.slip-sheet .topic-grabber {
+  flex: none;
+}
+.slip-sheet .slip-scroll {
+  --slip-side: 22px;
+}
+.slip-sheet .slip-foot {
+  padding-inline: 22px;
 }
 .slip-sheet .slip-controls {
   flex-direction: column;
@@ -168,4 +238,8 @@
 }
 .make-rule-link .forward {
   flex: none;
+}
+/* Clear of a "Show all" on the last argument. */
+.slip-arguments + .make-rule-link {
+  margin-top: 12px;
 }

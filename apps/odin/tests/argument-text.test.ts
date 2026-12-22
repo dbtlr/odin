@@ -1,0 +1,101 @@
+import { describe, expect, test } from 'vite-plus/test';
+import { shownValue } from '../src/components/chat/argument-text.ts';
+
+const plain = (parts: ReadonlyArray<{ text: string } | { code: string }>) =>
+  parts.map((part) => ('code' in part ? `[${part.code}]` : part.text)).join('');
+/** What shows at rest, a line of JSON to a row, and the control's label. */
+const atRest = (value: Parameters<typeof shownValue>[0]) => {
+  const { kind, cut, whole } = shownValue(value);
+  return { kind, lines: (cut?.shown ?? whole).map(({ parts }) => plain(parts)), label: cut?.label };
+};
+
+describe('text', () => {
+  test('short text shows whole, with its line breaks', () => {
+    expect(atRest('Hi Sam,\n\nBack soon.')).toEqual({
+      kind: 'text',
+      lines: ['Hi Sam,\n\nBack soon.'],
+      label: undefined,
+    });
+  });
+
+  test('text up to 180 characters shows whole, and longer text shows its first 140', () => {
+    expect(atRest('x'.repeat(180)).label).toBeUndefined();
+    expect(atRest('x'.repeat(181))).toEqual({
+      kind: 'text',
+      lines: [`${'x'.repeat(140)}…`],
+      label: 'Show all 181 characters',
+    });
+  });
+
+  test('cut text runs together as one paragraph', () => {
+    expect(atRest(`Hi Sam,\n\n${'x'.repeat(200)}`).lines[0]).toMatch(/^Hi Sam, x+…$/);
+  });
+
+  test('short text of many lines runs together and counts its lines', () => {
+    expect(atRest('a\nb\nc\nd\ne\nf\ng')).toEqual({
+      kind: 'text',
+      lines: ['a b c d e f g'],
+      label: 'Show all 7 lines',
+    });
+  });
+
+  test('the control says when the part it hides holds a character nobody could see', () => {
+    const body = `${'x'.repeat(200)}\u202egpj.exe\u200b\n`;
+    expect(atRest(body).label).toBe('Show all 210 characters, 2 invisible');
+    // One already on show is not hidden.
+    expect(atRest(`\u202e${'x'.repeat(200)}`).label).toBe('Show all 201 characters');
+  });
+
+  test('a character outside the basic plane counts once and is never split', () => {
+    expect(atRest('😀'.repeat(181))).toMatchObject({
+      lines: [`${'😀'.repeat(140)}…`],
+      label: 'Show all 181 characters',
+    });
+  });
+
+  test('empty text shows as JSON writes it', () => {
+    expect(atRest('')).toEqual({ kind: 'chip', lines: ['""'], label: undefined });
+  });
+});
+
+describe('any other value', () => {
+  test.each([
+    [true, 'true'],
+    [null, 'null'],
+    [12, '12'],
+    [{}, '{}'],
+    [['a', 'b'], '["a", "b"]'],
+    [{ email: [60], push: [] }, '{"email": [60], "push": []}'],
+  ])('%j fits on one line in a chip', (value, line) => {
+    expect(atRest(value)).toEqual({ kind: 'chip', lines: [line], label: undefined });
+  });
+
+  test('a longer one breaks one level at a time, and marks what JSON leaves unseen', () => {
+    const shown = shownValue({
+      track_opens: false,
+      attachments: ['restart-plan\u202efdp.sh', 'a\tb'],
+    });
+    expect(shown.kind).toBe('block');
+    expect(shown.whole.map(({ indent, parts }) => ' '.repeat(indent) + plain(parts))).toEqual([
+      '{',
+      '  "track_opens": false,',
+      '  "attachments": [',
+      '    "restart-plan[U+202E]fdp.sh",',
+      String.raw`    "a\tb"`,
+      '  ]',
+      '}',
+    ]);
+  });
+
+  test('JSON over 8 lines shows its first 8 and counts them all', () => {
+    const { lines, label } = atRest(Array.from({ length: 20 }, (_, index) => `address ${index}`));
+    expect(lines).toHaveLength(8);
+    expect(label).toBe('Show all 22 lines');
+  });
+
+  test('few lines of very long JSON are cut by characters', () => {
+    const { lines, label } = atRest({ body: 'x'.repeat(5000), after: '\u200b' });
+    expect(lines.join('').length).toBeLessThanOrEqual(401);
+    expect(label).toMatch(/^Show all 5\d{3} characters, 1 invisible$/);
+  });
+});

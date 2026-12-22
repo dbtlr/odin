@@ -1,6 +1,7 @@
 import { Option, Schema } from 'effect';
 import { attachmentUrl } from '../attachments.ts';
 import type { AttachmentRef } from '../attachments.ts';
+import { leftOut } from '../complete-arguments.ts';
 import { approvalArgument } from '../tools.ts';
 import { cutOffTwiceReason, retryStoppedReason } from './decider.ts';
 import type { Filing, Topic } from './decider.ts';
@@ -51,6 +52,13 @@ export interface ExchangeApproval {
   readonly request: string;
   readonly approve: string;
   readonly deny: string;
+  /** What the slip asks above the complete arguments, when the request leaves some of them out. */
+  readonly question?: string;
+  /**
+   * The call's arguments as recorded, JSON text, beside a `question`. A row of
+   * the list has both only while the Approval waits.
+   */
+  readonly arguments?: string;
   readonly why: ApprovalReason;
   readonly requestedAt: string;
   /** How many of the Run's replies came before it was asked: where the Run waited for it. */
@@ -209,6 +217,25 @@ export function filingChange(
   }
 }
 
+/**
+ * An exchange as a row of the list holds it: every row reaches every page, so
+ * an answered Approval leaves its call's arguments to the transcript.
+ */
+function listed(exchange: Exchange): Exchange {
+  return exchange.approvals === undefined
+    ? exchange
+    : {
+        ...exchange,
+        approvals: exchange.approvals.map((approval) => {
+          if (approval.state === 'waiting') {
+            return approval;
+          }
+          const { question: _question, arguments: _arguments, ...answered } = approval;
+          return answered;
+        }),
+      };
+}
+
 /** A Thread's title from its first Input. */
 function titleOf(input: InputContent): { title: string; titleFromAttachment: boolean } {
   const named = input.attachments[0];
@@ -222,6 +249,16 @@ function shownTitleOf(given: string | undefined, derived: ReturnType<typeof titl
   return given === undefined ? derived : { title: given, titleFromAttachment: false };
 }
 
+/**
+ * A call that waits for the owner, with its arguments. The log of a Thread
+ * that is not selected comes without the replies that record its calls.
+ */
+export interface WaitingCall {
+  readonly runId: string;
+  readonly toolCallId: string;
+  readonly arguments: string;
+}
+
 // A Run that recovery continues keeps its id and names a new live output. A
 // log from before continuation can hold a retry, another Run for the same
 // Input: replacing the value in insertion order keeps the owner's message in
@@ -233,6 +270,7 @@ export function chatViewOf(
   filings: ReadonlyMap<string, Filing>,
   givenTitles: ReadonlyMap<string, string>,
   records: ReportRecords = ({ deliveredAt }) => ({ ranAt: deliveredAt, rule: null }),
+  waitingCalls: ReadonlyArray<WaitingCall> = [],
 ): ChatView {
   const titles = new Map<string, ReturnType<typeof titleOf>>();
   const inputs = new Map<string, Pick<Exchange, 'text' | 'attachments'>>();
@@ -242,7 +280,9 @@ export function chatViewOf(
   const replies = new Map<string, Array<string>>();
   const toolCalls = new Map<string, Map<string, ToolCallLine>>();
   /** Each tool call's arguments, by its Run and its id, for what a filing tool changed. */
-  const callArguments = new Map<string, string>();
+  const callArguments = new Map(
+    waitingCalls.map((call) => [`${call.runId} ${call.toolCallId}`, call.arguments]),
+  );
   /** Updates the line of a Run's tool call, adding it when it is new. */
   const toolCallLine = (runId: string, id: string, update: Partial<ToolCallLine>) => {
     const lines = toolCalls.get(runId) ?? new Map<string, ToolCallLine>();
@@ -379,6 +419,12 @@ export function chatViewOf(
       const recorded = proposals.get(`${runId} ${event.toolCallId}`);
       const proposal =
         recorded === undefined ? undefined : Option.getOrUndefined(decodeProposal(recorded));
+      const argumentsText = callArguments.get(`${runId} ${event.toolCallId}`) ?? '';
+      const question = leftOut({
+        toolName: event.toolName,
+        request: event.text.request,
+        argumentsText,
+      });
       approvals.set(runId, [
         ...(approvals.get(runId) ?? []),
         {
@@ -386,6 +432,7 @@ export function chatViewOf(
           toolCallId: event.toolCallId,
           toolName: event.toolName,
           ...event.text,
+          ...(question !== undefined && { question, arguments: argumentsText }),
           why: event.why,
           requestedAt: recordedAt,
           afterReplies: replies.get(runId)?.length ?? 0,
@@ -501,7 +548,11 @@ export function chatViewOf(
   return {
     topics,
     threads: [...rows.values()]
-      .map(({ report, ...row }) => (report === undefined ? row : { ...row, report }))
+      .map(({ report, latest, ...row }) => ({
+        ...row,
+        ...(latest !== undefined && { latest: listed(latest) }),
+        ...(report !== undefined && { report }),
+      }))
       .reverse(),
     transcript,
     reports,

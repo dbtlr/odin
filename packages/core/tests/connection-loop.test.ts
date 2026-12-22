@@ -248,3 +248,70 @@ test('an approved call whose Connection is gone when the Run continues fails, an
   });
   expect(events.some(({ _tag }) => _tag === 'RunCompleted')).toBe(true);
 });
+
+test('the owner is shown every argument of a waiting call after a restart, and approving it runs exactly those', async () => {
+  const { tool, sent } = docsSend();
+  const asks = policyInForce(readPolicy({ rules: [{ tool: 'docs_send', outcome: 'ask' }] }));
+  const args = {
+    to: 'sam@example.com',
+    subject: 'Restart',
+    body: `Hi Sam,\n\n${'It should be back within ten minutes. '.repeat(20)}`,
+    format: 'plain',
+    send_at: '2026-12-26T08:00:00-05:00',
+    options: { track_opens: false, attachments: ['restart-plan\u202efdp.sh'] },
+    bcc: 'everyone@example.com',
+  };
+  const call = { ...sendCall, arguments: JSON.stringify(args) };
+  const shown = Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const open = yield* store.chatView('Odin', 't1');
+    // The list answers a Thread that is not open, whose replies it does not read.
+    const list = yield* store.chatView('Odin');
+    return {
+      row: list.threads[0]?.latest?.approvals?.[0],
+      entry: open.transcript[0]?.approvals?.[0],
+    };
+  });
+  await withStore(
+    Effect.andThen(
+      openTurn,
+      runLoop({ responses: [{ toolCalls: [call] }], tools: toolRegistry([tool]), policy: asks }),
+    ),
+  );
+
+  // Each withStore opens the store afresh, as a restarted server does.
+  const waiting = await withStore(shown);
+  expect(waiting.entry).toMatchObject({
+    question: 'Let docs run send?',
+    arguments: call.arguments,
+    state: 'waiting',
+  });
+  expect(waiting.row).toEqual(waiting.entry);
+
+  await withStore(
+    Effect.gen(function* () {
+      const continued = yield* answerApproval({
+        approvalId: 'approval-1',
+        answer: 'approved',
+        principal: owner,
+        inForce,
+        newLiveOutputId: () => 'o2',
+      });
+      yield* runLoop({
+        responses: [{ text: 'Sent.' }],
+        tools: toolRegistry([tool]),
+        policy: asks,
+        step: Option.getOrThrow(continued).step + 1,
+      });
+    }),
+  );
+  expect(sent).toEqual([JSON.parse(waiting.entry?.arguments ?? 'null')]);
+  expect(sent).toEqual([args]);
+
+  // The transcript keeps the arguments of an answered Approval; the list's row does not carry them.
+  const answered = await withStore(shown);
+  expect(answered.entry).toMatchObject({ state: 'approved', arguments: call.arguments });
+  expect(answered.row).toMatchObject({ state: 'approved' });
+  expect(answered.row).not.toHaveProperty('question');
+  expect(answered.row).not.toHaveProperty('arguments');
+});

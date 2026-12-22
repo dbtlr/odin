@@ -9,7 +9,8 @@
     "./attachments": "./src/attachments.ts",
     "./schedules/describe": "./src/schedules/describe.ts",
     "./schedules/model": "./src/schedules/model.ts",
-    "./schedules/rules": "./src/schedules/rules.ts"
+    "./schedules/rules": "./src/schedules/rules.ts",
+    "./visible-text": "./src/visible-text.ts"
   },
   "scripts": {
     "test": "vp test",

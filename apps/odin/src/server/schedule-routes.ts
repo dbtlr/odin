@@ -7,6 +7,7 @@ import {
   createManagedSchedule,
   deleteSchedule,
   editManagedSchedule,
+  leftOut,
   nextFiring,
   pauseSchedule,
   resumeSchedule,
@@ -134,6 +135,16 @@ function executionView(
   });
 }
 
+/** The question and the arguments of an Approval whose request leaves some of them out. */
+function completeArguments(
+  { toolCallId, toolName, text: { request } }: Approval,
+  calls: ReadonlyArray<{ readonly id: string; readonly arguments: string }>,
+) {
+  const argumentsText = calls.find(({ id }) => id === toolCallId)?.arguments ?? '';
+  const question = leftOut({ toolName, request, argumentsText });
+  return question === undefined ? {} : { question, arguments: argumentsText };
+}
+
 function executionDetail(
   store: Store,
   execution: ExecutionRecord,
@@ -168,6 +179,7 @@ function executionDetail(
         toolCallId: approval.toolCallId,
         toolName: approval.toolName,
         ...approval.text,
+        ...completeArguments(approval, calls),
         why: approval.why,
         requestedAt: approval.requestedAt,
         state:

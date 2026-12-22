@@ -216,6 +216,23 @@ test('on a phone, Answer opens the same slip in a bottom sheet with its buttons'
   expect(server.answers).toEqual([{ threadId: 'one', approvalId: 'a1', answer: 'declined' }]);
 });
 
+test('a request that leaves something out shows its complete arguments, in the Thread and from the row', async () => {
+  const cut: ExchangeApproval = {
+    ...move,
+    toolName: 'mail_send',
+    request: 'Let mail run send with to “sam@example.com” and 6 more arguments?',
+    question: 'Let mail run send?',
+    arguments: '{"to":"sam@example.com","bcc":"everyone@example.com"}',
+  };
+  serve([{ ...picnic, approvals: [cut] }]);
+  const { user } = await openChat({ url: '/chat?thread=one' });
+  expect(await screen.findByText('Let mail run send?')).toBeTruthy();
+  expect(screen.getByText('everyone@example.com')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Answer in Plan the picnic' }));
+  const dialog = await screen.findByRole('dialog');
+  expect(within(dialog).getByText('everyone@example.com')).toBeTruthy();
+});
+
 test('the count discs count a Thread that waits for an Approval', async () => {
   serve([picnic, other]);
   await openChat({ url: '/chat?thread=two', phone: true });

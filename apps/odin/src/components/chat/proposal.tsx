@@ -1,11 +1,7 @@
 import type { ScheduleProposal } from '@odin/core/schedules/model';
-import type { Schema } from 'effect';
+import { visibleParts } from '@odin/core/visible-text';
 import { ToolName } from '../schedules/tool-name.tsx';
-
-/** Arguments as the slip shows them: compact JSON, whole. */
-const argumentsText = (
-  args: ScheduleProposal['added'] extends unknown ? Readonly<Record<string, Schema.Json>> : never,
-) => JSON.stringify(args);
+import { VisibleText } from './arguments.tsx';
 
 /**
  * What a Schedule's proposal grants, in its Approval slip (DESIGN.md, "A
@@ -62,7 +58,9 @@ export function ProposalFacts({
             )}
             <dt>Arguments</dt>
             <dd>
-              <code>{argumentsText(action.arguments)}</code>
+              <code>
+                <VisibleText parts={visibleParts(JSON.stringify(action.arguments), 'json')} />
+              </code>
             </dd>
           </>
         )}

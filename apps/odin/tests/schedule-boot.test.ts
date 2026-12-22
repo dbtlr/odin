@@ -36,7 +36,11 @@ function everyMinute(name: string, tool: string): ScheduleDefinition {
     name,
     instructions: '',
     rule: { kind: 'interval', minutes: 1, from: new Date(Date.now() - 600_000).toISOString() },
-    work: { kind: 'action', action: { tool, arguments: {} }, report: 'direct' },
+    work: {
+      kind: 'action',
+      action: { tool, arguments: { options: { labels: ['nightly'] } } },
+      report: 'direct',
+    },
     reporting: 'every-result',
     maxActive: 1,
     missed: 'latest',
@@ -165,6 +169,15 @@ test('an execution waiting for Approval continues when the owner answers over HT
   const page = await fetch(appUrl('/api/schedules?scheduleId=asks'));
   expect(await page.json()).toMatchObject({
     executions: [{ id: executionId, state: 'waiting', waitingSince: approvals[0]?.requestedAt }],
+  });
+  // The run's page gets what the slip needs to show every argument.
+  const run = await fetch(appUrl(`/api/schedules?scheduleId=asks&executionId=${executionId}`));
+  expect(await run.json()).toMatchObject({
+    execution: {
+      approvals: [
+        { question: 'Let vault run env?', arguments: '{"options":{"labels":["nightly"]}}' },
+      ],
+    },
   });
   // A refused deletion must leave this execution reachable for the same answer.
   const deletion = await fetch(appUrl('/api/schedules'), {

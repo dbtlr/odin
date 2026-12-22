@@ -1,6 +1,7 @@
 import { Option, Schema } from 'effect';
 import { attachmentUrl } from '../attachments.ts';
 import type { AttachmentRef } from '../attachments.ts';
+import { leftOut } from '../complete-arguments.ts';
 import { approvalArgument } from '../tools.ts';
 import { cutOffTwiceReason, retryStoppedReason } from './decider.ts';
 import type { Filing, Topic } from './decider.ts';
@@ -51,6 +52,13 @@ export interface ExchangeApproval {
   readonly request: string;
   readonly approve: string;
   readonly deny: string;
+  /** What the slip asks above the complete arguments, when the request leaves some of them out. */
+  readonly question?: string;
+  /**
+   * The call's arguments as recorded, JSON text, beside a `question`. A row of
+   * the list has them only while the Approval waits.
+   */
+  readonly arguments?: string;
   readonly why: ApprovalReason;
   readonly requestedAt: string;
   /** How many of the Run's replies came before it was asked: where the Run waited for it. */
@@ -207,6 +215,23 @@ export function filingChange(
     default:
       return undefined;
   }
+}
+
+/**
+ * An exchange as a row of the list holds it: every row reaches every page, so
+ * an answered Approval leaves its call's arguments to the transcript.
+ */
+function listed(exchange: Exchange): Exchange {
+  return exchange.approvals === undefined
+    ? exchange
+    : {
+        ...exchange,
+        approvals: exchange.approvals.map(({ arguments: complete, ...approval }) =>
+          complete === undefined || approval.state !== 'waiting'
+            ? approval
+            : { ...approval, arguments: complete },
+        ),
+      };
 }
 
 /** A Thread's title from its first Input. */
@@ -379,6 +404,12 @@ export function chatViewOf(
       const recorded = proposals.get(`${runId} ${event.toolCallId}`);
       const proposal =
         recorded === undefined ? undefined : Option.getOrUndefined(decodeProposal(recorded));
+      const argumentsText = callArguments.get(`${runId} ${event.toolCallId}`) ?? '';
+      const question = leftOut({
+        toolName: event.toolName,
+        request: event.text.request,
+        argumentsText,
+      });
       approvals.set(runId, [
         ...(approvals.get(runId) ?? []),
         {
@@ -386,6 +417,7 @@ export function chatViewOf(
           toolCallId: event.toolCallId,
           toolName: event.toolName,
           ...event.text,
+          ...(question !== undefined && { question, arguments: argumentsText }),
           why: event.why,
           requestedAt: recordedAt,
           afterReplies: replies.get(runId)?.length ?? 0,
@@ -501,7 +533,11 @@ export function chatViewOf(
   return {
     topics,
     threads: [...rows.values()]
-      .map(({ report, ...row }) => (report === undefined ? row : { ...row, report }))
+      .map(({ report, latest, ...row }) => ({
+        ...row,
+        ...(latest !== undefined && { latest: listed(latest) }),
+        ...(report !== undefined && { report }),
+      }))
       .reverse(),
     transcript,
     reports,

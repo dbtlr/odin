@@ -107,6 +107,8 @@ const ExecutionApproval = Schema.Struct({
   request: Schema.String,
   approve: Schema.String,
   deny: Schema.String,
+  question: Schema.optionalKey(Schema.String),
+  arguments: Schema.optionalKey(Schema.String),
   why: Schema.Union([
     Schema.Struct({
       source: Schema.Literal('policy'),

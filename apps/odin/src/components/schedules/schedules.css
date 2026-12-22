@@ -454,11 +454,11 @@
   margin-top: 18px;
 }
 
-/* A proposal's grants in its Approval slip. */
+/* A proposal's grants, or a call's complete arguments, in an Approval slip. */
 .slip-facts {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 20px;
+  gap: 10px 20px;
   margin-top: 14px;
   align-items: baseline;
 }
@@ -483,6 +483,57 @@
 .slip-facts :is(dd, li) > code:only-child {
   display: block;
   width: fit-content;
+}
+/* The call's arguments: names as identifiers, and values as DESIGN.md, "Complete arguments", sets them. */
+.slip-arguments {
+  grid-template-columns: fit-content(150px) minmax(0, 1fr);
+}
+.slip-arguments dt {
+  font-family: var(--font-mono);
+  overflow-wrap: break-word;
+  /* Clear of the fade when closing a long value brings its name back. */
+  scroll-margin-top: 24px;
+}
+.argument-text {
+  unicode-bidi: isolate;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.slip-facts .json-block {
+  display: block;
+  width: fit-content;
+  padding: 6px 10px;
+}
+/* A line that wraps continues past its own indent. */
+.json-block > span {
+  display: block;
+  text-indent: -2ch;
+}
+.unseen {
+  background: var(--color-ink);
+  color: var(--color-column);
+  border-radius: var(--radius-check);
+  padding: 0 4px;
+  margin-inline: 2px;
+  font: 500 var(--text-sm) / 18px var(--font-mono);
+  white-space: nowrap;
+}
+/* A 44px target that takes only its text's height, and the 4px above it, from the grid. */
+.slip-arguments .argument-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  margin: -8px 0 -12px;
+  color: var(--color-action);
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.slip-arguments .argument-more .chevron {
+  flex: none;
+}
+.slip-arguments [aria-expanded='true'] .chevron {
+  transform: rotate(180deg);
 }
 .slip-tools {
   margin: 0;
@@ -517,13 +568,26 @@
   .check-text [data-slot='field-label'] {
     font-size: var(--text-base);
   }
-  .slip-facts {
+}
+/* On a phone, and in the popover at any width, names stack over their values. */
+@media (width < 1024px) {
+  .slip-facts,
+  .slip-facts.slip-arguments {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
+    margin-top: 18px;
   }
   .slip-facts dd + dt {
-    margin-top: 8px;
+    margin-top: 14px;
   }
+}
+.slip-popup .slip-facts {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin-top: 18px;
+}
+.slip-popup .slip-facts dd + dt {
+  margin-top: 14px;
 }
 
 /* A row whose newest entry is a report: the calendar before the pin and the time. */

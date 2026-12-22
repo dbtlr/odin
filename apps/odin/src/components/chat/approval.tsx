@@ -19,11 +19,13 @@ import {
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import { StateGlyph } from '../settings/glyphs.tsx';
+import { CompleteArguments } from './arguments.tsx';
 import { Notice } from './composer.tsx';
 import { explanation } from './use-threads.ts';
 import { Chevron } from './chevron.tsx';
 import { clock } from './status.tsx';
 import { ProposalFacts } from './proposal.tsx';
+import { PinnedSlip } from './slip-scroll.tsx';
 
 /** Sends the owner's answer to one Approval; rejects with the server's sentence. */
 export type AnswerApproval = (approvalId: string, answer: ApprovalAnswer) => Promise<void>;
@@ -72,11 +74,18 @@ export interface SplitRequest {
 }
 
 /**
- * A Schedule tool's request, split into its question and the sentence after
- * it that says what will happen, which the slip shows as its detail. A
- * question mark inside an isolated argument, such as a name, never splits.
+ * What the slip asks. A request that leaves something out gives way to its
+ * question, over the complete arguments. A Schedule tool's request splits into
+ * its question and the sentence after it that says what will happen, which the
+ * slip shows as its detail; a question mark inside an isolated argument, such
+ * as a name, never splits.
  */
-export function question(approval: Pick<ExchangeApproval, 'request' | 'why'>): SplitRequest {
+export function question(
+  approval: Pick<ExchangeApproval, 'request' | 'question' | 'why'>,
+): SplitRequest {
+  if (approval.question !== undefined) {
+    return { request: approval.question };
+  }
   if (approval.why.source !== 'owner-choice' || approval.why.choice !== 'schedule') {
     return { request: approval.request };
   }
@@ -112,8 +121,8 @@ function foldSentence(approval: ExchangeApproval, ended?: EndedUnanswered): Reac
   const verb = approval.state === 'approved' ? 'approved' : 'declined';
   return (
     <>
-      You {verb} <code>{approval.toolName}</code> at{' '}
-      {clock(approval.answeredAt ?? approval.requestedAt)}
+      You {verb} <code>{approval.toolName}</code>{' '}
+      <span className="fold-when">at {clock(approval.answeredAt ?? approval.requestedAt)}</span>
     </>
   );
 }
@@ -123,7 +132,10 @@ interface SlipProps {
   /** The Agent's name, for the detail line. */
   readonly name: string;
   readonly onAnswer: (answer: ApprovalAnswer) => Promise<void>;
-  /** Wraps the heading line, so a popover or a sheet can make it its title. */
+  /**
+   * Wraps the heading line, so a popover or a sheet can make it its title.
+   * There the slip scrolls over its pinned buttons.
+   */
   readonly heading?: (line: ReactNode) => ReactNode;
 }
 
@@ -153,12 +165,8 @@ export function ApprovalSlip({ approval, name, onAnswer, heading }: SlipProps) {
       Needs your approval
     </>
   );
-  return (
-    <section
-      className="slip"
-      aria-labelledby={`${id}-heading ${id}-request`}
-      aria-describedby={`${id}-detail`}
-    >
+  const asked = (
+    <>
       <div className="slip-heading" id={`${id}-heading`}>
         {heading ? heading(line) : line}
       </div>
@@ -169,6 +177,11 @@ export function ApprovalSlip({ approval, name, onAnswer, heading }: SlipProps) {
         {question(approval).detail ?? whyItAsked(approval.why, name)}
       </p>
       {approval.proposal && <ProposalFacts proposal={approval.proposal} name={name} />}
+      {approval.arguments !== undefined && <CompleteArguments argumentsText={approval.arguments} />}
+    </>
+  );
+  const controls = (
+    <>
       <div className="slip-controls">
         <Button
           className="solid"
@@ -187,6 +200,22 @@ export function ApprovalSlip({ approval, name, onAnswer, heading }: SlipProps) {
         </Button>
       </div>
       {refusal && <Notice text={refusal} />}
+    </>
+  );
+  return (
+    <section
+      className="slip"
+      aria-labelledby={`${id}-heading ${id}-request`}
+      aria-describedby={`${id}-detail`}
+    >
+      {heading ? (
+        <PinnedSlip foot={controls}>{asked}</PinnedSlip>
+      ) : (
+        <>
+          {asked}
+          {controls}
+        </>
+      )}
     </section>
   );
 }
@@ -264,6 +293,9 @@ export function ApprovalFold({
       <CollapsiblePanel className="details">
         <p className="slip-request">{question(approval).request}</p>
         <p className="fold-detail">{question(approval).detail ?? whyItAsked(approval.why, name)}</p>
+        {approval.arguments !== undefined && (
+          <CompleteArguments argumentsText={approval.arguments} />
+        )}
         {asked && <MakeRuleLink approval={approval} asked={asked} />}
       </CollapsiblePanel>
     </Collapsible>

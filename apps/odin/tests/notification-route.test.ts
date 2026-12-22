@@ -27,6 +27,8 @@ interface Published {
 const published: Array<Published> = [];
 /** The status the ntfy stand-in answers with. */
 let ntfyStatus = 200;
+/** What the model stand-in searches for. */
+let query = 'ferry';
 let model: Server;
 let ntfy: Server;
 let ntfyUrl: string;
@@ -78,7 +80,7 @@ function fakeModel(): Server {
                 index: 0,
                 id: 'call-0',
                 type: 'function',
-                function: { name: 'search_history', arguments: '{"query":"ferry"}' },
+                function: { name: 'search_history', arguments: JSON.stringify({ query }) },
               },
             ],
           },
@@ -228,6 +230,23 @@ test('an Approval sends one notification, with the Agent’s name, the Thread’
   await fetch(new URL('/api/threads?threadId=thread-notify', url));
   await settle();
   expect(published).toHaveLength(1);
+});
+
+test('a notification carries the cut request, never the complete arguments', async () => {
+  ntfyStatus = 200;
+  published.length = 0;
+  query = `${'x'.repeat(60)} and the part the request cuts`;
+  try {
+    const { url } = await startApp(ntfySection());
+    await park(url, 'thread-long', 'run-long');
+    await vi.waitFor(() => expect(published).toHaveLength(1));
+  } finally {
+    query = 'ferry';
+  }
+  expect(published[0]?.body).toMatchObject({
+    message: `${isolate('Where does the ferry leave from?')}\nSearch your Threads for “${isolate(`${'x'.repeat(60)}…`)}”?`,
+  });
+  expect(JSON.stringify(published)).not.toContain('the part the request cuts');
 });
 
 test('a send that fails logs a warning and leaves the Run waiting', async () => {

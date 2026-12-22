@@ -2,9 +2,11 @@
 
 ## Who runs the work
 
-Odin owns the agent loop, the Thread store, and recovery on one host. Only one server process may run against a store. A second process could mistake live work for interrupted work.
+Odin owns the agent loop, the Thread store, and recovery on one host. Only one server process may run against a store. A second process could mistake live work for interrupted work, so a server claims the store before it opens it, and a second server is refused.
 
 A Harness may take a bounded task, never control of a Thread. Reach other machines through named tools subject to Policy. Otherwise another runtime could act outside Odin’s decisions and records.
+
+Checks: [one server per store](../apps/odin/tests/one-server.test.ts), [the claim](../packages/core/tests/server-claim.test.ts).
 
 ## Who may act
 

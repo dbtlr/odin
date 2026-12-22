@@ -127,6 +127,7 @@ export {
 } from './thread-store/record-run.ts';
 export { threadModelMessages } from './thread-store/model-messages.ts';
 export { recoverRuns, type ContinuedRun } from './thread-store/recovery.ts';
+export { claimStore, StoreInUse } from './thread-store/server-claim.ts';
 export {
   StoreError,
   ThreadStore,

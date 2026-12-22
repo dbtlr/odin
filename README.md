@@ -76,7 +76,7 @@ The file sets the Agent’s initial values and defines the available providers. 
 
 **Odin has no sign-in.** Use a [dedicated HTTPS address on your tailnet](docs/configuration.md#phone-access) with a proxy that restricts access to you. Setting `ODIN_ORIGIN` alone does not restrict access.
 
-Stop the development server first. Run one server per Thread store. Keep the model key in the environment and replace the example address with yours.
+Stop the development server first. Only one server at a time can use a Thread store. Keep the model key in the environment and replace the example address with yours.
 
 ```sh
 pnpm --filter @odin/odin run build

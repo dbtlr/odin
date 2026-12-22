@@ -271,8 +271,9 @@ function continuedCall(toolCalls: DraftToolCalls, providerId: string): number {
  * adapter sends them, the tool's name and the call's whole argument text. The
  * OpenAI-compatible adapter assembles both by the call's place in the reply,
  * so they are the call's own even when two calls share an id. The library
- * tidies that text: it turns empty text and a value that is no object into
- * `{}`, and drops a null it takes for an optional field left out.
+ * tidies that text: empty text, null and a bare string, number or boolean
+ * become `{}`, an array stays, and a null is dropped where the library itself
+ * widened an optional field to allow it.
  */
 interface EndedToolCall {
   readonly providerId: string;
@@ -313,9 +314,11 @@ interface ReplyToolCall extends DraftToolCall {
  * The arguments of each call begun under one provider id, in the order begun,
  * or none when they cannot be told apart.
  *
- * One call under an id keeps the text streamed for it, which is the model's
- * own and all of it. It cannot be told when the id ended more than once or
- * its end names another tool: the adapter merged two calls.
+ * One call under an id keeps the text streamed for it: the model's own, from
+ * the point where the call's id and name were both known. It cannot be told
+ * when the id ended more than once or its end names another tool: two calls
+ * were merged, or one call's name changed. A merge that ends under the tool
+ * it began with looks like one call and is not seen.
  *
  * Several calls under an id are told apart only by their ends, so each takes
  * its end's text in place of the streamed text. Each end must state its tool

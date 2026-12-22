@@ -320,11 +320,15 @@ interface ReplyToolCall extends DraftToolCall {
  * were merged, or one call's name changed. A merge that ends under the tool
  * it began with looks like one call and is not seen.
  *
- * Several calls under an id are told apart only by their ends, so each takes
- * its end's text in place of the streamed text. Each end must state its tool
- * and arguments, and the ends must name the same tools as the calls begun.
- * Calls to one tool pair with its ends in order. That pairing decides only
- * the order the calls run in, because the calls share the id and the tool.
+ * Several calls under an id are told apart only by their ends. Each end must
+ * state its tool and arguments, and the ends must name the same tools as the
+ * calls begun. When the calls arrived one after another, the streamed text
+ * already gives each call what an end states for its tool, and the calls
+ * keep it, in the order they began. Otherwise their pieces were interleaved,
+ * and each call takes an end's text: calls to one tool pair with its ends in
+ * order, which decides only the order those calls run in. The ends come in
+ * the order the adapter first saw each call's place, not the order the calls
+ * began, so the streamed text is preferred wherever it can be trusted.
  */
 function argumentsUnderId(
   begun: DraftToolCalls,
@@ -349,7 +353,16 @@ function argumentsUnderId(
     }
     paired.push(end.arguments);
   }
-  return paired;
+  const streamed = begun.map((call) => call.arguments);
+  const sameCalls =
+    inAnyOrder(begun.map(({ name }, index) => [name, streamed[index]])) ===
+    inAnyOrder(begun.map(({ name }, index) => [name, paired[index]]));
+  return sameCalls ? streamed : paired;
+}
+
+/** Calls as one text that is the same for the same tools and arguments in any order. */
+function inAnyOrder(calls: ReadonlyArray<readonly [name: string, text: string | undefined]>) {
+  return JSON.stringify(calls.map((call) => JSON.stringify(call)).toSorted());
 }
 
 /**

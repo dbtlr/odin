@@ -790,6 +790,35 @@ test('two calls to one tool that share a provider id and arrive in interleaved p
   });
 });
 
+test('two calls to one tool that share a provider id and arrive one after another run in the order they began, whatever order they end in', async () => {
+  const lookup = wordTool('lookup_word');
+  const { log } = await withStore(
+    loop({
+      responses: [
+        {
+          // The adapter ends the second call first, because it saw its place
+          // first, and begins it second, because its name comes late.
+          toolCallPieces: [
+            { index: 1, id: 'call-1' },
+            { index: 0, id: 'call-1', name: 'lookup_word', arguments: '{"word":"first"}' },
+            { index: 1, name: 'lookup_word', arguments: '{"word":"second"}' },
+          ],
+        },
+        { text: 'Done.' },
+      ],
+      tools: toolRegistry([lookup.tool]),
+    }),
+  );
+
+  expect(lookup.calls).toEqual(['first', 'second']);
+  expect(log.find((event) => event._tag === 'AssistantMessageRecorded')).toMatchObject({
+    toolCalls: [
+      { id: 'odin-call-1', name: 'lookup_word', arguments: '{"word":"first"}' },
+      { id: 'odin-call-2', name: 'lookup_word', arguments: '{"word":"second"}' },
+    ],
+  });
+});
+
 test('calls that share a provider id and cannot be told apart fail without running, and the other calls of the reply run', async () => {
   const lookup = wordTool('lookup_word');
   const forget = wordTool('forget_word');

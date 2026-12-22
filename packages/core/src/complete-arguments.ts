@@ -1,4 +1,5 @@
 import { Option, Schema } from 'effect';
+import { maxApprovalArguments } from './connections/tools.ts';
 import { hasUnseen } from './visible-text.ts';
 
 // What an Approval's request leaves out of its call (docs/thread-store.md,
@@ -84,11 +85,14 @@ export function leftOut({
   const segments = new Set([...request.matchAll(isolated)].map((match) => match[1] ?? ''));
   const connection = connectionRequest.exec(request);
   if (connection !== null) {
-    const whole = Object.entries(args).every(
-      ([name, value]) =>
-        showsWhole(segments, name) &&
-        showsWhole(segments, typeof value === 'string' ? value : JSON.stringify(value)),
-    );
+    const entries = Object.entries(args);
+    const whole =
+      entries.length <= maxApprovalArguments &&
+      entries.every(
+        ([name, value]) =>
+          showsWhole(segments, name) &&
+          showsWhole(segments, typeof value === 'string' ? value : JSON.stringify(value)),
+      );
     return whole ? undefined : `Let ${connection[1]} run ${connection[2]}?`;
   }
   const own = ownRequests.get(toolName);

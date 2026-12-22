@@ -27,6 +27,18 @@ test('a Connection request that shows every argument leaves nothing out', async 
 
 test.each([
   ['a seventh argument', { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, bcc: 'everyone@example.com' }],
+  [
+    'a seventh argument whose name and value the first six also show',
+    {
+      project: 'odin',
+      status: 'open',
+      field: 'bcc',
+      from: 'low',
+      to: 'high',
+      limit: 5,
+      bcc: 'high',
+    },
+  ],
   ['a long value', { body: 'x'.repeat(61) }],
   ['nested data', { options: { attachments: ['plan.pdf'] } }],
   ['a line break shown as a space', { body: 'Pay Bob\nand Eve' }],

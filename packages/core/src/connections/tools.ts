@@ -63,7 +63,7 @@ export type ConnectionCall = (
 ) => Promise<ConnectionCallResult>;
 
 /** The most arguments a Connection tool's Approval names. */
-const maxApprovalArguments = 6;
+export const maxApprovalArguments = 6;
 /** The most characters of a result the model is sent. */
 export const maxResultCharacters = 100_000;
 

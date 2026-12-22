@@ -469,6 +469,10 @@
 .slip-facts dd {
   font-size: var(--text-base);
 }
+/* Two values that differ by a space must not look the same. */
+.slip-facts :is(dt, code) {
+  white-space: pre-wrap;
+}
 /* A chip is one unit on the baseline: a name that fits moves whole to the next line, a longer one wraps inside it. */
 .slip-facts code {
   display: inline-block;
@@ -490,7 +494,8 @@
 }
 .slip-arguments dt {
   font-family: var(--font-mono);
-  overflow-wrap: break-word;
+  /* Unlike break-word, this lets a name with no break of its own keep to the column's cap. */
+  overflow-wrap: anywhere;
   /* Clear of the fade when closing a long value brings its name back. */
   scroll-margin-top: 24px;
 }

@@ -819,6 +819,55 @@ test('two calls to one tool that share a provider id and arrive one after anothe
   });
 });
 
+// The library ends a call that sent no arguments with `{}`, which is not the
+// text streamed for it. That difference is the library's tidying, not a sign
+// that the calls' pieces were interleaved, so every call keeps its streamed
+// text, in the order the calls began.
+test.each([
+  {
+    name: 'another tool under the id sent no arguments',
+    pieces: [
+      { index: 1, id: 'call-1' },
+      { index: 0, id: 'call-1', name: 'lookup_word', arguments: '{"word":"first"}' },
+      { index: 1, name: 'lookup_word', arguments: '{"word":"second"}' },
+      { index: 2, id: 'call-1', name: 'forget_word', arguments: '' },
+    ],
+    recorded: [
+      { name: 'lookup_word', arguments: '{"word":"first"}' },
+      { name: 'lookup_word', arguments: '{"word":"second"}' },
+      { name: 'forget_word', arguments: '' },
+    ],
+  },
+  {
+    name: 'the second call to the tool sent no arguments',
+    pieces: [
+      { index: 1, id: 'call-1' },
+      { index: 0, id: 'call-1', name: 'lookup_word', arguments: '{"word":"first"}' },
+      { index: 1, name: 'lookup_word', arguments: '' },
+    ],
+    recorded: [
+      { name: 'lookup_word', arguments: '{"word":"first"}' },
+      { name: 'lookup_word', arguments: '' },
+    ],
+  },
+])(
+  'calls to one tool that share a provider id and arrive one after another keep the order they began when $name',
+  async ({ pieces, recorded }) => {
+    const lookup = wordTool('lookup_word');
+    const forget = wordTool('forget_word');
+    const { log } = await withStore(
+      loop({
+        responses: [{ toolCallPieces: pieces }, { text: 'Done.' }],
+        tools: toolRegistry([lookup.tool, forget.tool]),
+      }),
+    );
+
+    expect(log.find((event) => event._tag === 'AssistantMessageRecorded')).toMatchObject({
+      toolCalls: recorded,
+    });
+  },
+);
+
 test('calls that share a provider id and cannot be told apart fail without running, and the other calls of the reply run', async () => {
   const lookup = wordTool('lookup_word');
   const forget = wordTool('forget_word');

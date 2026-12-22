@@ -322,13 +322,15 @@ interface ReplyToolCall extends DraftToolCall {
  *
  * Several calls under an id are told apart only by their ends. Each end must
  * state its tool and arguments, and the ends must name the same tools as the
- * calls begun. When the calls arrived one after another, the streamed text
- * already gives each call what an end states for its tool, and the calls
- * keep it, in the order they began. Otherwise their pieces were interleaved,
- * and each call takes an end's text: calls to one tool pair with its ends in
- * order, which decides only the order those calls run in. The ends come in
- * the order the adapter first saw each call's place, not the order the calls
- * began, so the streamed text is preferred wherever it can be trusted.
+ * calls begun. Each call first takes an end of its tool that states its
+ * streamed text, tidied or not. When every call finds one, the calls arrived
+ * one after another: the streamed text is each call's own, and the calls keep
+ * it, in the order they began. When a call finds none, pieces of the calls
+ * were interleaved, and each call takes its end's text. A call left without
+ * an end takes the next one of its tool, which decides only the order those
+ * calls run in. The ends come in the order the adapter first saw each call's
+ * place, not the order the calls began, so the streamed text is preferred
+ * wherever it can be trusted.
  */
 function argumentsUnderId(
   begun: DraftToolCalls,
@@ -343,26 +345,37 @@ function argumentsUnderId(
   if (ended.length !== begun.length) {
     return undefined;
   }
-  const unpaired = [...ended];
-  const paired: Array<string> = [];
-  for (const call of begun) {
-    const at = unpaired.findIndex(({ name }) => name === call.name);
-    const [end] = at === -1 ? [] : unpaired.splice(at, 1);
-    if (end?.arguments === undefined) {
-      return undefined;
-    }
-    paired.push(end.arguments);
+  const left = [...ended];
+  /** Takes the first end left that names `call`'s tool and whose text `fits`, and answers that text. */
+  const take = (call: DraftToolCall, fits: (text: string) => boolean) => {
+    const at = left.findIndex(
+      ({ name, arguments: text }) => name === call.name && text !== undefined && fits(text),
+    );
+    return at === -1 ? undefined : left.splice(at, 1)[0]?.arguments;
+  };
+  const stated = begun.map((call) => take(call, (text) => tidied(text) === tidied(call.arguments)));
+  if (!stated.includes(undefined)) {
+    return begun.map((call) => call.arguments);
   }
-  const streamed = begun.map((call) => call.arguments);
-  const sameCalls =
-    inAnyOrder(begun.map(({ name }, index) => [name, streamed[index]])) ===
-    inAnyOrder(begun.map(({ name }, index) => [name, paired[index]]));
-  return sameCalls ? streamed : paired;
+  const told = begun.map((call, index) => stated[index] ?? take(call, () => true));
+  return told.every((text) => text !== undefined) ? told : undefined;
 }
 
-/** Calls as one text that is the same for the same tools and arguments in any order. */
-function inAnyOrder(calls: ReadonlyArray<readonly [name: string, text: string | undefined]>) {
-  return JSON.stringify(calls.map((call) => JSON.stringify(call)).toSorted());
+/**
+ * Argument text as the library's tidying leaves it, near enough to compare
+ * the text streamed for a call with the text of an end: nulls dropped, a
+ * value that is no object or array turned into `{}`, and text that is no
+ * JSON left as it is.
+ */
+function tidied(text: string): string {
+  try {
+    const value: unknown = JSON.parse(text, (_key, part: unknown) =>
+      part === null ? undefined : part,
+    );
+    return JSON.stringify(typeof value === 'object' && value !== null ? value : {});
+  } catch {
+    return text === '' ? '{}' : text;
+  }
 }
 
 /**

@@ -59,7 +59,8 @@ function realStorePath(file: string): string {
 function holdLock(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { timeout: 0 });
   try {
-    db.exec('BEGIN EXCLUSIVE');
+    // The transaction writes nothing, so its journal needs no file of its own.
+    db.exec('PRAGMA journal_mode = MEMORY; BEGIN EXCLUSIVE');
     return db;
   } catch (error) {
     db.close();

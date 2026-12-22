@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -45,6 +45,13 @@ test('a claim holds against another process and not against another store', asyn
 
   expect(await claimElsewhere(file)).toBe('StoreInUse');
   expect(await claimElsewhere(join(directory, 'other.db'))).toBe('claimed');
+});
+
+test('a claim keeps one empty file beside the store', async () => {
+  await claim(file);
+
+  expect(readdirSync(directory).toSorted()).toEqual(['odin.db', 'odin.db.lock']);
+  expect(statSync(`${file}.lock`).size).toBe(0);
 });
 
 test('a reloaded module claims the store its process already holds, and the claim still holds', async () => {

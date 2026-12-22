@@ -18,8 +18,23 @@ export const requestOf = Schema.decodeUnknownSync(
 );
 
 /**
- * One scripted answer: text, tool calls, or both. `hang` streams it and then
- * never ends. `status` answers with that HTTP error status instead.
+ * One piece of a tool call as the Chat Completions stream sends it: the call's
+ * place in the reply, and whichever of its id, name and argument text the
+ * piece carries.
+ */
+export interface ToolCallPiece {
+  readonly index?: number;
+  readonly id?: string;
+  readonly name?: string;
+  readonly arguments?: string;
+}
+
+/**
+ * One scripted answer: text, tool calls, or both. `toolCalls` sends each call
+ * whole, in order. `toolCallPieces` sends each piece as its own chunk after
+ * them, so a test can split a call or interleave two. `hang` streams the
+ * answer and then never ends. `status` answers with that HTTP error status
+ * instead.
  */
 export interface ScriptedReply {
   readonly text?: string;
@@ -29,6 +44,7 @@ export interface ScriptedReply {
     readonly name: string;
     readonly arguments: string;
   }>;
+  readonly toolCallPieces?: ReadonlyArray<ToolCallPiece>;
   readonly hang?: boolean;
   readonly status?: number;
 }
@@ -50,17 +66,22 @@ function streamOf(reply: ScriptedReply): Response {
       { status: reply.status },
     );
   }
-  const toolCalls = reply.toolCalls ?? [];
+  const toolCalls = [
+    ...(reply.toolCalls ?? []).map((call, index) => ({ index, ...call })),
+    ...(reply.toolCallPieces ?? []),
+  ];
   const deltas = [
     ...(reply.text === undefined ? [] : [chunk({ role: 'assistant', content: reply.text })]),
-    ...toolCalls.map((call, index) =>
+    ...toolCalls.map(({ index, id, name, arguments: text }) =>
       chunk({
         tool_calls: [
           {
-            index,
-            id: call.id,
-            type: 'function',
-            function: { name: call.name, arguments: call.arguments },
+            ...(index !== undefined && { index }),
+            ...(id !== undefined && { id, type: 'function' }),
+            function: {
+              ...(name !== undefined && { name }),
+              ...(text !== undefined && { arguments: text }),
+            },
           },
         ],
       }),

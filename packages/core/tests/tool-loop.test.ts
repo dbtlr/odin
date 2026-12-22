@@ -689,6 +689,224 @@ test('one reply with two tool calls under the same provider id records and runs 
   ]);
 });
 
+/** A read tool named `name` that takes a word and keeps the words it was called with. */
+function wordTool(name: string) {
+  const calls: Array<string> = [];
+  const tool = defineTool({
+    name,
+    description: `Run ${name} on a word.`,
+    toolClass: 'read',
+    input: Schema.Struct({ word: Schema.String }),
+    run: ({ word }) =>
+      Effect.sync(() => {
+        calls.push(word);
+        return { word };
+      }),
+    approval: ({ word }) => ({
+      request: `Run ${name} on “${word}”?`,
+      approve: 'Run',
+      deny: 'Don’t',
+    }),
+  });
+  return { tool, calls };
+}
+
+test('two calls that share a provider id and arrive interleaved each run with their own arguments', async () => {
+  const lookup = wordTool('lookup_word');
+  const forget = wordTool('forget_word');
+  const { log, calls, bodies } = await withStore(
+    loop({
+      responses: [
+        {
+          toolCallPieces: [
+            { index: 0, id: 'call-1', name: 'lookup_word', arguments: '' },
+            { index: 1, id: 'call-1', name: 'forget_word', arguments: '' },
+            { index: 0, arguments: '{"word":"kept"}' },
+            { index: 1, arguments: '{"word":"dropped"}' },
+          ],
+        },
+        { text: 'Done.' },
+      ],
+      tools: toolRegistry([lookup.tool, forget.tool]),
+    }),
+  );
+
+  expect(lookup.calls).toEqual(['kept']);
+  expect(forget.calls).toEqual(['dropped']);
+  expect(log.find((event) => event._tag === 'AssistantMessageRecorded')).toMatchObject({
+    toolCalls: [
+      { id: 'odin-call-1', name: 'lookup_word', arguments: '{"word":"kept"}' },
+      { id: 'odin-call-2', name: 'forget_word', arguments: '{"word":"dropped"}' },
+    ],
+  });
+  expect(calls[0]?.response).toEqual([
+    {
+      messageId: expect.any(String),
+      text: '',
+      toolCalls: [
+        { id: 'call-1', name: 'lookup_word', arguments: '{"word":"kept"}' },
+        { id: 'call-1', name: 'forget_word', arguments: '{"word":"dropped"}' },
+      ],
+    },
+  ]);
+  expect(requestOf(bodies[1]).messages.slice(-3)).toMatchObject([
+    {
+      role: 'assistant',
+      tool_calls: [
+        { id: 'odin-call-1', function: { name: 'lookup_word', arguments: '{"word":"kept"}' } },
+        { id: 'odin-call-2', function: { name: 'forget_word', arguments: '{"word":"dropped"}' } },
+      ],
+    },
+    { role: 'tool', tool_call_id: 'odin-call-1', content: '{"word":"kept"}' },
+    { role: 'tool', tool_call_id: 'odin-call-2', content: '{"word":"dropped"}' },
+  ]);
+});
+
+test('two calls to one tool that share a provider id and arrive in interleaved pieces each keep their own arguments', async () => {
+  const lookup = wordTool('lookup_word');
+  const { log } = await withStore(
+    loop({
+      responses: [
+        {
+          toolCallPieces: [
+            { index: 0, id: 'call-1', name: 'lookup_word', arguments: '{"word":' },
+            { index: 1, id: 'call-1', name: 'lookup_word', arguments: '{"word":' },
+            { index: 0, arguments: '"first"}' },
+            { index: 1, arguments: '"second"}' },
+          ],
+        },
+        { text: 'Done.' },
+      ],
+      tools: toolRegistry([lookup.tool]),
+    }),
+  );
+
+  expect(lookup.calls).toEqual(['first', 'second']);
+  expect(log.find((event) => event._tag === 'AssistantMessageRecorded')).toMatchObject({
+    toolCalls: [
+      { id: 'odin-call-1', name: 'lookup_word', arguments: '{"word":"first"}' },
+      { id: 'odin-call-2', name: 'lookup_word', arguments: '{"word":"second"}' },
+    ],
+  });
+});
+
+test('calls that share a provider id and cannot be told apart fail without running, and the other calls of the reply run', async () => {
+  const lookup = wordTool('lookup_word');
+  const forget = wordTool('forget_word');
+  const reason =
+    'This reply used one tool call id for more than one call (lookup_word, forget_word), so Odin cannot tell which arguments belong to which call and ran none of them.';
+  const { log, calls, bodies, run, chunks } = await withStore(
+    Effect.gen(function* () {
+      const collected: Array<StreamChunk> = [];
+      const result = yield* loop({
+        responses: [
+          {
+            // With no place in the reply on either piece, the adapter takes
+            // the second call for more of the first.
+            toolCallPieces: [
+              { id: 'call-1', name: 'lookup_word', arguments: '' },
+              { id: 'call-1', name: 'forget_word', arguments: '{"word":"kept"}' },
+              { index: 5, id: 'call-2', name: 'lookup_word', arguments: '{"word":"other"}' },
+            ],
+          },
+          { text: 'One call was unclear.' },
+        ],
+        tools: toolRegistry([lookup.tool, forget.tool]),
+        consume: (stream) =>
+          Stream.runForEach(stream, (chunk) => Effect.sync(() => collected.push(chunk))),
+      });
+      return { ...result, chunks: collected };
+    }),
+  );
+
+  expect(lookup.calls).toEqual(['other']);
+  expect(forget.calls).toEqual([]);
+  expect(log.find((event) => event._tag === 'AssistantMessageRecorded')).toMatchObject({
+    toolCalls: [
+      { id: 'odin-call-1', name: 'lookup_word', arguments: '' },
+      { id: 'odin-call-2', name: 'lookup_word', arguments: '{"word":"other"}' },
+    ],
+  });
+  expect(toolCallSteps(log)).toEqual([
+    ['ToolCallEnded', 'r1', 'odin-call-1'],
+    ['ToolCallDecided', 'r1', 'odin-call-2'],
+    ['ToolCallStarted', 'r1', 'odin-call-2'],
+    ['ToolCallEnded', 'r1', 'odin-call-2'],
+  ]);
+  expect(log.find((event) => event._tag === 'ToolCallEnded')).toMatchObject({
+    toolCallId: 'odin-call-1',
+    outcome: 'failed',
+    content: reason,
+    durationMs: null,
+  });
+  // The Model call's record keeps the text that arrived under the shared id.
+  expect(calls[0]?.response).toMatchObject([
+    {
+      toolCalls: [
+        { id: 'call-1', name: 'lookup_word', arguments: '{"word":"kept"}' },
+        { id: 'call-2', name: 'lookup_word', arguments: '{"word":"other"}' },
+      ],
+    },
+  ]);
+  expect(chunks.filter(({ type }) => type === EventType.TOOL_CALL_RESULT)).toMatchObject([
+    { toolCallId: 'odin-call-1', content: reason },
+    { toolCallId: 'odin-call-2', content: '{"word":"other"}' },
+  ]);
+  expect(requestOf(bodies[1]).messages.slice(-3)).toMatchObject([
+    {
+      role: 'assistant',
+      tool_calls: [
+        { id: 'odin-call-1', function: { name: 'lookup_word', arguments: '' } },
+        { id: 'odin-call-2', function: { name: 'lookup_word', arguments: '{"word":"other"}' } },
+      ],
+    },
+    { role: 'tool', tool_call_id: 'odin-call-1', content: reason },
+    { role: 'tool', tool_call_id: 'odin-call-2', content: '{"word":"other"}' },
+  ]);
+  expect(Option.getOrUndefined(run)).toMatchObject({ status: 'completed' });
+});
+
+/** A Model call whose stream ends each tool call without its tool or arguments, as another adapter may. */
+const endsWithoutDetails: typeof startRun = (options) =>
+  startRun(options).pipe(
+    Stream.map((chunk): StreamChunk =>
+      chunk.type === EventType.TOOL_CALL_END
+        ? { type: chunk.type, toolCallId: chunk.toolCallId, timestamp: chunk.timestamp }
+        : chunk,
+    ),
+  );
+
+test('when the stream does not say what each call ended with, calls that share a provider id fail and a call with its own id runs', async () => {
+  const lookup = wordTool('lookup_word');
+  const { log } = await withStore(
+    loop({
+      responses: [
+        {
+          toolCalls: [
+            { id: 'call-1', name: 'lookup_word', arguments: '{"word":"a"}' },
+            { id: 'call-1', name: 'lookup_word', arguments: '{"word":"b"}' },
+            { id: 'call-2', name: 'lookup_word', arguments: '{"word":"c"}' },
+          ],
+        },
+        { text: 'Done.' },
+      ],
+      tools: toolRegistry([lookup.tool]),
+      modelCall: endsWithoutDetails,
+    }),
+  );
+
+  expect(lookup.calls).toEqual(['c']);
+  expect(
+    log.flatMap((event) =>
+      event._tag === 'ToolCallEnded' ? [[event.toolCallId, event.outcome]] : [],
+    ),
+  ).toEqual([
+    ['odin-call-1', 'failed'],
+    ['odin-call-2', 'failed'],
+    ['odin-call-3', 'returned'],
+  ]);
+});
+
 test("the Model call's record keeps the provider's id, and the next request carries Odin's", async () => {
   const { tool } = lookupTool();
   const { calls, bodies } = await withStore(

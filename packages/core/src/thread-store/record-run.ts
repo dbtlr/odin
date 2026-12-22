@@ -225,14 +225,28 @@ function withNote(note: string | undefined, ended: ToolCallEnd): ToolCallEnd {
   return note === undefined ? ended : { ...ended, content: `${note}\n${ended.content}` };
 }
 
+/** The chunk that carries an ended call's result to the Run's live output. */
+function resultChunk({ toolCallId, content }: ToolCallEnd): StreamChunk {
+  return {
+    type: EventType.TOOL_CALL_RESULT,
+    messageId: `${toolCallId}-result`,
+    toolCallId,
+    content,
+    role: 'tool',
+    timestamp: Date.now(),
+  };
+}
+
 /** A call that failed before its tool started, including a grant revoked since the model saw it. */
-function notStarted(call: ToolCallRecord, reason: string): ToolCallEnd {
+function notStarted(call: Pick<ToolCallRecord, 'id'>, reason: string): ToolCallEnd {
   return { toolCallId: call.id, outcome: 'failed', content: reason, durationMs: null };
 }
 
 /**
- * One tool call a Model call made, as the stream assembles it: Odin's id for
- * it, the provider's id, its tool's name and its arguments so far.
+ * One tool call a Model call began, as the stream shows it: Odin's id for it,
+ * the provider's id, its tool's name and the argument text streamed for it.
+ * An argument chunk names only the provider's id, so the text is whatever
+ * arrived under that id while the call was the last one begun with it.
  */
 interface DraftToolCall {
   readonly id: string;
@@ -242,8 +256,8 @@ interface DraftToolCall {
 }
 
 /**
- * The tool calls a Model call made, by their place in the reply. Two calls
- * that arrive with the same provider id are two calls.
+ * The tool calls a Model call began, in the order they began. Two calls that
+ * arrive with the same provider id are two calls.
  */
 type DraftToolCalls = ReadonlyArray<DraftToolCall>;
 
@@ -253,15 +267,133 @@ function continuedCall(toolCalls: DraftToolCalls, providerId: string): number {
 }
 
 /**
+ * What the stream said when a tool call ended: the provider's id and, when the
+ * adapter sends them, the tool's name and the call's whole argument text. The
+ * OpenAI-compatible adapter assembles both by the call's place in the reply,
+ * so they are the call's own even when two calls share an id. The library
+ * tidies that text: it turns empty text and a value that is no object into
+ * `{}`, and drops a null it takes for an optional field left out.
+ */
+interface EndedToolCall {
+  readonly providerId: string;
+  readonly name: string | undefined;
+  readonly arguments: string | undefined;
+}
+
+const textOrNone = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined;
+
+function endedToolCall(chunk: Extract<StreamChunk, { type: 'TOOL_CALL_END' }>): EndedToolCall {
+  const sent: unknown = chunk.metadata?.['tanstack'];
+  const details = typeof sent === 'object' && sent !== null ? sent : {};
+  return {
+    providerId: chunk.toolCallId,
+    name: 'toolCallName' in details ? textOrNone(details.toolCallName) : undefined,
+    arguments: 'args' in details ? textOrNone(details.args) : undefined,
+  };
+}
+
+/**
+ * What the model is sent for a call whose arguments Odin cannot tell from
+ * another call's, because one reply used one id for the calls to `tools`.
+ */
+export const toolCallsNotTellable = (tools: ReadonlyArray<string>) =>
+  `This reply used one tool call id for more than one call (${tools.join(', ')}), so Odin cannot tell which arguments belong to which call and ran none of them.`;
+
+/**
+ * A tool call of a finished reply. `notTellable` is why the call fails without
+ * starting when Odin cannot tell its arguments from another call's. Its
+ * `arguments` are then only the text streamed under its id.
+ */
+interface ReplyToolCall extends DraftToolCall {
+  readonly notTellable: string | null;
+}
+
+/**
+ * The arguments of each call begun under one provider id, in the order begun,
+ * or none when they cannot be told apart.
+ *
+ * One call under an id keeps the text streamed for it, which is the model's
+ * own and all of it. It cannot be told when the id ended more than once or
+ * its end names another tool: the adapter merged two calls.
+ *
+ * Several calls under an id are told apart only by their ends, so each takes
+ * its end's text in place of the streamed text. Each end must state its tool
+ * and arguments, and the ends must name the same tools as the calls begun.
+ * Calls to one tool pair with its ends in order. That pairing decides only
+ * the order the calls run in, because the calls share the id and the tool.
+ */
+function argumentsUnderId(
+  begun: DraftToolCalls,
+  ended: ReadonlyArray<EndedToolCall>,
+): ReadonlyArray<string> | undefined {
+  const [only] = begun;
+  if (begun.length === 1 && only !== undefined) {
+    const [end] = ended;
+    const merged = ended.length > 1 || (end?.name !== undefined && end.name !== only.name);
+    return merged ? undefined : [only.arguments];
+  }
+  if (ended.length !== begun.length) {
+    return undefined;
+  }
+  const unpaired = [...ended];
+  const paired: Array<string> = [];
+  for (const call of begun) {
+    const at = unpaired.findIndex(({ name }) => name === call.name);
+    const [end] = at === -1 ? [] : unpaired.splice(at, 1);
+    if (end?.arguments === undefined) {
+      return undefined;
+    }
+    paired.push(end.arguments);
+  }
+  return paired;
+}
+
+/**
+ * The tool calls of a finished reply, in the order they began, each with its
+ * own arguments or the reason they cannot be told (docs/thread-store.md, "The
+ * tool loop").
+ */
+function replyToolCalls(
+  begun: DraftToolCalls,
+  ended: ReadonlyArray<EndedToolCall>,
+): ReadonlyArray<ReplyToolCall> {
+  const settled = new Map<string, ReplyToolCall>();
+  for (const providerId of new Set(begun.map((call) => call.providerId))) {
+    const underId = begun.filter((call) => call.providerId === providerId);
+    const endedUnderId = ended.filter((end) => end.providerId === providerId);
+    const told = argumentsUnderId(underId, endedUnderId);
+    const tools = [
+      ...new Set([
+        ...underId.map(({ name }) => name),
+        ...endedUnderId.flatMap(({ name }) => (name === undefined ? [] : [name])),
+      ]),
+    ];
+    for (const [index, call] of underId.entries()) {
+      const text = told?.[index];
+      settled.set(
+        call.id,
+        text === undefined
+          ? { ...call, notTellable: toolCallsNotTellable(tools) }
+          : { ...call, arguments: text, notTellable: null },
+      );
+    }
+  }
+  return begun.flatMap((call) => settled.get(call.id) ?? []);
+}
+
+/**
  * Where the Model call in progress stands: its id and step, the text of each
- * message so far, the tool calls it made, whether it has begun and ended, and
- * when it began and its first chunk came.
+ * message so far, the tool calls it began and what the stream said at each
+ * one's end, whether it has begun and ended, and when it began and its first
+ * chunk came.
  */
 interface CallRecording {
   readonly id: string;
   readonly step: number;
   readonly drafts: ReadonlyMap<string, string>;
   readonly toolCalls: DraftToolCalls;
+  readonly endedToolCalls: ReadonlyArray<EndedToolCall>;
   readonly started: boolean;
   readonly ended: boolean;
   readonly startedAt: number;
@@ -286,6 +418,7 @@ function newCall(step: number): CallRecording {
     step,
     drafts: new Map(),
     toolCalls: [],
+    endedToolCalls: [],
     started: false,
     ended: false,
     startedAt: 0,
@@ -298,6 +431,8 @@ function newCall(step: number): CallRecording {
  * calls the call made on the last of them, or on a message of their own when
  * the call wrote no text. Tool calls count only for a call that finished.
  * Each call carries Odin's id, or the provider's for the response as received.
+ * A call that cannot be told from another carries no arguments under Odin's
+ * id, and the text streamed under its id in the response as received.
  */
 function replyOf(
   call: CallRecording,
@@ -305,11 +440,12 @@ function replyOf(
   ids: 'odin' | 'provider' = 'odin',
 ): Array<ResponseMessage> {
   const toolCalls = finished
-    ? call.toolCalls.map(({ id, providerId, name, arguments: text }) => ({
-        id: ids === 'odin' ? id : providerId,
-        name,
-        arguments: text,
-      }))
+    ? replyToolCalls(call.toolCalls, call.endedToolCalls).map(
+        ({ id, providerId, name, arguments: text, notTellable }) =>
+          ids === 'odin'
+            ? { id, name, arguments: notTellable === null ? text : '' }
+            : { id: providerId, name, arguments: text },
+      )
     : [];
   const messages = [...call.drafts].flatMap(([messageId, text]): Array<ResponseMessage> =>
     text === '' ? [] : [{ messageId, text }],
@@ -396,7 +532,10 @@ export interface JudgeEvidence {
  * When the model finishes a call cleanly, its reply commits with its tool
  * calls and the Model call's end in one transaction. Each tool call gets an id
  * from `newToolCallId`, used everywhere after; the provider's id stays only in
- * the Model call's record of the response. A reply that called no
+ * the Model call's record of the response. Calls of one reply that share a
+ * provider id take their arguments from the chunks that end them, and fail
+ * in the reply's transaction, without starting, when those chunks cannot
+ * tell them apart. A reply that called no
  * tool ends the Run, and Run completed commits next. Otherwise the Policy
  * decides each tool call before it starts, under the table the
  * store recorded last, from the Tool class and the Principal of the Run's
@@ -590,21 +729,30 @@ export function recordRun({
         });
 
       // The reply commits on its own: ahead of Run completed, or of the tool
-      // calls it made.
+      // calls it made. Answers the calls that ended with it.
       const finish = (chunk: Extract<StreamChunk, { type: 'RUN_FINISHED' }>) =>
         Effect.gen(function* () {
           // chat() moves a call's finish reason into its TanStack metadata.
           const finishReason = chunk.finishReason ?? chunk.metadata?.tanstack?.finishReason ?? null;
           const reply = yield* replies(true);
-          yield* endCall(
-            'finished',
-            { usage: chunk.usage ?? null, finishReason, error: null },
-            reply,
+          const { call } = yield* Ref.get(recording);
+          // A call that cannot be told from another fails with the reply, so
+          // no restart finds it open and runs it.
+          const failed = replyToolCalls(call.toolCalls, call.endedToolCalls).flatMap((made) =>
+            made.notTellable === null ? [] : [notStarted(made, made.notTellable)],
           );
-          if ((yield* Ref.get(recording)).call.toolCalls.length > 0) {
-            return yield* Ref.update(recording, (state) => ({ ...state, toolsNext: true }));
+          const ends: Array<Command> = [];
+          for (const ended of failed) {
+            ends.push({ _tag: 'EndToolCall', runId, step: yield* takeStep, ...ended });
           }
-          yield* end([{ _tag: 'CompleteRun', runId }], 'completed');
+          yield* endCall('finished', { usage: chunk.usage ?? null, finishReason, error: null }, [
+            ...reply,
+            ...ends,
+          ]);
+          yield* call.toolCalls.length > 0
+            ? Ref.update(recording, (state) => ({ ...state, toolsNext: true }))
+            : end([{ _tag: 'CompleteRun', runId }], 'completed');
+          return failed;
         });
 
       const stopped = (principal: OwnerPrincipal) =>
@@ -622,7 +770,10 @@ export function recordRun({
           { _tag: 'FailRun', runId, reason },
         ]).pipe(Effect.andThen(markEnded('failed')));
 
-      const record = (chunk: StreamChunk): Effect.Effect<void, StoreError | CommandRejected> =>
+      /** Records one chunk of a Model call, and answers the tool calls that ended with it. */
+      const record = (
+        chunk: StreamChunk,
+      ): Effect.Effect<ReadonlyArray<ToolCallEnd>, StoreError | CommandRejected> =>
         Effect.gen(function* () {
           if ((yield* Ref.get(recording)).call.firstChunkAt === undefined) {
             const at = yield* now;
@@ -630,25 +781,27 @@ export function recordRun({
           }
           switch (chunk.type) {
             case 'TEXT_MESSAGE_CONTENT':
-              return yield* updateCall((call) => ({
+              yield* updateCall((call) => ({
                 ...call,
                 drafts: new Map(call.drafts).set(
                   chunk.messageId,
                   (call.drafts.get(chunk.messageId) ?? '') + chunk.delta,
                 ),
               }));
+              break;
             case 'TOOL_CALL_START': {
               const id = newToolCallId();
-              return yield* updateCall((call) => ({
+              yield* updateCall((call) => ({
                 ...call,
                 toolCalls: [
                   ...call.toolCalls,
                   { id, providerId: chunk.toolCallId, name: chunk.toolCallName, arguments: '' },
                 ],
               }));
+              break;
             }
             case 'TOOL_CALL_ARGS':
-              return yield* updateCall((call) => {
+              yield* updateCall((call) => {
                 const at = continuedCall(call.toolCalls, chunk.toolCallId);
                 return at === -1
                   ? call
@@ -661,13 +814,22 @@ export function recordRun({
                       ),
                     };
               });
+              break;
+            case 'TOOL_CALL_END':
+              yield* updateCall((call) => ({
+                ...call,
+                endedToolCalls: [...call.endedToolCalls, endedToolCall(chunk)],
+              }));
+              break;
             case 'RUN_FINISHED':
               return yield* finish(chunk);
             case 'RUN_ERROR':
-              return yield* fail(chunk.message);
+              yield* fail(chunk.message);
+              break;
             default:
-              return;
+              break;
           }
+          return [];
         });
 
       /**
@@ -710,8 +872,8 @@ export function recordRun({
             };
             return { pass: [notice], last: true };
           }
-          yield* record(chunk);
-          return { pass: [chunk], last: false };
+          const results = (yield* record(chunk)).map(resultChunk);
+          return { pass: [chunk, ...results], last: false };
         });
 
       /**
@@ -1367,20 +1529,7 @@ export function recordRun({
        * the chunk that carries its result, or none while it waits for the owner.
        */
       const runToolCall = (call: ToolCallRecord, principal: Principal) =>
-        Effect.map(endToolCall(call, principal), (ended) =>
-          Option.map(
-            ended,
-            ({ content }) =>
-              ({
-                type: EventType.TOOL_CALL_RESULT,
-                messageId: `${call.id}-result`,
-                toolCallId: call.id,
-                content,
-                role: 'tool',
-                timestamp: Date.now(),
-              }) satisfies StreamChunk,
-          ),
-        );
+        Effect.map(endToolCall(call, principal), Option.map(resultChunk));
 
       // Parks the Run when calls of its last reply still wait for the owner,
       // once every other call has its result, and tells its

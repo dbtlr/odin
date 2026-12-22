@@ -421,6 +421,109 @@ test('check 2 holds: a turn whose stream breaks after a tool call reports RUN_ER
   expect(types(chunks)).not.toContain('RUN_FINISHED');
 });
 
+// What a tool call's end says through the OpenAI-compatible adapter. Odin
+// tells calls that share a provider id apart by it (docs/thread-store.md, "The
+// tool loop").
+
+/** One Chat Completions chunk with one piece of a tool call. */
+function toolCallPiece(piece: {
+  readonly index?: number;
+  readonly id?: string;
+  readonly name?: string;
+  readonly arguments: string;
+}) {
+  const { index, id, name } = piece;
+  return completionChunk({
+    tool_calls: [
+      {
+        ...(index !== undefined && { index }),
+        ...(id !== undefined && { id, type: 'function' }),
+        function: { ...(name !== undefined && { name }), arguments: piece.arguments },
+      },
+    ],
+  });
+}
+
+/** The tool call chunks of one model turn that streams `pieces`: each one's type, id, tool and text. */
+async function toolCallChunks(pieces: ReadonlyArray<Parameters<typeof toolCallPiece>[0]>) {
+  const chunks = await collect(
+    chat({
+      adapter: openaiCompatibleText('test-model', {
+        baseURL: 'https://models.example/v1',
+        apiKey: 'test',
+        api: 'chat-completions',
+      }),
+      messages: [{ role: 'user', content: 'Look it up and write it down.' }],
+      threadId: 't1',
+      tools: [lookupDefinition, writeDefinition],
+      agentLoopStrategy: maxIterations(1),
+      wrapFetch: () => async () =>
+        completionStream([...pieces.map(toolCallPiece), completionChunk({}, 'tool_calls')], true),
+    }),
+  );
+  return chunks.flatMap((chunk) => {
+    switch (chunk.type) {
+      case 'TOOL_CALL_START':
+        return [[chunk.type, chunk.toolCallId, chunk.toolCallName]];
+      case 'TOOL_CALL_ARGS':
+        return [[chunk.type, chunk.toolCallId, chunk.delta]];
+      case 'TOOL_CALL_END': {
+        const { toolCallName, args } = chunk.metadata?.['tanstack'] ?? {};
+        return [[chunk.type, chunk.toolCallId, toolCallName, args]];
+      }
+      default:
+        return [];
+    }
+  });
+}
+
+test("a tool call's end carries its own tool and whole arguments, while its argument chunks carry only the provider's id", async () => {
+  const chunks = await toolCallChunks([
+    { index: 0, id: 'call-0', name: 'lookup', arguments: '' },
+    { index: 1, id: 'call-0', name: 'write', arguments: '' },
+    { index: 0, arguments: '{"word":' },
+    { index: 1, arguments: '{"note":"hi"}' },
+    { index: 0, arguments: '"odin"}' },
+  ]);
+
+  expect(chunks).toEqual([
+    ['TOOL_CALL_START', 'call-0', 'lookup'],
+    ['TOOL_CALL_START', 'call-0', 'write'],
+    ['TOOL_CALL_ARGS', 'call-0', '{"word":'],
+    ['TOOL_CALL_ARGS', 'call-0', '{"note":"hi"}'],
+    ['TOOL_CALL_ARGS', 'call-0', '"odin"}'],
+    ['TOOL_CALL_END', 'call-0', 'lookup', '{"word":"odin"}'],
+    ['TOOL_CALL_END', 'call-0', 'write', '{"note":"hi"}'],
+  ]);
+});
+
+test('two calls that share an id and state no place in the reply are merged: one start for the first tool, one end for the second with both arguments', async () => {
+  const chunks = await toolCallChunks([
+    { id: 'call-0', name: 'lookup', arguments: '{"word":"odin"}' },
+    { id: 'call-0', name: 'write', arguments: '{"note":"hi"}' },
+  ]);
+
+  expect(chunks).toEqual([
+    ['TOOL_CALL_START', 'call-0', 'lookup'],
+    ['TOOL_CALL_ARGS', 'call-0', '{"word":"odin"}'],
+    ['TOOL_CALL_ARGS', 'call-0', '{"note":"hi"}'],
+    ['TOOL_CALL_END', 'call-0', 'write', '{"word":"odin"}{"note":"hi"}'],
+  ]);
+});
+
+test("a tool call's end tidies its arguments, so they are not always the text the model sent", async () => {
+  const chunks = await toolCallChunks([
+    { index: 0, id: 'call-0', name: 'lookup', arguments: '' },
+    { index: 1, id: 'call-1', name: 'write', arguments: '"hi"' },
+  ]);
+
+  expect(chunks.filter(([type]) => type !== 'TOOL_CALL_START')).toEqual([
+    ['TOOL_CALL_ARGS', 'call-1', '"hi"'],
+    ['TOOL_CALL_END', 'call-0', 'lookup', '{}'],
+    ['TOOL_CALL_END', 'call-1', 'write', '{}'],
+  ]);
+});
+
 // Check 3: the library's interrupt and resume protocol can be made durable
 // from its public exports alone. It holds: a paused call continues in a new
 // chat(), with a new adapter, from stored JSON.

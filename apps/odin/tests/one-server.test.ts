@@ -149,7 +149,7 @@ test.each(['SIGTERM', 'SIGKILL'] as const)(
 
     expect(refused.status).toBe(500);
     expect(await refused.json()).toEqual({
-      error: `Another Odin server is using the Thread store at ${join(directory, 'odin.db')}. Stop that server and try again, or set a different store.file in this server's Odin config.`,
+      error: `Another Odin server is using the Thread store at ${join(directory, 'odin.db')}. Stop that server and try again, or set a different store.file in this server's Odin config and restart it.`,
     });
     expect(second.log()).toContain('Another Odin server is using the Thread store');
     expect(events('odin.db')).toEqual(before);

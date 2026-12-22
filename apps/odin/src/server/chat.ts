@@ -221,7 +221,7 @@ export function threadStoreFor(
     catch: (cause) =>
       new StoreError({
         message: Predicate.isTagged(cause, 'StoreInUse')
-          ? `Another Odin server is using the Thread store at ${file}. Stop that server and try again, or set a different store.file in this server's Odin config.`
+          ? `Another Odin server is using the Thread store at ${file}. Stop that server and try again, or set a different store.file in this server's Odin config and restart it.`
           : `Could not open the Thread store at ${file}. Check that its directory exists and is writable, or set store.file in the Odin config. ${String(cause)}`,
       }),
   });

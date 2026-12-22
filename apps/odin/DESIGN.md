@@ -8,9 +8,13 @@ Controls appear with their features. The gear opens settings.
 
 ## Installed app and offline page
 
-The home-screen name **Odin** and Open loop mark identify the app. They stay fixed across Agent edits. The mark is an image with its own colors, a white speech loop and lavender dot on indigo. The maskable version scales the drawing to 88% around the center. The 16px favicon uses a 1.8px stroke and a 2px dot with clear space on both sides.
+The home-screen name **Odin** and the hat and reply mark identify the app. They stay fixed when the Agent's name or avatar changes. The mark is an image with its own colors in every theme: a hat above a reply bubble in indigo `#34369C` on a cream `#FAF7E9` tile, with a red `#D94129` dot on the hat and a cream dot in the reply.
 
-When chat cannot open, center one stack on a full window of `list` with 22px side padding. The 48px mark has `--radius-sm` corners. Leave 18px before “Can’t reach Odin” in `--font-prose` at weight 600, line height 1.25 and `--text-title` on a phone or `--text-title-wide` on desktop. Here Odin names the app even when the Agent has another name.
+The mark has two drawings. The full drawing sits on a 160-unit tile with 36-unit corners and serves 48px and larger: the offline page, the 192px and 512px home-screen icons, whose corners are transparent, the 180px Apple touch icon, a full square that the device rounds, and the 512px maskable icon. The tab drawing is redrawn on a 16-unit grid with 3-unit corners, plainer shapes and larger dots, so it reads at 16px. The browser tab uses it at every size.
+
+The maskable icon fills its 512px square with cream and keeps the full drawing within 37% of the icon's width from its center, inside the 40% safe zone that every launcher mask shows.
+
+When chat cannot open, center one stack on a full window of `list` with 22px side padding. The 48px mark is the full drawing with `--radius-sm` corners, carried inside the page so it shows without a request. Leave 18px before “Can’t reach Odin” in `--font-prose` at weight 600, line height 1.25 and `--text-title` on a phone or `--text-title-wide` on desktop. Here Odin names the app even when the Agent has another name.
 
 Below the title leave 7px, then “Check your connection to the tailnet, then try again.” in `--font-ui`, `--text-base`, line height 1.5 and `ink-muted`. Balance it within 246px, keeping “to the” together. Leave 22px before the sole action, **Retry**, a solid Button in `action` with `on-action` text at weight 600, 44px high with 26px side padding and `--radius-pill` corners. It reloads the requested page and works without loading chat.
 

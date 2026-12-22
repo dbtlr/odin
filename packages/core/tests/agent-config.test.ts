@@ -1,8 +1,8 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Effect, Exit } from 'effect';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { Effect, Exit, Scheduler } from 'effect';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   configLoader,
   configPath,
@@ -13,6 +13,9 @@ import {
 } from '../src/index.ts';
 import type { OdinConfig } from '../src/index.ts';
 import { readPolicy } from '../src/policy.ts';
+
+// Spies on the file reads while keeping the real file system behind them.
+vi.mock(import('node:fs/promises'), { spy: true });
 
 const validConfig = {
   agent: {
@@ -30,6 +33,7 @@ const validConfig = {
 const directories: Array<string> = [];
 
 afterEach(async () => {
+  vi.mocked(readFile).mockClear();
   await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true })));
 });
 
@@ -246,18 +250,68 @@ test('the config loader reads again after a failed read', async () => {
   expect(await Effect.runPromise(loadConfig)).toEqual(validConfig);
 });
 
-test('overlapping first loads share one read, and that read is the one kept', async () => {
-  const path = await writeConfig(JSON.stringify(validConfig));
-  const loadConfig = configLoader(path);
+const defaultScheduler = new Scheduler.MixedScheduler();
+const yieldingScheduler: Scheduler.Scheduler = {
+  executionMode: 'async',
+  shouldYield: () => true,
+  makeDispatcher: () => defaultScheduler.makeDispatcher(),
+};
+const schedulers = [
+  { name: 'the default scheduler', scheduler: defaultScheduler },
+  { name: 'a scheduler that yields after every operation', scheduler: yieldingScheduler },
+];
 
-  const [first, second] = await Effect.runPromise(
-    Effect.all([loadConfig, loadConfig], { concurrency: 'unbounded' }),
+/** Runs two loads that overlap, under `scheduler`, and gives each one's Exit. */
+function overlappingLoads(
+  loadConfig: ReturnType<typeof configLoader>,
+  scheduler: Scheduler.Scheduler,
+) {
+  return Effect.runPromise(
+    Effect.all([Effect.exit(loadConfig), Effect.exit(loadConfig)], {
+      concurrency: 'unbounded',
+    }).pipe(Effect.provideService(Scheduler.Scheduler, scheduler)),
   );
-  const later = await Effect.runPromise(loadConfig);
+}
 
-  expect(second).toBe(first);
-  expect(later).toBe(first);
-});
+test.each(schedulers)(
+  'overlapping first loads share one read under $name, and that read is the one kept',
+  async ({ scheduler }) => {
+    const path = await writeConfig(JSON.stringify(validConfig));
+    const loadConfig = configLoader(path);
+
+    const [first, second] = await overlappingLoads(loadConfig, scheduler);
+    await writeFile(path, '{ broken');
+    const later = await Effect.runPromise(loadConfig);
+
+    expect(readFile).toHaveBeenCalledTimes(1);
+    expect(Exit.isSuccess(first) && Exit.isSuccess(second)).toBe(true);
+    if (Exit.isSuccess(first) && Exit.isSuccess(second)) {
+      expect(second.value).toBe(first.value);
+      expect(later).toBe(first.value);
+    }
+  },
+);
+
+test.each(schedulers)(
+  'overlapping loads all see one failed read under $name, and the next load reads again',
+  async ({ scheduler }) => {
+    const path = await writeConfig('{ broken');
+    const loadConfig = configLoader(path);
+
+    const [first, second] = await overlappingLoads(loadConfig, scheduler);
+
+    expect(readFile).toHaveBeenCalledTimes(1);
+    expect(Exit.isFailure(first)).toBe(true);
+    expect(second).toEqual(first);
+
+    await writeFile(path, JSON.stringify(validConfig));
+    const retried = await Effect.runPromise(loadConfig);
+
+    expect(retried).toEqual(validConfig);
+    expect(await Effect.runPromise(loadConfig)).toBe(retried);
+    expect(readFile).toHaveBeenCalledTimes(2);
+  },
+);
 
 test('a server can offer a named provider and seed waiting phrases', async () => {
   const gateway = {

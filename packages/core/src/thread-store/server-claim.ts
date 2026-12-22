@@ -38,9 +38,10 @@ export function claimStore(file: string): Effect.Effect<void, StoreInUse | Store
 }
 
 /**
- * The store file with every symbolic link resolved, so that each path to one
- * store names one lock. A missing file is created empty, because a link to it
- * resolves only once it exists.
+ * The store file with every symbolic link resolved, so that a link to a store
+ * names the store's own lock. A hard link has a path of its own, and so a lock
+ * of its own. A missing file is created empty, because a link to it resolves
+ * only once it exists.
  */
 function realStorePath(file: string): string {
   try {
@@ -53,8 +54,9 @@ function realStorePath(file: string): string {
 
 /**
  * Takes SQLite's exclusive lock on the empty database at `path` and returns
- * the connection that holds it. Never open this file any other way: closing
- * any other handle on it in this process would release the lock.
+ * the connection that holds it. Never open this file except through SQLite:
+ * closing a file descriptor on it that SQLite did not open, such as one from
+ * node:fs, releases this process's lock.
  */
 function holdLock(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { timeout: 0 });

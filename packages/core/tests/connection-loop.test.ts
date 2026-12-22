@@ -262,12 +262,16 @@ test('the owner is shown every argument of a waiting call after a restart, and a
     bcc: 'everyone@example.com',
   };
   const call = { ...sendCall, arguments: JSON.stringify(args) };
-  const shown = Effect.flatMap(ThreadStore, (store) =>
-    Effect.map(store.chatView('Odin', 't1'), (view) => ({
-      row: view.threads[0]?.latest?.approvals?.[0],
-      entry: view.transcript[0]?.approvals?.[0],
-    })),
-  );
+  const shown = Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const open = yield* store.chatView('Odin', 't1');
+    // The list answers a Thread that is not open, whose replies it does not read.
+    const list = yield* store.chatView('Odin');
+    return {
+      row: list.threads[0]?.latest?.approvals?.[0],
+      entry: open.transcript[0]?.approvals?.[0],
+    };
+  });
   await withStore(
     Effect.andThen(
       openTurn,
@@ -308,5 +312,6 @@ test('the owner is shown every argument of a waiting call after a restart, and a
   const answered = await withStore(shown);
   expect(answered.entry).toMatchObject({ state: 'approved', arguments: call.arguments });
   expect(answered.row).toMatchObject({ state: 'approved' });
+  expect(answered.row).not.toHaveProperty('question');
   expect(answered.row).not.toHaveProperty('arguments');
 });

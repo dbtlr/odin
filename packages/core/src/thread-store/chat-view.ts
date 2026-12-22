@@ -56,7 +56,7 @@ export interface ExchangeApproval {
   readonly question?: string;
   /**
    * The call's arguments as recorded, JSON text, beside a `question`. A row of
-   * the list has them only while the Approval waits.
+   * the list has both only while the Approval waits.
    */
   readonly arguments?: string;
   readonly why: ApprovalReason;
@@ -226,11 +226,13 @@ function listed(exchange: Exchange): Exchange {
     ? exchange
     : {
         ...exchange,
-        approvals: exchange.approvals.map(({ arguments: complete, ...approval }) =>
-          complete === undefined || approval.state !== 'waiting'
-            ? approval
-            : { ...approval, arguments: complete },
-        ),
+        approvals: exchange.approvals.map((approval) => {
+          if (approval.state === 'waiting') {
+            return approval;
+          }
+          const { question: _question, arguments: _arguments, ...answered } = approval;
+          return answered;
+        }),
       };
 }
 
@@ -247,6 +249,16 @@ function shownTitleOf(given: string | undefined, derived: ReturnType<typeof titl
   return given === undefined ? derived : { title: given, titleFromAttachment: false };
 }
 
+/**
+ * A call that waits for the owner, with its arguments. The log of a Thread
+ * that is not selected comes without the replies that record its calls.
+ */
+export interface WaitingCall {
+  readonly runId: string;
+  readonly toolCallId: string;
+  readonly arguments: string;
+}
+
 // A Run that recovery continues keeps its id and names a new live output. A
 // log from before continuation can hold a retry, another Run for the same
 // Input: replacing the value in insertion order keeps the owner's message in
@@ -258,6 +270,7 @@ export function chatViewOf(
   filings: ReadonlyMap<string, Filing>,
   givenTitles: ReadonlyMap<string, string>,
   records: ReportRecords = ({ deliveredAt }) => ({ ranAt: deliveredAt, rule: null }),
+  waitingCalls: ReadonlyArray<WaitingCall> = [],
 ): ChatView {
   const titles = new Map<string, ReturnType<typeof titleOf>>();
   const inputs = new Map<string, Pick<Exchange, 'text' | 'attachments'>>();
@@ -267,7 +280,9 @@ export function chatViewOf(
   const replies = new Map<string, Array<string>>();
   const toolCalls = new Map<string, Map<string, ToolCallLine>>();
   /** Each tool call's arguments, by its Run and its id, for what a filing tool changed. */
-  const callArguments = new Map<string, string>();
+  const callArguments = new Map(
+    waitingCalls.map((call) => [`${call.runId} ${call.toolCallId}`, call.arguments]),
+  );
   /** Updates the line of a Run's tool call, adding it when it is new. */
   const toolCallLine = (runId: string, id: string, update: Partial<ToolCallLine>) => {
     const lines = toolCalls.get(runId) ?? new Map<string, ToolCallLine>();

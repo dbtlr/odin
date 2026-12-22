@@ -418,6 +418,11 @@ const ReportRunRow = Schema.Struct({
   startedAt: Schema.String,
   rule: Schema.fromJsonString(ScheduleRule),
 });
+const WaitingCallRow = Schema.Struct({
+  runId: Schema.String,
+  toolCallId: Schema.String,
+  arguments: Schema.String,
+});
 const ThreadRow = Schema.Struct({ id: Schema.String, agent_name: Schema.String });
 const InputRow = Schema.Struct({
   id: Schema.String,
@@ -1487,6 +1492,12 @@ export const makeThreadStore = Effect.gen(function* () {
                       FROM schedule_executions WHERE destination = ${selected} AND delivered_at IS NOT NULL`,
                 )).map((row) => [row.id, row]),
           );
+          const waitingCalls = yield* rows(
+            WaitingCallRow,
+            sql`SELECT c.run_id AS runId, c.id AS toolCallId, c.arguments
+                FROM approvals a JOIN tool_calls c ON c.run_id = a.run_id AND c.id = a.tool_call_id
+                WHERE a.state = 'waiting'`,
+          );
           return chatViewOf(
             log,
             selected,
@@ -1500,6 +1511,7 @@ export const makeThreadStore = Effect.gen(function* () {
                 rule: found?.rule ?? null,
               };
             },
+            waitingCalls,
           );
         }),
       )

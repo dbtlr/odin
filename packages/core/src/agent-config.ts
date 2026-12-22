@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { Data, Effect, Result, Schema } from 'effect';
+import { Data, Duration, Effect, Exit, Result, Schema } from 'effect';
 
 /** The config file read when `ODIN_CONFIG` is not set, relative to the working directory. */
 export const defaultConfigFile = 'odin.config.json';
@@ -279,20 +279,14 @@ export function loadOdinConfig(path: string): Effect.Effect<OdinConfig, ConfigEr
  * the read in progress, so only one read is ever kept.
  */
 export function configLoader(path: string): Effect.Effect<OdinConfig, ConfigError> {
-  let shared: Effect.Effect<OdinConfig, ConfigError> | undefined;
-  return Effect.gen(function* () {
-    // Set before the read suspends, so an overlapping load joins this read.
-    shared ??= yield* Effect.cached(
-      loadOdinConfig(path).pipe(
-        Effect.tapError(() =>
-          Effect.sync(() => {
-            shared = undefined;
-          }),
-        ),
-      ),
-    );
-    return yield* shared;
-  });
+  // Built now, not on the first load: making it there can yield between the
+  // check and the publication, and two loads would each make their own.
+  // A failure has already expired when it is stored, whatever the clock says.
+  return Effect.runSync(
+    Effect.cachedWithTTL(loadOdinConfig(path), (exit) =>
+      Exit.isSuccess(exit) ? Duration.infinity : Duration.negativeInfinity,
+    ),
+  );
 }
 
 function isMissingFile(cause: unknown): boolean {

@@ -42,6 +42,7 @@ odin.config.json
 
 # Thread store database
 odin.db
+odin.db.lock
 odin.db-shm
 odin.db-wal
 odin.db.memory/

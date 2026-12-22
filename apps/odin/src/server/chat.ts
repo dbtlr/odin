@@ -4,6 +4,7 @@ import {
   StoreError,
   ThreadStore,
   answerApproval,
+  claimStore,
   runInProgress,
   configuredJudge,
   configuredCompaction,
@@ -42,7 +43,18 @@ import {
   resumeServerSentEventsResponse,
   toServerSentEventsResponse,
 } from '@tanstack/ai';
-import { Context, Data, Effect, Exit, Layer, Option, Schema, Scope, Stream } from 'effect';
+import {
+  Context,
+  Data,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Predicate,
+  Schema,
+  Scope,
+  Stream,
+} from 'effect';
 import { attachmentInputs, snapshotParts, userContent } from './chat-attachments.ts';
 import type { Checked } from './chat-attachments.ts';
 import { initializeSettings, readSettings, runtimeAgent } from './settings-store.ts';
@@ -189,10 +201,10 @@ function inForceOf(saved: SavedSettings): RunInForce {
 }
 
 /**
- * Opens the Thread store named by the configuration once, recovers the Runs a
- * stopped server process left `running`, and keeps the store open
- * (docs/thread-store.md, "Recovery at boot"). Requests wait for the recovery.
- * A failed open is tried again by the next request.
+ * Claims the Thread store named by the configuration for this process, opens
+ * it once, recovers the Runs a stopped server process left `running`, and
+ * keeps the store open (docs/thread-store.md, "Recovery at boot"). Requests
+ * wait for the recovery. A failed open is tried again by the next request.
  */
 export function threadStoreFor(
   config: OdinConfig,
@@ -208,13 +220,17 @@ export function threadStoreFor(
     },
     catch: (cause) =>
       new StoreError({
-        message: `Could not open the Thread store at ${file}. Check that its directory exists and is writable, or set store.file in the Odin config. ${String(cause)}`,
+        message: Predicate.isTagged(cause, 'StoreInUse')
+          ? `Another Odin server is using the Thread store at ${file}. Stop that server and try again, or set a different store.file in this server's Odin config.`
+          : `Could not open the Thread store at ${file}. Check that its directory exists and is writable, or set store.file in the Odin config. ${String(cause)}`,
       }),
   });
 }
 
 function openAndRecover(config: OdinConfig, file: string) {
   return Effect.gen(function* () {
+    // Before the store opens, because opening it already migrates it.
+    yield* claimStore(file);
     const scope = yield* Scope.fork(serverScope);
     return yield* Effect.gen(function* () {
       const storeContext = yield* Layer.buildWithScope(threadStoreLayer({ file }), scope);

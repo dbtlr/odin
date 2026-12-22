@@ -4,7 +4,7 @@ Environment variables configure the built server’s listener and expected origi
 
 ## Serving the built app
 
-After building, run `pnpm --filter @odin/odin start` from the repository root. This runs one Node process in `apps/odin`. It serves the built client and TanStack Start handler through `srvx`. It opens the Thread store at startup for [recovery](thread-store.md#recovery-at-boot), even when no browser connects. Run only one process per store, including development and preview servers.
+After building, run `pnpm --filter @odin/odin start` from the repository root. This runs one Node process in `apps/odin`. It serves the built client and TanStack Start handler through `srvx`. It opens the Thread store at startup for [recovery](thread-store.md#recovery-at-boot), even when no browser connects. Run only one process per store, including development and preview servers. A second one is refused until the first stops ([The server's claim](thread-store.md#the-servers-claim)).
 
 The built server reads these environment variables at startup. They are independent of the Agent configuration file.
 
@@ -74,7 +74,7 @@ The file defines one Agent, under `agent`. A later change that hosts several Age
 | `connections`        | array           | Optional. The external MCP servers Odin can reach, as [Connections](#connections).                             |
 | `agent.connections`  | array of text   | Optional. The names of the [Connections](#connections) the Agent may use. With none, it uses none.             |
 
-A relative `store.file` resolves against the server's working directory, like `ODIN_CONFIG`. The server creates the file when it does not exist. SQLite also keeps `-wal` and `-shm` files beside it. Git ignores `odin.db` and those files. See [thread-store.md](thread-store.md) for what the store holds.
+A relative `store.file` resolves against the server's working directory, like `ODIN_CONFIG`. The server creates the file when it does not exist. SQLite also keeps `-wal` and `-shm` files beside it, and the server keeps an empty `.lock` file there for [its claim](thread-store.md#the-servers-claim). Git ignores `odin.db` and those files. See [thread-store.md](thread-store.md) for what the store holds.
 
 ## Setup and later edits
 

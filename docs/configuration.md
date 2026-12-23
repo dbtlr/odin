@@ -466,7 +466,7 @@ The Thread store records every decided call with its arguments and its result ([
 
 ### Limit a machine to the Caller paths
 
-A Caller needs exactly three paths: `/mcp`, `/mcp/pair` and `/mcp/pair/key`. Have the [proxy](#phone-access) refuse every other path from a machine that is not one of your own devices. Name the three paths exactly. A prefix such as `/mcp/*` also passes encoded paths that the proxy and the server can read differently.
+A Caller needs exactly three paths: `/mcp`, `/mcp/pair` and `/mcp/pair/key`. Have the [proxy](#phone-access) refuse every other path from a machine that is not one of your own devices. Compare them with the address exactly as it was sent. A prefix such as `/mcp/*`, or a matcher that decodes the path first, as Caddy’s `path` does, also passes encoded paths that the proxy and the server can read differently.
 
 For example, this Caddy site gives the whole of Odin to one device and only the Caller paths to everyone else who can reach it:
 
@@ -474,7 +474,7 @@ For example, this Caddy site gives the whole of Odin to one device and only the 
 odin.example {
 	@callers {
 		not remote_ip 100.64.0.10
-		not path /mcp /mcp/pair /mcp/pair/key
+		not vars {http.request.uri} /mcp /mcp/pair /mcp/pair/key
 	}
 	respond @callers 403
 	reverse_proxy 127.0.0.1:3000

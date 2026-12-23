@@ -4,7 +4,7 @@ import { servableTools } from '@odin/core';
 import { afterEach, beforeAll, expect, test, vi } from 'vite-plus/test';
 import type { CallerView, CallersView, PairingRequest } from '../src/callers-api.ts';
 import { clock } from '../src/components/chat/status.tsx';
-import { toolGroups } from '../src/components/settings/callers/words.ts';
+import { momentWords, toolGroups } from '../src/components/settings/callers/words.ts';
 import { openChat } from './chat-fixture.tsx';
 import { setupPopups } from './popup-fixture.ts';
 import { sampleSettings } from './settings-fixture.ts';
@@ -277,7 +277,9 @@ test('a change of tools is a draft until saved, and the index says so', async ()
   const { user } = await openChat({ url: callerPage });
   expect(await heading(name)).toBeTruthy();
   expect(
-    screen.getByText(`Paired 12 Dec at 09:40. Last called today at ${clock(requestedAt)}.`),
+    screen.getByText(
+      `Paired ${momentWords(caller().pairedAt)}. Last called today at ${clock(requestedAt)}.`,
+    ),
   ).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
   await user.click(await box(/^Read a Thread/));
@@ -425,4 +427,24 @@ test('Review on home never calls a new request expired while the Callers load', 
   expect(screen.queryByRole('alert')).toBeNull();
   loading = false;
   expect(await screen.findByText('K7QM-4XTD')).toBeTruthy();
+});
+
+test('a Caller that changes after the owner ticked its tools is approved only once they check again', async () => {
+  const server: Server = { view: view({ waiting: [request()], callers: [caller()] }) };
+  const posted = serve(server);
+  const { user } = await openChat({ url: approval });
+  await user.click(await box(/^Read the briefs/));
+  // Another browser revokes the Caller, which the page shows on its next poll.
+  server.view = view({
+    waiting: [request()],
+    callers: [caller({ status: 'revoked', revokedAt: requestedAt, revision: 2 })],
+  });
+  window.dispatchEvent(new Event('focus'));
+  expect(await button('Approve')).toBeTruthy();
+  await user.click(await box(/^Search Threads/));
+  await user.click(await button('Approve'));
+  expect((await screen.findByRole('alert')).textContent).toContain('changed after you chose');
+  expect(posted).toEqual([]);
+  await user.click(await button('Approve'));
+  expect(posted).toMatchObject([{ replaces: 2, tools: ['read_thread', 'read_brief'] }]);
 });

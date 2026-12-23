@@ -38,8 +38,8 @@ interface ApprovalDraft {
   readonly name: string;
   /** The tools ticked, or undefined until the owner changes a tick. */
   readonly tools?: ReadonlyArray<string>;
-  /** The revision of the Caller with this name that the ticks started from, or null for none. */
-  readonly revision: number | null;
+  /** Each Caller's revision, by name, when the owner first changed a tick. */
+  readonly seen?: ReadonlyMap<string, number>;
 }
 
 /** The owner's edit of a Caller's tools, from the revision it was made at. */
@@ -143,12 +143,10 @@ export function useCallers({
     }
   }
 
-  const callerNamed = (name: string) => view?.callers.find((caller) => caller.name === name);
-
   function approvalForm(request: PairingRequest): ApprovalForm {
     const draft = approvals.get(request.id);
     const name = draft?.name ?? request.name;
-    const replaces = callerNamed(name);
+    const replaces = view?.callers.find((caller) => caller.name === name);
     return {
       name,
       replaces,
@@ -163,14 +161,10 @@ export function useCallers({
     change: Partial<Pick<ApprovalDraft, 'name' | 'tools'>>,
   ) {
     setApprovals((old) => {
-      const before = old.get(request.id);
-      const draft = { name: request.name, ...before, ...change };
-      // Another tick keeps the revision the first one was made at.
-      const revision =
-        before?.tools && change.name === undefined
-          ? before.revision
-          : (callerNamed(draft.name)?.revision ?? null);
-      return new Map(old).set(request.id, { ...draft, revision });
+      const draft: ApprovalDraft = { name: request.name, ...old.get(request.id), ...change };
+      const seen =
+        draft.seen ?? new Map(view?.callers.map((caller) => [caller.name, caller.revision]));
+      return new Map(old).set(request.id, draft.tools ? { ...draft, seen } : draft);
     });
     setSaves((old) => without(old, request.id));
   }
@@ -179,11 +173,13 @@ export function useCallers({
   async function approve(request: PairingRequest): Promise<string | undefined> {
     const { name, tools, replaces } = approvalForm(request);
     const { id } = request;
-    const revision = replaces?.revision ?? null;
     const draft = approvals.get(id);
     // Ticks made before the Caller changed could give back a tool taken away since.
-    if (draft?.tools && draft.revision !== revision) {
-      setApprovals((old) => new Map(old).set(id, { ...draft, revision }));
+    if (draft?.seen && draft.seen.get(name) !== replaces?.revision) {
+      const seen = replaces
+        ? new Map(draft.seen).set(name, replaces.revision)
+        : without(draft.seen, name);
+      setApprovals((old) => new Map(old).set(id, { ...draft, seen }));
       setSave(id, {
         kind: 'refused',
         error: `${name} changed after you chose these tools. Check the ticks, then approve again.`,
@@ -195,7 +191,7 @@ export function useCallers({
       id,
       name,
       tools,
-      replaces: revision,
+      replaces: replaces?.revision ?? null,
     });
     if (!made) {
       return undefined;

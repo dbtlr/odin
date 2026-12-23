@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
+import type { UserEvent } from '@testing-library/user-event';
 import { servableTools } from '@odin/core';
 import { afterEach, beforeAll, expect, test, vi } from 'vite-plus/test';
 import type { CallerView, CallersView, PairingRequest } from '../src/callers-api.ts';
@@ -429,22 +430,33 @@ test('Review on home never calls a new request expired while the Callers load', 
   expect(await screen.findByText('K7QM-4XTD')).toBeTruthy();
 });
 
-test('a Caller that changes after the owner ticked its tools is approved only once they check again', async () => {
-  const server: Server = { view: view({ waiting: [request()], callers: [caller()] }) };
-  const posted = serve(server);
-  const { user } = await openChat({ url: approval });
-  await user.click(await box(/^Read the briefs/));
-  // Another browser revokes the Caller, which the page shows on its next poll.
-  server.view = view({
-    waiting: [request()],
-    callers: [caller({ status: 'revoked', revokedAt: requestedAt, revision: 2 })],
-  });
-  window.dispatchEvent(new Event('focus'));
-  expect(await button('Approve')).toBeTruthy();
-  await user.click(await box(/^Search Threads/));
-  await user.click(await button('Approve'));
-  expect((await screen.findByRole('alert')).textContent).toContain('changed after you chose');
-  expect(posted).toEqual([]);
-  await user.click(await button('Approve'));
-  expect(posted).toMatchObject([{ replaces: 2, tools: ['read_thread', 'read_brief'] }]);
-});
+test.each([
+  ['another tick', (user: UserEvent) => box(/^Search Threads/).then((each) => user.click(each))],
+  [
+    'a rename and back',
+    async (user: UserEvent) =>
+      user.type(await screen.findByRole('textbox', { name: 'Name' }), '!{Backspace}'),
+  ],
+])(
+  'a Caller that changed since the owner ticked its tools needs a second Approve, even after %s',
+  async (_what, edit) => {
+    const server: Server = { view: view({ waiting: [request()], callers: [caller()] }) };
+    const posted = serve(server);
+    const { user } = await openChat({ url: approval });
+    await user.click(await box(/^Read the briefs/));
+    // Another browser revokes the Caller, which the page shows on its next poll.
+    server.view = view({
+      waiting: [request()],
+      callers: [caller({ status: 'revoked', revokedAt: requestedAt, revision: 2 })],
+    });
+    window.dispatchEvent(new Event('focus'));
+    expect(await button('Approve')).toBeTruthy();
+    await edit(user);
+    const chosen = ticked();
+    await user.click(await button('Approve'));
+    expect((await screen.findByRole('alert')).textContent).toContain('changed after you chose');
+    expect(posted).toEqual([]);
+    await user.click(await button('Approve'));
+    expect(posted).toMatchObject([{ replaces: 2, tools: chosen }]);
+  },
+);

@@ -54,7 +54,7 @@ _Avoid_: Truncation, pruning, summarization
 ### Permission
 
 **Principal**:
-Who is behind an Input, a Schedule firing, or an action on a Run. The owner answers an Approval even when the Run’s Principal is a Schedule.
+Who is behind an Input, a Schedule firing, an action on a Run, or a Caller’s call to one of Odin’s tools. The owner answers an Approval even when the Run’s Principal is a Schedule.
 _Avoid_: User, actor, identity
 
 **Tool class**:

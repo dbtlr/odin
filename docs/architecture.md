@@ -16,6 +16,8 @@ An Approval covers one call. It does not transfer the owner’s authority to the
 
 Only the scheduler can use a Schedule’s advance approval, once per firing for the exact action and version approved. The Agent cannot borrow it.
 
+A Caller’s key says which Caller is calling. It limits that Caller to the tools the owner granted, and the Policy still decides each direct call. The key protects nothing else: Odin has no sign-in, so whoever reaches the owner’s routes acts as the owner. Only the proxy in front of Odin can keep a Caller’s machine away from those routes.
+
 Checks: [Policy changes](../packages/core/tests/policy-loop.test.ts), [waiting Runs](../packages/core/tests/waiting-run.test.ts), [scheduled calls](../packages/core/tests/scheduler-approval.test.ts).
 
 ## What survives

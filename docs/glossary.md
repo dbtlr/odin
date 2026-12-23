@@ -104,11 +104,11 @@ The one-time exchange, approved by the owner, that gives a Caller its name, its 
 _Avoid_: Registration, login, enrollment
 
 **Direct call**:
-A Caller’s call to one of the Odin tools it was granted. It belongs to no Thread and no Run, so nothing in it can wait for the owner.
+A Caller’s call to one of the Odin tools it was granted that only read. It belongs to no Thread and no Run, so nothing in it can wait for the owner.
 _Avoid_: Request, MCP call
 
 **Request**:
-Work that a Caller asks of the Agent. It is an Input under that Caller’s Principal, in a Thread the owner can see, and the Caller can collect its reply. A Request can continue an earlier one of the same Caller.
+Work that a Caller asks of the Agent. It arrives as an Input under that Caller’s Principal, in a Thread the owner can see, and the Caller can collect its reply. A Request can continue an earlier one of the same Caller.
 _Avoid_: Ask, ticket, message
 
 ### Planned terms

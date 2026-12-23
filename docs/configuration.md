@@ -401,7 +401,7 @@ One Caller is one project on one machine, such as `mimir on asgard`. Pair it onc
    }
    ```
 
-2. In Odin's Settings, open the Callers section and find the request that shows the same code. Correct the name if you need to, tick the tools this Caller may use, and approve it. No tool starts ticked for a new Caller, and you must tick at least one. If you did not start a request, decline it. Odin sends no notification for a request, because the session that shows the code is already in front of you.
+2. In Odin's Settings, open the Callers section and find the request that shows the same code. Correct the name if you need to, choose whether this Caller may send [Requests](#requests), tick the tools it may use, and approve it. Nothing starts ticked for a new Caller, and you must tick Requests or at least one tool. If you did not start a request, decline it. Odin sends no notification for a request, because the session that shows the code is already in front of you.
 3. In the project, collect the key with the secret from step 1. Ask again every few seconds while the answer is 202:
 
    ```sh
@@ -434,7 +434,7 @@ One Caller is one project on one machine, such as `mimir on asgard`. Pair it onc
 
 **Pairing again under a name that exists** gives the same Caller a new key. The old key stops working when you approve. The Caller keeps its Policy rules and its record of calls. The approval page says that it replaces a Caller's key and starts from the tools that Caller has.
 
-Requests and uncollected keys are kept in memory, so a restart of the server drops them. At most 10 requests can wait at once.
+Pairing requests and uncollected keys are kept in memory, so a restart of the server drops them. At most 10 pairing requests can wait at once.
 
 | Request              | Body                 | Answer                                                                                                                                                                                                                     |
 | -------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -447,7 +447,7 @@ A 202 has a `status` sentence, and each refusal has an `error` sentence that say
 
 The Callers section in Settings lists every Caller you have paired. A change to its tools and a revocation both apply from its next direct call. A call that already started finishes.
 
-- **Tools.** A Caller has at least one tool. To take them all away, revoke its key.
+- **Requests and tools.** A Caller may send Requests, has at least one tool, or both. To take everything away, revoke its key.
 - **Revoke.** The key stops working. The Caller's name, tools, Policy rules and record of calls stay, and pairing again under its name brings it back.
 
 A tool that you remove from the `mcp` section is served to no Caller. A Caller that was granted the tool gets it back if you list it again.
@@ -473,7 +473,7 @@ A Request asks the Agent to do some work and send back a reply. A Caller with th
 | Tool           | Input                                                                                                    | Result                                                |
 | -------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
 | `send_request` | `text`, up to 32,000 characters, and optionally `continues`, the id of an earlier Request of this Caller | The new Request's id and its state                    |
-| `read_reply`   | `request`, an id, and optionally `waitSeconds`, a whole number from 0 to 45 (45 when left out)           | The Request's state, with the reply once there is one |
+| `read_reply`   | Optionally `request`, an id, and `waitSeconds`, a whole number from 0 to 45 (45 when left out)           | The Request's state, with the reply once there is one |
 
 `send_request` answers as soon as the work is recorded and does not wait for the reply. A Request opens a new Thread, or goes on in the Thread of the one it `continues`. `read_reply` with no `request` lists the Caller's ten newest Requests, each with its id, the start of its text and its state, for a session that lost an id.
 
@@ -481,7 +481,7 @@ Each result is JSON text with the `request`, its `state` and a `note` that says 
 
 **What the Agent may do.** The [Policy](#the-policy) decides every tool call the Agent makes for a Request, with the Caller as the Principal. With the default rows a read runs and everything else asks you. A rule for the Caller, or for `caller`, loosens or tightens that. Unlike a direct call, a Request's Run can wait for the Judge and for you. The Policy does not decide `send_request` or `read_reply` themselves: the grant does.
 
-**Limits.** A Caller can have three unfinished Requests. The refusal of a fourth names the three. A Request cannot join a Thread that is working or waiting for you.
+**Limits.** A Caller can have three unfinished Requests. A refusal names the ones that are unfinished. Run again is yours and does not count against the limit. A Request cannot join a Thread that is working or waiting for you.
 
 **Taking it away.** Revoking a Caller's key, or its `send_request` grant, stops new Requests and collecting replies. Work that already started goes on, and you can stop it in its Thread.
 

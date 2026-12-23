@@ -216,6 +216,12 @@ export const OdinConfig = Schema.Struct({
    * (docs/configuration.md, "Connections").
    */
   connections: Schema.optionalKey(Schema.Json),
+  /**
+   * The tools Odin serves to MCP clients, read by `servedTools`. A section the
+   * server cannot read warns and never fails the file (docs/configuration.md,
+   * "Odin's MCP server").
+   */
+  mcp: Schema.optionalKey(Schema.Json),
 });
 export type OdinConfig = typeof OdinConfig.Type;
 

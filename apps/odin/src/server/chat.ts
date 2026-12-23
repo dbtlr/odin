@@ -62,6 +62,8 @@ import { initializeSettings, readSettings, runtimeAgent } from './settings-store
 import type { SavedSettings } from './settings-store.ts';
 import { loadConfig } from './config.ts';
 import { notifyApprovals, ntfyChannel } from './notifications.ts';
+import { openMcpServer } from './mcp-server.ts';
+import type { McpServer } from './mcp-server.ts';
 import { openMemory } from './memory.ts';
 import { odinTools } from './odin-tools.ts';
 import { scheduleCatalog, serverScheduler, waitingExecutions } from './schedules.ts';
@@ -73,6 +75,8 @@ const serverScope = Scope.makeUnsafe();
 let memory: MemoryProvider<never> | undefined;
 // The scheduler, once the store is open.
 let scheduling: ServerScheduler | undefined;
+// Odin's MCP server, once the store is open, when the file names a tool it can serve.
+let mcpServer: McpServer | undefined;
 let openedStore: Promise<Context.Context<ThreadStore>> | undefined;
 
 // The Runs this server process started. Recovery at boot never settles them,
@@ -265,6 +269,13 @@ function openAndRecover(config: OdinConfig, file: string) {
       const saved = yield* readSettings(store);
       const agent = runtimeAgent(config, saved);
       memory = yield* openMemory(config, file, store, saved.id).pipe(Scope.provide(scope));
+      mcpServer = openMcpServer({
+        config,
+        store,
+        agentName: saved.id,
+        memory,
+        connections: connectionsFor(config),
+      });
       const continued = yield* recoverRuns({
         agent,
         inForce: inForceOf(saved),
@@ -911,6 +922,24 @@ export function respondToApproval(request: Request): Effect.Effect<Response> {
  */
 function followRun(request: Request): Response {
   return resumeServerSentEventsResponse({ adapter: memoryStream(request) });
+}
+
+/**
+ * Answers a request of an MCP client (docs/configuration.md, "Odin's MCP
+ * server"), or 404 when Odin serves no tools. With no section it does not need
+ * the store, so a store that cannot open changes nothing.
+ */
+export function respondToMcp(request: Request): Effect.Effect<Response> {
+  return Effect.gen(function* () {
+    const config = yield* loadConfig;
+    if (config.mcp !== undefined) {
+      yield* threadStoreFor(config);
+    }
+    const answer = mcpServer;
+    return answer === undefined
+      ? Response.json({ error: 'Odin serves no tools to MCP clients.' }, { status: 404 })
+      : yield* Effect.promise(() => answer(request));
+  }).pipe(Effect.catch((error) => serverError(error.message)));
 }
 
 function serverError(message: string): Effect.Effect<Response> {

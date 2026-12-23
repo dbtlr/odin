@@ -1,0 +1,155 @@
+/* The Callers section: apps/odin/DESIGN.md, "Callers". Tokens come from chat.css. */
+.callers-page h1:focus {
+  outline: none;
+}
+.callers-page h1 {
+  overflow-wrap: anywhere;
+}
+.chat .callers-page section {
+  padding-top: 0;
+}
+.chat .callers-page h2 {
+  padding: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-ink);
+}
+.callers-back {
+  margin-bottom: 20px;
+}
+.caller-times {
+  font-variant-numeric: tabular-nums;
+}
+
+/* The list: waiting requests as slips, then the Callers as rows. */
+.pairing-slip {
+  margin-top: 18px;
+}
+.section-line + .pairing-slip {
+  margin-top: 26px;
+}
+.chat .callers-page section.pairing-slip {
+  padding: 22px 24px;
+}
+.pairing-slip code {
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--color-raised);
+  color: var(--color-ink);
+  font: var(--text-sm) / 1.5 var(--font-mono);
+}
+.pairing-slip .kept {
+  white-space: nowrap;
+}
+.caller-group {
+  margin-top: 34px;
+}
+.chat .caller-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 0;
+}
+.caller-row > span {
+  flex: 1;
+  min-width: 0;
+}
+.caller-name,
+.caller-row small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.caller-name {
+  font-weight: 500;
+}
+.caller-row small {
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.caller-row > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--color-ink-muted);
+}
+.callers-how {
+  margin-top: 26px;
+}
+
+/* The approval page leads with the code the owner matches. */
+.pairing-lead {
+  margin-top: 6px;
+}
+.pairing-code {
+  margin-top: 16px;
+  font: 600 var(--text-code) / 1.3 var(--font-mono);
+  letter-spacing: 0.04em;
+}
+.pairing-code + .section-line {
+  margin-top: 8px;
+}
+.pairing-again {
+  margin-top: 14px;
+}
+.pairing-again strong {
+  font-weight: 600;
+}
+.caller-fields {
+  gap: 26px;
+}
+.callers-page > .caller-fields ~ .note {
+  margin-top: 18px;
+}
+
+/* The tools, in groups of checkbox rows (schedules.css). */
+.caller-tools {
+  max-width: 408px;
+}
+.caller-tools-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+}
+.caller-tools-head .text-action {
+  margin-right: -12px;
+  font-size: var(--text-sm);
+}
+.caller-tools section + section {
+  margin-top: 18px;
+}
+.caller-tools h3 {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-ink-muted);
+}
+.caller-tools [data-slot='field-description'] {
+  text-wrap: pretty;
+}
+.caller-key {
+  margin-top: 36px;
+}
+.caller-key .hint-line {
+  margin-top: 4px;
+}
+.chat .revoke-key {
+  margin-top: 12px;
+}
+@media (width < 1024px) {
+  .callers-back {
+    margin-bottom: 0;
+  }
+  .chat .callers-page section.pairing-slip {
+    padding: 18px;
+  }
+  .caller-name {
+    font-size: var(--text-lg);
+  }
+  .pairing-code {
+    margin-top: 14px;
+    font-size: var(--text-code-phone);
+  }
+}

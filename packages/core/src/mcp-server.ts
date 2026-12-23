@@ -24,7 +24,7 @@ import type { OdinTool } from './tools.ts';
  * needs no Thread or Run. A new tool is served only once it is added here and
  * to docs/configuration.md, which says what each one returns.
  */
-const servable: ReadonlySet<string> = new Set([
+export const servableTools: ReadonlySet<string> = new Set([
   'search_history',
   'list_threads',
   'read_thread',
@@ -41,7 +41,7 @@ const servable: ReadonlySet<string> = new Set([
 // A Connection can list a tool whose full name is one of these, such as the
 // tool `recall` of a Connection named `hindsight`.
 const canServe = (tool: OdinTool) =>
-  servable.has(tool.name) && tool.toolClass === 'read' && tool.connection === undefined;
+  servableTools.has(tool.name) && tool.toolClass === 'read' && tool.connection === undefined;
 
 /** The tools Callers can be granted, and what to warn of in the section that names them. */
 export interface ServedTools {

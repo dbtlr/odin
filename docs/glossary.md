@@ -28,7 +28,7 @@ The state of a Thread that has left the owner’s active list but remains availa
 _Avoid_: Archived, closed, done, resolved
 
 **Input**:
-What starts a Run, such as a chat message or a Schedule firing that starts an execution. Answering an Approval continues an existing Run.
+What starts a Run, such as a chat message, a Caller’s Request, or a Schedule firing that starts an execution. Answering an Approval continues an existing Run.
 _Avoid_: Message, event, prompt
 
 **Attachment**:
@@ -105,7 +105,11 @@ _Avoid_: Registration, login, enrollment
 
 **Direct call**:
 A Caller’s call to one of the Odin tools it was granted. It belongs to no Thread and no Run, so nothing in it can wait for the owner.
-_Avoid_: Request (a planned term), MCP call
+_Avoid_: Request, MCP call
+
+**Request**:
+Work that a Caller asks of the Agent. It is an Input under that Caller’s Principal, in a Thread the owner can see, and the Caller can collect its reply. A Request can continue an earlier one of the same Caller.
+_Avoid_: Ask, ticket, message
 
 ### Planned terms
 
@@ -120,10 +124,6 @@ _Avoid_: Engine, runtime, backend
 **Handspike Agent**:
 The per-machine daemon of the separate Handspike system. Write the name in full to distinguish it from an Agent hosted by Odin.
 _Avoid_: Agent (unqualified), node agent
-
-**Request**:
-Work that a Caller asks of Odin, which becomes an Input under that Caller’s Principal. A direct call to one of Odin’s tools is not a Request.
-_Avoid_: Ask, ticket, message
 
 **Trigger**:
 A subscription that turns external events into Inputs.

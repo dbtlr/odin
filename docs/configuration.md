@@ -134,7 +134,7 @@ The optional top-level `policy` object holds a `rules` list. The Policy page edi
 | `workspace` | Optional. The name of a Workspace. The rule can only [tighten the outcome](#workspace-rules) for matching calls everywhere.                                                                                              |
 | `outcome`   | Required. `allow`, `review`, `ask` or `deny`.                                                                                                                                                                            |
 
-The owner in chat is the Principal `owner`. A Schedule's execution is the Principal `schedule`, named by the Schedule's stable id, which never changes when the Schedule is renamed or moved: `{ "schedule": "disk-check" }` matches that Schedule alone. A direct call to [Odin's MCP server](#odins-mcp-server) has the Principal `caller`, named by the name the owner approved at [pairing](#pair-a-caller). A rule can name a Caller before it pairs. Triggers do not exist yet; rules can name them ahead of time.
+The owner in chat is the Principal `owner`. A Schedule's execution is the Principal `schedule`, named by the Schedule's stable id, which never changes when the Schedule is renamed or moved: `{ "schedule": "disk-check" }` matches that Schedule alone. A direct call to [Odin's MCP server](#odins-mcp-server) and the Run of a [Request](#requests) have the Principal `caller`, named by the name the owner approved at [pairing](#pair-a-caller). A rule can name a Caller before it pairs. Triggers do not exist yet; rules can name them ahead of time.
 
 ### Which rule decides
 
@@ -362,7 +362,7 @@ Odin can serve some of its own tools to [Callers](glossary.md#reach): projects o
 }
 ```
 
-The list is the most any Caller can be granted. Each Caller gets only the tools you tick for it when you approve its pairing.
+The list is the most any Caller can be granted. Each Caller gets only the tools you tick for it when you approve its pairing. Add `send_request` to the list to let Callers send [Requests](#requests).
 
 **A Caller's key does not protect the rest of Odin.** The key tells Odin which Caller is calling. The chat app and its API have no sign-in, so a machine that can reach all of Odin's origin can read every Thread, change the Policy and approve its own pairing. To make the key a boundary for a machine, let that machine reach only the paths a Caller needs, as [Limit a machine to the Caller paths](#limit-a-machine-to-the-caller-paths) describes.
 
@@ -370,7 +370,7 @@ The list is the most any Caller can be granted. Each Caller gets only the tools 
 | ------- | -------------------------------------------------------------------------------------------------- |
 | `tools` | Required. The names of the tools to serve, from the list below. A name given twice is served once. |
 
-Only Odin's own `read` tools can be served, and each reads the hosted Agent's data alone:
+Besides `send_request`, only Odin's own `read` tools can be served, and each reads the hosted Agent's data alone:
 
 | Tools                                                 | What they return                                                                                                                                                                                                                                                                                                                      |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -380,7 +380,7 @@ Only Odin's own `read` tools can be served, and each reads the hosted Agent's da
 | `search_memory`, `read_memory`, `read_memory_profile` | Shared memory, with the Markdown provider.                                                                                                                                                                                                                                                                                            |
 | `hindsight_recall`, `hindsight_reflect`               | Shared memory, with the Hindsight provider.                                                                                                                                                                                                                                                                                           |
 
-Each tool keeps the name, description, input and result it has for the Agent. A tool that changes something, a Connection's tool and `read_attachment`, which reads only the Thread that calls it, cannot be served.
+Each tool keeps the name, description, input and result it has for the Agent. Any other tool that changes something, a Connection's tool and `read_attachment`, which reads only the Thread that calls it, cannot be served.
 
 ### Pair a Caller
 
@@ -458,11 +458,32 @@ Every request to `/mcp` needs `Authorization: Bearer <key>` with the key of a pa
 
 A Caller lists only the tools that it was granted and that Odin serves. A call to any other name fails as an unknown tool, and Odin neither decides nor records it.
 
-The [Policy](#the-policy) decides each direct call when it arrives, under the table in force, so a saved rule applies to the next call. The Principal is the Caller by its name: rules for that name, for `caller` and for any Principal match it. With no matching rule, the default rows allow a `read`. A grant never overrides the Policy: a rule can still refuse a tool that you granted.
+The [Policy](#the-policy) decides each direct call when it arrives, under the table in force, so a saved rule applies to the next call. A [Request](#requests) is not a direct call. The Principal is the Caller by its name: rules for that name, for `caller` and for any Principal match it. With no matching rule, the default rows allow a `read`. A grant never overrides the Policy: a rule can still refuse a tool that you granted.
 
 Only `allow` runs the call. A direct call belongs to no Run, so nothing can wait for the Judge or for the owner's Approval: `review`, `ask` and `deny` all refuse it, and the Caller gets an error result that names the outcome. A tool the Policy refuses stays in the list the Caller sees.
 
 The Thread store records every decided call with its arguments and its result ([thread-store.md](thread-store.md#direct-calls)). The server's log gets a line for each, with the Caller, the tool, the outcome and the rule that gave it. The log never holds a key, a code, a secret, or a call's arguments or result.
+
+### Requests
+
+A Request asks the Agent to do some work and send back a reply. A Caller with the `send_request` grant can call two tools. The one grant covers both, and `read_reply` cannot be named in the `mcp` section.
+
+**What the grant opens up.** The Agent answers a Request with everything it can normally read: every Thread, shared memory, the briefs and its Connections. The tools you tick for a Caller limit its direct calls, not what the Agent may read for it. In Settings the grant has its own checkbox, which "Select all" leaves alone.
+
+| Tool           | Input                                                                                                    | Result                                                |
+| -------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| `send_request` | `text`, up to 32,000 characters, and optionally `continues`, the id of an earlier Request of this Caller | The new Request's id and its state                    |
+| `read_reply`   | `request`, an id, and optionally `waitSeconds`, a whole number from 0 to 45 (45 when left out)           | The Request's state, with the reply once there is one |
+
+`send_request` answers as soon as the work is recorded and does not wait for the reply. A Request opens a new Thread, or goes on in the Thread of the one it `continues`. `read_reply` with no `request` lists the Caller's ten newest Requests, each with its id, the start of its text and its state, for a session that lost an id.
+
+Each result is JSON text with the `request`, its `state` and a `note` that says what to do next. A state is `working`, `waiting-for-owner`, `replied`, `failed` or `stopped`, and `replied` adds the `reply` ([thread-store.md](thread-store.md#reading-a-reply)). Claude Code gives up on a tool call after 60 seconds by default, so a wait never lasts longer than 45. Call again for longer work.
+
+**What the Agent may do.** The [Policy](#the-policy) decides every tool call the Agent makes for a Request, with the Caller as the Principal. With the default rows a read runs and everything else asks you. A rule for the Caller, or for `caller`, loosens or tightens that. Unlike a direct call, a Request's Run can wait for the Judge and for you. The Policy does not decide `send_request` or `read_reply` themselves: the grant does.
+
+**Limits.** A Caller can have three unfinished Requests. The refusal of a fourth names the three. A Request cannot join a Thread that is working or waiting for you.
+
+**Taking it away.** Revoking a Caller's key, or its `send_request` grant, stops new Requests and collecting replies. Work that already started goes on, and you can stop it in its Thread.
 
 ### Limit a machine to the Caller paths
 

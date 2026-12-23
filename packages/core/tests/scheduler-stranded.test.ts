@@ -228,6 +228,7 @@ test('an execution that another scheduler of the process is driving is left alon
         yield* setTime('2027-01-04T07:30:00.000Z');
         const live = yield* Effect.forkChild(scheduler().tick('Odin'));
         yield* Deferred.await(begun);
+        expect(yield* scheduler().undriven).toEqual([]);
         yield* scheduler().tick('Odin');
         yield* Deferred.succeed(gate, 'done');
         yield* Fiber.join(live);

@@ -1,6 +1,8 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { Context, Effect } from 'effect';
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test';
+import type { CallerCommand } from '../src/callers/decide.ts';
+import { hashOf } from '../src/callers/pairing.ts';
 import { mcpHandler, servedTools } from '../src/mcp-server.ts';
 import { policyInForce, readPolicy } from '../src/policy.ts';
 import { StoreError, ThreadStore } from '../src/thread-store/store.ts';
@@ -14,7 +16,11 @@ import { scheduleTools } from '../src/schedules/tools.ts';
 import { recordPolicy } from './fixtures/test-tools.ts';
 
 // Odin's MCP server (docs/configuration.md, "Odin's MCP server"), called by a
-// real MCP client whose requests go straight to the handler.
+// real MCP client whose requests go straight to the handler with the key of a
+// paired Caller.
+
+const name = 'mimir on asgard';
+const key = 'odin_test-key';
 
 const withStore = tempStoreRunner();
 let logged: Array<string>;
@@ -56,45 +62,94 @@ const serverTools = (store: typeof ThreadStore.Service) => [
   }),
 ];
 
-/** Runs `use` with a client of a server that serves `names` over a store with one Thread. */
+const execute = (command: CallerCommand) =>
+  Effect.flatMap(ThreadStore, (store) => store.execute(command));
+
+/** What a test can do to the server while its client is connected. */
+interface Server {
+  readonly setRules: (
+    rules: ReadonlyArray<Record<string, string | Record<string, string>>>,
+  ) => Promise<void>;
+  readonly execute: (command: CallerCommand) => Promise<void>;
+  readonly store: typeof ThreadStore.Service;
+  /** Answers a bare request with `authorization` as its header. */
+  readonly list: (authorization?: string) => Promise<Response>;
+}
+
+/**
+ * Runs `use` with a client of a server that serves `names` over a store with
+ * one Thread. Its Caller is granted `granted`, every served tool by default.
+ */
 function withClient(
   names: ReadonlyArray<string>,
   rules: ReadonlyArray<Record<string, string | Record<string, string>>>,
-  use: (
-    client: Client,
-    setRules: (rules: ReadonlyArray<Record<string, string>>) => Promise<void>,
-  ) => Promise<void>,
+  use: (client: Client, server: Server) => Promise<void>,
+  {
+    granted,
+    storeFor = (store) => store,
+  }: {
+    readonly granted?: ReadonlyArray<string>;
+    /** The store the server answers from, where a test makes it fail. */
+    readonly storeFor?: (store: typeof ThreadStore.Service) => typeof ThreadStore.Service;
+  } = {},
 ) {
   return withStore(
     Effect.gen(function* () {
       const context = yield* Effect.context<ThreadStore>();
       const store = Context.get(context, ThreadStore);
+      const run = <A, E>(effect: Effect.Effect<A, E, ThreadStore>) =>
+        Effect.runPromise(Effect.asVoid(Effect.provideContext(effect, context)));
       yield* record(
         turn({ thread: 'boat', n: 1, said: 'Where is the red boat?', replied: 'In the shed.' }),
       );
       yield* recordPolicy(policyInForce(readPolicy({ rules: [...rules] })));
       const { tools } = servedTools({ mcp: { tools: [...names] } }, serverTools(store));
-      const handle = mcpHandler({ tools, store, version: '1.2.3' });
+      const served = tools.map((tool) => tool.name);
+      yield* execute({
+        _tag: 'PairCaller',
+        name,
+        keyHash: hashOf(key),
+        tools: granted ?? served,
+        replaces: false,
+        served,
+      });
+      const handle = mcpHandler({ tools, store: storeFor(store), version: '1.2.3' });
       const client = new Client({ name: 'test-client', version: '0.0.0' });
+      const url = 'http://odin.test/mcp';
       yield* Effect.promise(async () => {
         await client.connect(
-          new StreamableHTTPClientTransport(new URL('http://odin.test/mcp'), {
-            fetch: (url, init) => handle(new Request(url, init)),
+          new StreamableHTTPClientTransport(new URL(url), {
+            fetch: (input, init) => Effect.runPromise(handle(new Request(input, init))),
+            requestInit: { headers: { authorization: `Bearer ${key}` } },
           }),
         );
-        await use(client, (next) =>
-          Effect.runPromise(
-            Effect.provideContext(
-              recordPolicy(policyInForce(readPolicy({ rules: [...next] }))),
-              context,
-            ).pipe(Effect.asVoid, Effect.orDie),
-          ),
-        );
+        await use(client, {
+          store,
+          setRules: (next) => run(recordPolicy(policyInForce(readPolicy({ rules: [...next] })))),
+          execute: (command) => run(execute(command)),
+          list: (authorization) =>
+            Effect.runPromise(
+              handle(
+                new Request(url, {
+                  method: 'POST',
+                  headers: {
+                    'content-type': 'application/json',
+                    accept: 'application/json, text/event-stream',
+                    ...(authorization !== undefined && { authorization }),
+                  },
+                  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+                }),
+              ),
+            ),
+        });
         await client.close();
       });
     }),
   );
 }
+
+/** The Caller's direct calls as the store holds them, newest first. */
+const callsOf = ({ store }: Server) => Effect.runPromise(store.directCalls(name));
 
 const search = (client: Client) =>
   client.callTool({ name: 'search_history', arguments: { query: 'red boat' } });
@@ -117,7 +172,7 @@ test('a client lists the named tools as the Agent sees them, and calls one', asy
 });
 
 const cannotServe = (name: string) =>
-  `The mcp section names the tool ${name}, which Odin cannot serve to MCP clients, so it is left out. docs/configuration.md lists the tools it can serve.`;
+  `The mcp section names the tool ${name}, which Odin cannot serve to Callers, so it is left out. docs/configuration.md lists the tools it can serve.`;
 
 test('a write, a Connection’s tool, a tool bound to a Thread and an unknown name are left out with a warning', async () => {
   const names = [
@@ -151,7 +206,7 @@ test.each([
   expect(tools).toEqual([]);
   expect(warnings).toHaveLength(1);
   expect(warnings[0]).toMatch(
-    /^The mcp section cannot be read, so Odin serves no tools to MCP clients until it is fixed:\n/,
+    /^The mcp section cannot be read, so Odin serves no tools to Callers until it is fixed:\n/,
   );
 });
 
@@ -187,7 +242,7 @@ test('a tool that takes no arguments is listed with an object input, and runs', 
 // ---- The Policy
 
 test('a rule that denies Callers takes effect on the next call, and the tool stays listed', async () => {
-  await withClient(['search_history'], [], async (client, setRules) => {
+  await withClient(['search_history'], [], async (client, { setRules }) => {
     expect((await search(client)).isError).not.toBe(true);
     await setRules([{ principal: 'caller', outcome: 'deny' }]);
     expect(await search(client)).toMatchObject({
@@ -195,7 +250,7 @@ test('a rule that denies Callers takes effect on the next call, and the tool sta
       content: [
         {
           type: 'text',
-          text: 'Odin did not run search_history: its Policy answers deny, and a call from an MCP client runs only on allow.',
+          text: 'Odin did not run search_history: its Policy answers deny, and a direct call runs only on allow.',
         },
       ],
     });
@@ -215,25 +270,25 @@ test.each(['review', 'ask', 'deny'])(
   },
 );
 
-test('a rule that names one Caller never matches a client', async () => {
-  const rules = [
-    { principal: 'caller', outcome: 'deny' },
-    { principal: { caller: 'ci' }, outcome: 'allow' },
-  ];
-  await withClient(['search_history'], rules, async (client) => {
+test('a rule that names the Caller decides its calls, and one that names another does not', async () => {
+  const denied = { principal: 'caller', outcome: 'deny' };
+  const rules = [denied, { principal: { caller: 'ci' }, outcome: 'allow' }];
+  await withClient(['search_history'], rules, async (client, { setRules }) => {
     expect((await search(client)).isError).toBe(true);
+    await setRules([denied, { principal: { caller: name }, outcome: 'allow' }]);
+    expect((await search(client)).isError).not.toBe(true);
   });
 });
 
-test('the log names the tool, the outcome and the rule of each call, and never its arguments', async () => {
-  await withClient(['search_history'], [], async (client, setRules) => {
+test('the log names the Caller, the tool, the outcome and the rule of each call, and never its arguments', async () => {
+  await withClient(['search_history'], [], async (client, { setRules }) => {
     await search(client);
     await setRules([{ principal: 'caller', outcome: 'ask' }]);
     await search(client);
   });
   expect(logged).toEqual([
-    'An MCP client called search_history: allow, by the default row any-read.',
-    'An MCP client called search_history: ask, by the Policy’s rule 1.',
+    'mimir on asgard called search_history: allow, by the default row any-read.',
+    'mimir on asgard called search_history: ask, by the Policy’s rule 1.',
   ]);
 });
 
@@ -255,36 +310,173 @@ test('arguments that do not fit and a tool’s own refusal come back as error re
   });
 });
 
-test('a store that cannot be read runs nothing, and only the server’s log says why', async () => {
-  await withStore(
-    Effect.gen(function* () {
-      const store = yield* ThreadStore;
-      const handle = mcpHandler({
-        tools: servedTools({ mcp: { tools: ['list_threads'] } }, serverTools(store)).tools,
-        store: {
-          policyTable: Effect.fail(new StoreError({ message: 'disk I/O error at odin.db' })),
-        },
-        version: '1.2.3',
-      });
-      const client = new Client({ name: 'test-client', version: '0.0.0' });
-      yield* Effect.promise(async () => {
-        await client.connect(
-          new StreamableHTTPClientTransport(new URL('http://odin.test/mcp'), {
-            fetch: (url, init) => handle(new Request(url, init)),
-          }),
-        );
-        expect(await client.callTool({ name: 'list_threads' })).toMatchObject({
+test.each(['DecideDirectCall', 'EndDirectCall'])(
+  'a store that cannot record %s answers an error, and only the log says why',
+  async (failing) => {
+    await withClient(
+      ['search_history'],
+      [],
+      async (client) => {
+        expect(await search(client)).toEqual({
           isError: true,
           content: [
             {
               type: 'text',
-              text: 'Odin could not run list_threads. The Odin server’s log says what went wrong.',
+              text: 'Odin could not run search_history. The Odin server’s log says what went wrong.',
             },
           ],
         });
-        await client.close();
+      },
+      {
+        storeFor: (store) =>
+          ThreadStore.of({
+            ...store,
+            execute: (command) =>
+              command._tag === failing
+                ? Effect.fail(new StoreError({ message: 'disk I/O error at odin.db' }))
+                : store.execute(command),
+          }),
+      },
+    );
+    expect(logged.at(-1)).toBe('Odin could not answer mimir on asgard’s call to search_history:');
+  },
+);
+
+// ---- The key and the grants
+
+test('a request without the key of a paired Caller gets 401, listing tools included', async () => {
+  await withClient(['search_history'], [], async (_client, server) => {
+    expect((await server.list(`Bearer ${key}`)).status).toBe(200);
+    for (const authorization of [
+      undefined,
+      'Bearer odin_other',
+      `Basic ${key}`,
+      key,
+      `Bearer ${hashOf(key)}`,
+    ]) {
+      const answer = await server.list(authorization);
+      expect(answer.status).toBe(401);
+      expect(answer.headers.get('www-authenticate')).toBe('Bearer');
+    }
+    await server.execute({ _tag: 'RevokeCallerKey', name });
+    expect((await server.list(`Bearer ${key}`)).status).toBe(401);
+  });
+});
+
+test('a Caller lists and calls only the served tools it was granted, from the next request', async () => {
+  const served = ['search_history', 'list_threads'];
+  await withClient(
+    served,
+    [],
+    async (client, server) => {
+      const names = async () => (await client.listTools()).tools.map((tool) => tool.name);
+      expect(await names()).toEqual(['list_threads']);
+      await expect(search(client)).rejects.toThrow('search_history');
+      expect(await callsOf(server)).toEqual([]);
+      const [caller] = await Effect.runPromise(server.store.callers);
+      await server.execute({
+        _tag: 'SetCallerTools',
+        name,
+        revision: caller?.revision ?? 0,
+        tools: ['search_history'],
+        served,
       });
-    }),
+      expect(await names()).toEqual(['search_history']);
+      expect((await search(client)).isError).not.toBe(true);
+    },
+    { granted: ['list_threads'] },
   );
-  expect(logged).toEqual(['Odin could not answer an MCP client’s call to list_threads:']);
+});
+
+test.each([
+  ['a revoked key', { _tag: 'RevokeCallerKey', name } as const],
+  [
+    'a tool taken away',
+    {
+      _tag: 'SetCallerTools',
+      name,
+      revision: 1,
+      tools: ['list_threads'],
+      served: ['search_history', 'list_threads'],
+    } as const,
+  ],
+])('%s that lands while a call is being decided stops it', async (_what, change) => {
+  await withClient(
+    ['search_history', 'list_threads'],
+    [],
+    async (client, server) => {
+      const result = await search(client);
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.content)).not.toContain('Where is the red boat?');
+      expect(await callsOf(server)).toEqual([]);
+    },
+    {
+      // The change commits after the request passed its checks.
+      storeFor: (store) =>
+        ThreadStore.of({
+          ...store,
+          policyTable: Effect.tap(store.policyTable, () => Effect.orDie(store.execute(change))),
+        }),
+    },
+  );
+});
+
+// ---- The record
+
+test('each decided call is recorded with its arguments, its decision and what the Caller was sent', async () => {
+  await withClient(['search_history', 'read_thread'], [], async (client, server) => {
+    const found = await search(client);
+    await client.callTool({ name: 'read_thread', arguments: { threadId: 'gone' } });
+    await server.setRules([{ principal: { caller: name }, outcome: 'ask' }]);
+    await search(client);
+    const [asked, failed, returned] = await callsOf(server);
+    expect(returned).toMatchObject({
+      tool: 'search_history',
+      arguments: '{"query":"red boat"}',
+      decision: 'allow',
+      rule: { source: 'default', row: 'any-read' },
+      outcome: 'returned',
+    });
+    expect(found.content).toEqual([{ type: 'text', text: returned?.content }]);
+    expect(failed).toMatchObject({
+      tool: 'read_thread',
+      outcome: 'failed',
+      content: 'No Thread has the id “gone”. List Threads shows the ids.',
+    });
+    expect(asked).toMatchObject({
+      decision: 'ask',
+      rule: { source: 'file', rule: 1 },
+      outcome: null,
+      content: null,
+    });
+    expect(asked?.tableId).not.toBe(returned?.tableId);
+  });
+});
+
+test('a Policy saved while a call is being decided decides it', async () => {
+  let saved = false;
+  await withClient(
+    ['search_history'],
+    [],
+    async (client, server) => {
+      expect((await search(client)).isError).toBe(true);
+      expect(await callsOf(server)).toMatchObject([{ decision: 'deny' }]);
+    },
+    {
+      storeFor: (store) =>
+        ThreadStore.of({
+          ...store,
+          policyTable: Effect.tap(store.policyTable, () => {
+            if (saved) {
+              return Effect.void;
+            }
+            saved = true;
+            return recordPolicy(policyInForce(readPolicy({ rules: [{ outcome: 'deny' }] }))).pipe(
+              Effect.provideService(ThreadStore, store),
+              Effect.orDie,
+            );
+          }),
+        }),
+    },
+  );
 });

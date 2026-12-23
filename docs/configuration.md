@@ -488,7 +488,7 @@ odin.example {
 The server reads the section when it opens the Thread store, and an edit takes effect at the next restart. A name that is not in the list above, or whose memory provider is not the one in use, logs a warning and is left out:
 
 ```text
-The mcp section names the tool rename_thread, which Odin cannot serve to MCP clients, so it is left out. docs/configuration.md lists the tools it can serve.
+The mcp section names the tool rename_thread, which Odin cannot serve to Callers, so it is left out. docs/configuration.md lists the tools it can serve.
 ```
 
 An `mcp` value that is not an object with a `tools` list of names, or that has another field, logs a warning and serves nothing. Neither fails the file. With no section, or no tool left to serve, `/mcp` and the pairing paths answer 404.

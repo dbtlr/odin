@@ -28,6 +28,7 @@ import type {
   Approval,
   ConnectionPool,
   ContinuedRun,
+  DrivenExecutions,
   Exchange,
   Judge,
   MemoryProvider,
@@ -83,14 +84,20 @@ const ownRunsKey = Symbol.for('@odin/odin/own-runs');
 // the same reason.
 const liveRunsKey = Symbol.for('@odin/odin/live-runs');
 const replyingKey = Symbol.for('@odin/odin/replying');
+// The Schedule executions this server process is driving. It survives a module
+// reload for the same reason: the reloaded scheduler would otherwise take one
+// that is still being driven for one that lost its driver, and run it twice.
+const drivingKey = Symbol.for('@odin/odin/driving');
 const processGlobal: typeof globalThis & {
   [replyingKey]?: Set<string>;
   [ownRunsKey]?: Set<string>;
   [liveRunsKey]?: Map<string, RunStop>;
+  [drivingKey]?: DrivenExecutions;
 } = globalThis;
 const replying = (processGlobal[replyingKey] ??= new Set<string>());
 const ownRuns = (processGlobal[ownRunsKey] ??= new Set<string>());
 const liveRuns = (processGlobal[liveRunsKey] ??= new Map<string, RunStop>());
+const driving: DrivenExecutions = (processGlobal[drivingKey] ??= new Map());
 
 // The Agent's Connections, started once per process and kept open across
 // Runs (docs/configuration.md, "Connections"). Kept on the process for the
@@ -294,6 +301,7 @@ function openAndRecover(config: OdinConfig, file: string) {
             }
           },
         },
+        driving,
       });
       for (const { run } of scheduled) {
         yield* scheduling.continueExecution(run.threadId);

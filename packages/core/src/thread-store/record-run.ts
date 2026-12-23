@@ -1469,10 +1469,12 @@ export function recordRun({
 
       /**
        * Takes one open tool call to its end, or to a wait for the owner's
-       * answer, when it ends nothing. A call to a tool the registry does not
-       * hold fails without a decision. A call that started before a restart
-       * was decided then: a read runs again, and any other call is cut off. A
-       * call that asked the owner goes on from the answer. Every other call is
+       * answer, when it ends nothing. A call that started, has no result and is
+       * no read is cut off, whether or not its tool is still available: after a
+       * restart recovery has already done so, and here the store could not
+       * record the result. A call to a tool the registry does not hold fails
+       * without a decision. A read that started was decided then, and runs
+       * again. A call that asked the owner goes on from the answer. Every other call is
        * decided by the Policy before anything else, and the decision commits
        * with what the loop does with it.
        */
@@ -1481,6 +1483,18 @@ export function recordRun({
         principal: Principal,
       ): Effect.Effect<Option.Option<ToolCallEnd>, StoreError | CommandRejected, ThreadStore> =>
         Effect.gen(function* () {
+          // Before the tool is looked up: a write that started may have taken
+          // effect, whether or not its tool is still available.
+          if (call.started && call.toolClass !== 'read') {
+            return Option.some(
+              yield* endWith([], {
+                toolCallId: call.id,
+                outcome: 'cut-off',
+                content: toolCallCutOff.unrecorded,
+                durationMs: null,
+              }),
+            );
+          }
           const fixed = fixedCall !== undefined && call.id === fixedCall.id;
           const tool = fixed ? fixedCall.tool : tools.get(call.name);
           if (tool === undefined) {
@@ -1495,18 +1509,11 @@ export function recordRun({
                 ? approvalAnswered.approved(approval.state)
                 : undefined;
             return Option.some(
-              call.toolClass === 'read'
-                ? yield* runAllowed(call, tool, principal, [], {
-                    start: false,
-                    recorded: call.ownerChoice,
-                    note,
-                  })
-                : yield* endWith([], {
-                    toolCallId: call.id,
-                    outcome: 'cut-off',
-                    content: toolCallCutOff.restart,
-                    durationMs: null,
-                  }),
+              yield* runAllowed(call, tool, principal, [], {
+                start: false,
+                recorded: call.ownerChoice,
+                note,
+              }),
             );
           }
           if (approval !== null) {

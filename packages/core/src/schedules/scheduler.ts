@@ -7,7 +7,7 @@ import type { Judge } from '../judge.ts';
 import type { MemoryProvider } from '../memory/markdown.ts';
 import { toolRegistry } from '../tools.ts';
 import type { OdinTool, ToolRegistry } from '../tools.ts';
-import { runInProgress } from '../thread-store/decider.ts';
+import { loopEnded, runInProgress } from '../thread-store/decider.ts';
 import type { Command, CommandRejected } from '../thread-store/decider.ts';
 import type { RunInForce, StoredEvent } from '../thread-store/events.ts';
 import { snapshotMessages } from '../thread-store/model-messages.ts';
@@ -60,17 +60,26 @@ export interface LiveRuns {
   readonly forget: (runId: string, stop: RunStop) => void;
 }
 
+/** The executions a scheduler is driving, by id. `again` asks the driver for another pass once it is done. */
+export type DrivenExecutions = Map<string, { again: boolean }>;
+
 export interface SchedulerOptions {
   /** The Judge of reviewed calls. With none, a reviewed call asks the owner. */
   readonly judge?: Judge;
   /** The model, when one is available. A fixed action reported directly needs none. */
-  readonly model: Effect.Effect<ScheduledModel | undefined>;
+  readonly model: Effect.Effect<ScheduledModel | undefined, StoreError>;
   /** The tools a Schedule can be granted or name as its fixed action, as listed now. */
   readonly tools: Effect.Effect<ReadonlyArray<OdinTool>>;
   /** Shared memory, for a Schedule the owner let read it. */
   readonly memory?: Pick<MemoryProvider<never>, 'recall' | 'tools'>;
   /** What is in force for a Run that starts now. */
-  readonly inForce: Effect.Effect<RunInForce>;
+  readonly inForce: Effect.Effect<RunInForce, StoreError>;
+  /**
+   * Where the scheduler keeps the executions it is driving. Every scheduler
+   * of one process shares it, so none takes an execution another is driving
+   * for one that lost its driver.
+   */
+  readonly driving?: DrivenExecutions;
   readonly newId?: () => string;
   /** How late a firing may start and still count as on time. A minute by default. */
   readonly onTimeMs?: number;
@@ -388,7 +397,7 @@ export function settle(executionId: string) {
 export function makeScheduler(options: SchedulerOptions) {
   const newId = options.newId ?? (() => `x_${randomUUID().replaceAll('-', '')}`);
   const onTimeMs = options.onTimeMs ?? 60_000;
-  const driving = new Map<string, { again: boolean }>();
+  const driving: DrivenExecutions = options.driving ?? new Map();
   const unknownModel: ModelCallTarget = { provider: 'none', model: 'none' };
 
   /**
@@ -591,7 +600,15 @@ export function makeScheduler(options: SchedulerOptions) {
         const execution = Option.getOrUndefined(yield* store.execution(executionId));
         const run = Option.getOrUndefined(yield* store.run(executionId));
         if (execution !== undefined && run?.status === 'running') {
-          yield* runExecution(execution, run.lastStep + 1);
+          // The store can fail after the final reply commits and before the
+          // Run's end does. That reply is the report, so no model is asked again.
+          if (loopEnded(run, yield* store.openToolCalls(executionId))) {
+            yield* store
+              .execute({ _tag: 'CompleteRun', runId: executionId })
+              .pipe(Effect.catchTag('CommandRejected', () => Effect.void));
+          } else {
+            yield* runExecution(execution, run.lastStep + 1);
+          }
         }
         yield* settle(executionId);
       }).pipe(Effect.ensuring(Effect.sync(() => driving.delete(executionId))));
@@ -600,15 +617,38 @@ export function makeScheduler(options: SchedulerOptions) {
       }
     });
 
-  /** Claims due firings and drives every execution started, together, then delivers reports. */
+  /**
+   * The executions that need a driver and have none: not ended, driven by
+   * nobody in this process, and not waiting for the owner. Those are the ones
+   * a claim just started, and any that a store failure left behind. Only one
+   * server runs a store, so an execution no scheduler here drives has no
+   * driver at all. `drive` reads the execution again once it holds it, so one
+   * that moved on since this read is left as it stands.
+   */
+  const undriven = Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const ids: Array<string> = [];
+    for (const { id } of yield* store.activeExecutions) {
+      const run = Option.getOrUndefined(yield* store.run(id));
+      if (run?.status !== 'waiting' && !driving.has(id)) {
+        ids.push(id);
+      }
+    }
+    return ids;
+  });
+
+  /**
+   * One look at the Schedules: claims due firings, drives every execution
+   * that has no driver, together, then delivers reports. A claim that fails
+   * partway has already started some executions, so they are driven before the
+   * look fails.
+   */
   const tick = (agentName: string) =>
     Effect.gen(function* () {
-      const started = yield* claim(agentName);
-      yield* Effect.forEach(started, ({ id }) => drive(id), {
-        concurrency: 'unbounded',
-        discard: true,
-      });
+      const claimed = yield* Effect.exit(claim(agentName));
+      yield* Effect.forEach(yield* undriven, drive, { concurrency: 'unbounded', discard: true });
       yield* deliver;
+      yield* claimed;
     });
 
   /**
@@ -665,7 +705,7 @@ export function makeScheduler(options: SchedulerOptions) {
     return yield* Effect.forever(Effect.flatMap(PubSub.take(committed), handle));
   });
 
-  return { claim, tick, drive, settle, settleAll, deliver, watch, nextDue };
+  return { claim, tick, undriven, drive, settle, settleAll, deliver, watch, nextDue };
 }
 
 export type Scheduler = ReturnType<typeof makeScheduler>;

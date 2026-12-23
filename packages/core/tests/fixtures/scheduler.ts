@@ -7,7 +7,7 @@ import type { Judge } from '../../src/judge.ts';
 import { defaultPolicy } from '../../src/policy.ts';
 import type { PolicyInForce } from '../../src/policy.ts';
 import { startRun } from '../../src/run.ts';
-import type { LiveRuns } from '../../src/schedules/scheduler.ts';
+import type { DrivenExecutions, LiveRuns } from '../../src/schedules/scheduler.ts';
 import { makeScheduler } from '../../src/schedules/scheduler.ts';
 import type { MemoryProvider } from '../../src/memory/markdown.ts';
 import { ThreadStore } from '../../src/thread-store/store.ts';
@@ -40,6 +40,7 @@ export function testScheduler({
   memory,
   newId = executionIds(),
   liveRuns,
+  driving,
 }: {
   readonly tools?: ReadonlyArray<OdinTool>;
   readonly replies?: ReadonlyArray<ScriptedReply>;
@@ -48,6 +49,7 @@ export function testScheduler({
   readonly memory?: Pick<MemoryProvider<never>, 'recall' | 'tools'>;
   readonly newId?: () => string;
   readonly liveRuns?: LiveRuns;
+  readonly driving?: DrivenExecutions;
 } = {}) {
   const model = replies === undefined ? undefined : scriptedCompletions(replies);
   const scheduler = makeScheduler({
@@ -75,6 +77,7 @@ export function testScheduler({
     tools: Effect.succeed(tools),
     inForce: Effect.succeed(inForce),
     newId,
+    ...(driving !== undefined && { driving }),
   });
   // The scheduler's Runs decide under the store's table, recorded before it claims.
   const withPolicy = <A, E, R>(effect: Effect.Effect<A, E, R>) =>

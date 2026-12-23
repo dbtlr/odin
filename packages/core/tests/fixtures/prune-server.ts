@@ -3,7 +3,7 @@
 // refuses a call that expects another version before acting, and says it
 // has nothing to report when it removed nothing. No test runner imports here.
 import { execFile } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,6 +97,7 @@ export async function startPruneServer(
     close: async () => {
       await Effect.runPromise(pool.close);
       await server.close();
+      rmSync(directory, { recursive: true });
     },
   };
 }

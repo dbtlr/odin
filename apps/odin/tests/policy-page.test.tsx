@@ -50,6 +50,7 @@ function policy(over: Partial<PolicyView> = {}): PolicyView {
       { name: 'mimir_create_task', toolClass: 'reversible-scoped', connection: 'mimir' },
     ],
     schedules: [{ id: 'disk', name: 'Disk check' }],
+    callers: ['mimir on asgard'],
     ...over,
   };
 }

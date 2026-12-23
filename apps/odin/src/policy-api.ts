@@ -69,6 +69,8 @@ export const PolicyView = Schema.Struct({
   ),
   tools: Schema.Array(PolicyTool),
   schedules: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
+  /** The names of the paired Callers, revoked ones included. */
+  callers: Schema.Array(Schema.String),
 });
 export type PolicyView = typeof PolicyView.Type;
 

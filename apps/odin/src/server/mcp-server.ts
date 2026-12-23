@@ -1,16 +1,23 @@
 import {
   historyTools,
+  makePairing,
   mcpHandler,
   scheduleHistoryTool,
   scheduleTools,
   servedTools,
 } from '@odin/core';
-import type { ConnectionPool, MemoryProvider, OdinConfig, ThreadStore } from '@odin/core';
+import type { ConnectionPool, MemoryProvider, OdinConfig, Pairing, ThreadStore } from '@odin/core';
 import { scheduleCatalog } from './schedules.ts';
 import { serverVersion } from './server-version.ts';
 
-/** Answers one HTTP request of an MCP client. */
-export type McpServer = (request: Request) => Promise<Response>;
+/** Odin's MCP server, with the pairing that gives a Caller its key. */
+export interface McpServer {
+  /** Answers one HTTP request of an MCP client. */
+  readonly answer: ReturnType<typeof mcpHandler>;
+  readonly pairing: Pairing;
+  /** The names of the tools Odin serves, which a Caller can be granted. */
+  readonly served: ReadonlyArray<string>;
+}
 
 /**
  * Odin's MCP server (docs/configuration.md, "Odin's MCP server") over the
@@ -48,5 +55,13 @@ export function openMcpServer({
   for (const warning of warnings) {
     console.error(warning);
   }
-  return tools.length === 0 ? undefined : mcpHandler({ tools, store, version: serverVersion });
+  if (tools.length === 0) {
+    return undefined;
+  }
+  const served = tools.map(({ name }) => name);
+  return {
+    answer: mcpHandler({ tools, store, version: serverVersion }),
+    pairing: makePairing({ store, served }),
+    served,
+  };
 }

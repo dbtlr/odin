@@ -148,7 +148,7 @@ The projections hold the current state that reads and the decider use: the Agent
 
 - A Thread's messages can also be `report`: a delivered report, with the Schedule, its name, the execution and the author it came from.
 - The Schedules projection holds each Schedule with its definition, status (`active`, `paused` or `deleted`), cursor (the due time of its last firing claimed or skipped, or when its rule started counting) and advance approval; each execution with its firing, destination, snapshot, scope, end, outcome, report and delivery; and each skipped firing. A private execution uses the empty owner key in the Threads projection. Configured Agent names are nonempty. The execution record identifies the owning Schedule.
-- The Callers projection holds each Caller with its name, the hash of its key (none once revoked), its tools, and when it was last paired; and each direct call with its tool, Tool class, arguments, decision, times, outcome and result.
+- The Callers projection holds each Caller with its name, the hash of its key (none once revoked), its tools, and when it was last paired and revoked; and each direct call with its tool, Tool class, arguments, decision, times, outcome and result.
 
 Every projection can be rebuilt by clearing it and applying the whole log in sequence order. The result equals the projections that the store kept live. A change to a projection's shape is a schema migration followed by a rebuild.
 
@@ -712,8 +712,8 @@ Direct calls are in no Thread. The history tools and the search table never retu
 
 The owner approves, changes and revokes Callers in Settings. The routes are the owner's own hand, as the Schedule routes are.
 
-- `GET /api/callers` answers the paired Callers, each with its name, tools, status (`paired` or `revoked`), revision, and when it was last paired and last called; the requests that wait, each with its id, proposed name, code, and when it was made and expires; and the tools Odin serves now. It never returns a key, a secret or a hash.
-- `POST /api/callers` takes one change: `approve` with the request's id, the name, the tools and `replaces`; `decline` with the request's id; `tools` with the name, the revision and the whole new list; or `revoke` with the name. A refused change is answered with 409 and the sentence that says why, and changes nothing. A request that no longer waits is refused the same way.
+- `GET /api/callers` answers the paired Callers, each with its name, tools, status (`paired` or `revoked`), revision, and when it was last paired, revoked and last called; the requests that wait, each with its id, proposed name, code, and when it was made and expires; and the tools Odin serves now. It never returns a key, a secret or a hash.
+- `POST /api/callers` takes one change: `approve` with the request's id, the name, the tools and `replaces`; `decline` with the request's id; `tools` with the name, the revision and the whole new list; or `revoke` with the name. It returns the same shape as `GET` after the change. A refused change is answered with 409 and the sentence that says why, and changes nothing. A request that no longer waits is refused the same way.
 
 ## A Run's live output
 
@@ -787,7 +787,7 @@ A Thread that does not exist answers with no messages and no `activeRun`, becaus
 
 ## The live Thread list and transcript
 
-`GET /api/threads` reads the hosted Agent's chat Threads by its saved id. Add `?threadId=<id>` to include one transcript. The response is JSON with four arrays and a count from the same committed snapshot.
+`GET /api/threads` reads the hosted Agent's chat Threads by its saved id. Add `?threadId=<id>` to include one transcript. The response is JSON with four arrays and a count from the same committed snapshot, and the pairing requests in memory.
 
 - `topics` lists the Agent's current Topics, including empty ones. Each has `id`, `name` and opaque `revision`. Unfiled has no Topic record.
 
@@ -795,6 +795,7 @@ A Thread that does not exist answers with no messages and no `activeRun`, becaus
 - `transcript` has one exchange per chat Input that started a Run, in Input order, for the selected Thread only. With no selection, an unknown Thread or one belonging to another Agent, this array is empty.
 - `reports` has the selected Thread's delivered reports in order, each with the fields of a row's `report`, `text`, `afterInput` (the Input of the exchange it follows, or null when it came before any), `ranAt` (when its execution started, so the owner can tell when the work ran from when its report arrived, even after the Schedule moved) and `rule` (the rule in force when the execution started, or null). The execution's private records never appear here.
 - `schedulesWaiting` counts the executions of every Schedule that wait for the owner's answer to an Approval, for the list's Schedules entry.
+- `pairing` lists the [pairing requests](#pairing-requests) that wait for the owner, oldest first, for the list's Needs you group. Each has `id`, the proposed `name` and `requestedAt`. The code is only in `GET /api/callers`.
 
 An exchange has `inputId`, `text` (the owner's message, empty when it has none), `attachments`, `runId`, `liveOutput` (the id of the live output to follow for the Run), `startedAt` and `status`. Each attachment has `id` (its content id), `name`, `contentType`, `size` in bytes and `url`, in the order the owner added them. The transcript adds `replies`, the texts of the recorded assistant messages that have text, in order, and `toolCalls`, the Run's tool calls in the order the model made them. Each has `id`, the tool's `name`, and once recorded `startedAt`, `endedAt`, `outcome` (`returned`, `failed`, `cut-off` or `not-run`; a call the Policy refused is `not-run`) and `durationMs` (null when the tool did not run to an end). A reviewed call the Judge let run adds `judgedToRun`, the Judge's reason; a call it raised to an ask carries its reason in its Approval's `why`. A returned filing tool that changed something adds `change`, the sentence of what changed that the byline fold shows ([DESIGN.md](../apps/odin/DESIGN.md)), built from the call's arguments and its result. A call that never started has no `startedAt`, and one still running has no `endedAt`. The details of a completed or stopped reply list each call between the Run's start and its end; a failed or cut-off Run's details give its reason alone. Times are ISO timestamps from the event envelopes. A Run that continued after a restart adds `restartedAt`, the time recovery recorded Run continued, names its new live output, and takes that time as its `startedAt`, so its reply is timed from the continuation. In a log from before continuation, a retry replaces the first attempt for its Input and adds `restartedAt`, the time recovery recorded the first failure; the latest attempt supplies the Run id, start time and outcome.
 

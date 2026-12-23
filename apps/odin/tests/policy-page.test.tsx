@@ -625,3 +625,17 @@ test('a missing Connection keeps its Workspace warning through edits without pro
   expect(posts).toEqual([{ revision: 'rev-1', rules: [{ ...scoped, outcome: 'deny' }] }]);
   expect(trigger.textContent).toContain('This denial applies everywhere');
 });
+
+test('Who lists each paired Caller by name', async () => {
+  const posts = serve({ view: policy() });
+  const { user } = await openChat({ url: '/chat?settings=policy' });
+  await user.click(await rule(/^For you in chat, delete_thread asks you first\.$/));
+  await user.click(await screen.findByRole('combobox', { name: 'Who' }));
+  await user.click(await screen.findByRole('option', { name: 'mimir on asgard, a Caller' }));
+  await user.click(await saveButton());
+  expect(posts[0]?.rules).toContainEqual({
+    principal: { caller: 'mimir on asgard' },
+    tool: 'delete_thread',
+    outcome: 'ask',
+  });
+});

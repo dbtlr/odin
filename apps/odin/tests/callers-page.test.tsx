@@ -196,6 +196,15 @@ test('pairing again says so, starts from the Caller’s tools, and names the rep
   expect(posted).toMatchObject([{ replaces: true, tools: ['search_history', 'read_thread'] }]);
 });
 
+test('pairing a revoked Caller again gives it a key, and replaces none', async () => {
+  const revoked = caller({ status: 'revoked', revokedAt: requestedAt });
+  const posted = serve({ view: view({ waiting: [request()], callers: [revoked] }) });
+  const { user } = await openChat({ url: approval });
+  expect(await screen.findByText(/Approving gives it a new key\./)).toBeTruthy();
+  await user.click(await button('Approve'));
+  expect(posted).toMatchObject([{ action: 'approve', replaces: true }]);
+});
+
 test('the note, the button and the starting ticks follow the name, but never the owner’s ticks', async () => {
   serve({ view: view({ waiting: [request({ name: 'mimir' })], callers: [caller()] }) });
   const { user } = await openChat({ url: approval });

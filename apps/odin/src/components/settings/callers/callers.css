@@ -14,8 +14,9 @@
   font-weight: 600;
   color: var(--color-ink);
 }
-.callers-back {
+.chat .callers-back {
   margin-bottom: 20px;
+  padding-inline: 0;
 }
 .caller-times {
   font-variant-numeric: tabular-nums;
@@ -139,7 +140,7 @@
   margin-top: 12px;
 }
 @media (width < 1024px) {
-  .callers-back {
+  .chat .callers-back {
     margin-bottom: 0;
   }
   .chat .callers-page section.pairing-slip {

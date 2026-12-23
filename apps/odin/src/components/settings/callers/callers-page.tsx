@@ -202,7 +202,7 @@ function ApprovalPage({
             data-agent-confirm="Approve this pairing"
             onClick={() => void approve()}
           >
-            {replaces ? 'Approve and replace key' : 'Approve'}
+            {replaces?.status === 'paired' ? 'Approve and replace key' : 'Approve'}
           </Button>
           <Button className="outline-action" onClick={() => void decline()}>
             Decline
@@ -296,6 +296,12 @@ function CallerPage({
     revokedAt === null
       ? `Paired ${momentWords(caller.pairedAt)}.`
       : `Revoked ${momentWords(revokedAt)}.`;
+  const called =
+    lastCalledAt !== null
+      ? `Last called ${momentWords(lastCalledAt)}.`
+      : revoked
+        ? 'Never called.'
+        : 'Not called yet.';
   return (
     <>
       <BackToCallers thread={thread} />
@@ -304,8 +310,7 @@ function CallerPage({
         <bdi>{name}</bdi>
       </Title>
       <p className="section-line caller-times">
-        {since}{' '}
-        {lastCalledAt === null ? 'Not called yet.' : `Last called ${momentWords(lastCalledAt)}.`}
+        {since} {called}
       </p>
       {save?.kind === 'paired' && (
         <Note kind="done">

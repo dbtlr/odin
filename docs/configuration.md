@@ -18,7 +18,7 @@ Unset variables take the defaults. Invalid or empty settings fail startup with t
 
 ### Phone access
 
-Odin has no sign-in. Keep the host trusted and restrict access to the owner at a tailnet-only HTTPS proxy on the same host. Give Odin a dedicated origin. Forward the entire site to the loopback listener over HTTP, preserve the original Host header and stream responses without buffering. Set `ODIN_ORIGIN` to the address the phone opens. The proxy handles certificates and access control. Setting the origin alone does not publish Odin or verify tailnet membership.
+Odin has no sign-in. Keep the host trusted and restrict access to the owner at a tailnet-only HTTPS proxy on the same host. Give Odin a dedicated origin. Forward the entire site to the loopback listener over HTTP, preserve the original Host header and stream responses without buffering. Set `ODIN_ORIGIN` to the address the phone opens. The proxy handles certificates and access control. Setting the origin alone does not publish Odin or verify tailnet membership. The same access covers [Odin's MCP server](#odins-mcp-server) at `/mcp` when it is on.
 
 The listener accepts only the expected Host (including a non-default port) and rejects a supplied Origin that differs from the expected origin. Without `ODIN_ORIGIN`, use the literal loopback address, such as `http://[::1]:3000` for IPv6. These checks apply to the built server. Use separate origins for development and the installed app.
 
@@ -55,24 +55,25 @@ The server reads the file at the path in the `ODIN_CONFIG` environment variable.
 
 The file defines one Agent, under `agent`. A later change that hosts several Agents changes this shape.
 
-| Field                | Type            | Meaning                                                                                                        |
-| -------------------- | --------------- | -------------------------------------------------------------------------------------------------------------- |
-| `agent.name`         | non-empty text  | Initial display name and permanent Agent id at setup.                                                          |
-| `agent.instructions` | non-empty text  | The Agent's instructions. Each Run sends them as the system prompt.                                            |
-| `agent.model`        | model selection | The model that the Agent's Runs call, and how the Odin server reaches it.                                      |
-| `agent.avatar`       | text            | Optional. The Agent's avatar image, as a file path or a URL. See [The Agent's identity](#the-agents-identity). |
-| `agent.color`        | text            | Legacy. Accepted for existing files and ignored. See [Chat themes](#chat-themes).                              |
-| `agent.phrases`      | object          | Optional initial [status phrases](#status-phrases).                                                            |
-| `providers`          | array           | Optional extra [model providers](#provider-menu).                                                              |
-| `store`              | object          | Optional. Where the Thread store keeps its data.                                                               |
-| `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                |
-| `policy`             | object          | Optional. The [Policy](#the-policy)'s first table, read only to set up a new Thread store.                     |
-| `notification`       | object          | Optional. Where Odin sends a [notification](#notifications) when an Approval waits for the owner.              |
-| `memory`             | object or false | Optional. [Shared memory](#memory) across Threads, enabled by default.                                         |
-| `compaction`         | object          | Optional. [Model context windows and working brief model](#compaction).                                        |
-| `judge`              | object          | Optional. The [Judge](#the-judge)'s model and timeout.                                                         |
-| `connections`        | array           | Optional. The external MCP servers Odin can reach, as [Connections](#connections).                             |
-| `agent.connections`  | array of text   | Optional. The names of the [Connections](#connections) the Agent may use. With none, it uses none.             |
+| Field                | Type            | Meaning                                                                                                                |
+| -------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `agent.name`         | non-empty text  | Initial display name and permanent Agent id at setup.                                                                  |
+| `agent.instructions` | non-empty text  | The Agent's instructions. Each Run sends them as the system prompt.                                                    |
+| `agent.model`        | model selection | The model that the Agent's Runs call, and how the Odin server reaches it.                                              |
+| `agent.avatar`       | text            | Optional. The Agent's avatar image, as a file path or a URL. See [The Agent's identity](#the-agents-identity).         |
+| `agent.color`        | text            | Legacy. Accepted for existing files and ignored. See [Chat themes](#chat-themes).                                      |
+| `agent.phrases`      | object          | Optional initial [status phrases](#status-phrases).                                                                    |
+| `providers`          | array           | Optional extra [model providers](#provider-menu).                                                                      |
+| `store`              | object          | Optional. Where the Thread store keeps its data.                                                                       |
+| `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                        |
+| `policy`             | object          | Optional. The [Policy](#the-policy)'s first table, read only to set up a new Thread store.                             |
+| `notification`       | object          | Optional. Where Odin sends a [notification](#notifications) when an Approval waits for the owner.                      |
+| `memory`             | object or false | Optional. [Shared memory](#memory) across Threads, enabled by default.                                                 |
+| `compaction`         | object          | Optional. [Model context windows and working brief model](#compaction).                                                |
+| `judge`              | object          | Optional. The [Judge](#the-judge)'s model and timeout.                                                                 |
+| `connections`        | array           | Optional. The external MCP servers Odin can reach, as [Connections](#connections).                                     |
+| `agent.connections`  | array of text   | Optional. The names of the [Connections](#connections) the Agent may use. With none, it uses none.                     |
+| `mcp`                | object          | Optional. The tools Odin serves to MCP clients. See [Odin's MCP server](#odins-mcp-server). With none, it serves none. |
 
 A relative `store.file` resolves against the server's working directory, like `ODIN_CONFIG`. The server creates the file when it does not exist. SQLite also keeps `-wal` and `-shm` files beside it, and the server keeps an empty `.lock` file there for [its claim](thread-store.md#the-servers-claim). Git ignores `odin.db` and those files. See [thread-store.md](thread-store.md) for what the store holds.
 
@@ -84,9 +85,9 @@ From then on, use the gear in the Thread list. Each section saves independently.
 
 Keep the JSON file valid. The server still uses its database path and provider definitions on every boot. Editing the initial name, instructions, model id, avatar or phrases in that file no longer changes saved sections. Pointing at a new database starts a separate setup.
 
-The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `compaction`, `memory`, `policy`, `notification` and `connections` sections are exceptions. Invalid [Compaction](#compaction) settings warn and fall back to defaults. Invalid [memory](#memory) settings warn and disable only the memory provider. For the others, a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)), and a Connection it cannot read warns and is left out (see [Connections](#connections)).
+The Odin server rejects a field that is not in this reference, so a misspelled field fails instead of being ignored. The `compaction`, `memory`, `policy`, `notification`, `connections` and `mcp` sections are exceptions. Invalid [Compaction](#compaction) settings warn and fall back to defaults. Invalid [memory](#memory) settings warn and disable only the memory provider. For the others, a rule the server cannot read warns and never fails the file (see [The Policy](#the-policy)), a `notification` section it cannot read warns and sends nothing (see [Notifications](#notifications)), and a Connection it cannot read warns and is left out (see [Connections](#connections)). An `mcp` section it cannot read warns and serves nothing (see [Odin's MCP server](#odins-mcp-server)).
 
-`connections` and `agent.connections` are server configuration, like `providers`: the server reads them on every boot, and editing them takes effect at the next restart. They are not a section of the Agent's saved settings.
+`connections`, `agent.connections` and `mcp` are server configuration, like `providers`: the server reads them on every boot, and editing them takes effect at the next restart. They are not a section of the Agent's saved settings.
 
 ## The Policy
 
@@ -133,7 +134,7 @@ The optional top-level `policy` object holds a `rules` list. The Policy page edi
 | `workspace` | Optional. The name of a Workspace. The rule can only [tighten the outcome](#workspace-rules) for matching calls everywhere.                                                                                              |
 | `outcome`   | Required. `allow`, `review`, `ask` or `deny`.                                                                                                                                                                            |
 
-The owner in chat is the Principal `owner`. A Schedule's execution is the Principal `schedule`, named by the Schedule's stable id, which never changes when the Schedule is renamed or moved: `{ "schedule": "disk-check" }` matches that Schedule alone. Callers and Triggers do not start Runs yet; rules can name them ahead of time.
+The owner in chat is the Principal `owner`. A Schedule's execution is the Principal `schedule`, named by the Schedule's stable id, which never changes when the Schedule is renamed or moved: `{ "schedule": "disk-check" }` matches that Schedule alone. A call to [Odin's MCP server](#odins-mcp-server) is decided as a `caller` with no name. Named Callers and Triggers do not exist yet; rules can name them ahead of time.
 
 ### Which rule decides
 
@@ -350,6 +351,52 @@ Connection 2, “tracker”, cannot be read: it has both stdio and http. Name on
 ```
 
 Fix the file and restart the server to bring the Connection back.
+
+## Odin's MCP server
+
+Odin can serve some of its own tools to MCP clients outside it, such as a coding session in another project. A client lists and calls them over Streamable HTTP at `/mcp` on the server's origin. The endpoint is off until the optional top-level `mcp` object names the tools to serve:
+
+```json
+{
+  "mcp": { "tools": ["search_history", "list_threads", "read_thread"] }
+}
+```
+
+**Anyone who can reach Odin's origin can use the tools you list.** Odin does not identify MCP clients yet, and the endpoint asks for no key. It has the same protection as the chat app: the loopback listener, its Host and Origin checks, and the proxy you put in front of it ([Phone access](#phone-access)). List a tool only when everyone with that access may read what it returns.
+
+| Field   | Value                                                                                              |
+| ------- | -------------------------------------------------------------------------------------------------- |
+| `tools` | Required. The names of the tools to serve, from the list below. A name given twice is served once. |
+
+Only Odin's own `read` tools can be served, and each reads the hosted Agent's data alone:
+
+| Tools                                                 | What they return                                                                                                                     |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `search_history`, `list_threads`, `read_thread`       | [Thread history](thread-store.md#history-search): titles, messages and replies in every Thread.                                      |
+| `list_schedules`, `schedule_history`                  | The Agent's [Schedules](thread-store.md#schedules), the Connection tools they could be granted, and their private execution history. |
+| `read_brief`                                          | The [Agent briefs](memory.md#agent-briefs).                                                                                          |
+| `search_memory`, `read_memory`, `read_memory_profile` | Shared memory, with the Markdown provider.                                                                                           |
+| `hindsight_recall`, `hindsight_reflect`               | Shared memory, with the Hindsight provider.                                                                                          |
+
+Each tool keeps the name, description, input and result it has for the Agent. A tool that changes something, a Connection's tool and `read_attachment`, which reads only the Thread that calls it, cannot be served.
+
+### How a call is decided
+
+The [Policy](#the-policy) decides each call when it arrives, under the table in force, so a saved rule applies to the next call. The Principal is a Caller with no name: rules for `caller` and for any Principal match it, and a rule that names one Caller never does. With no matching rule, the default rows allow a `read`.
+
+Only `allow` runs the call. A direct call belongs to no Run, so nothing can wait for the Judge or for the owner's Approval: `review`, `ask` and `deny` all refuse it, and the client gets an error result that names the outcome. A tool the Policy refuses stays in the list the client sees.
+
+The server's log gets a line for each call the Policy decides, with the tool, the outcome and the rule that gave it. It never holds the call's arguments or result. The Thread store records nothing about these calls.
+
+### Names the server cannot serve
+
+The server reads the section when it opens the Thread store, and an edit takes effect at the next restart. A name that is not in the list above, or whose memory provider is not the one in use, logs a warning and is left out:
+
+```text
+The mcp section names the tool rename_thread, which Odin cannot serve to MCP clients, so it is left out. docs/configuration.md lists the tools it can serve.
+```
+
+An `mcp` value that is not an object with a `tools` list of names, or that has another field, logs a warning and serves nothing. Neither fails the file. With no section, or no tool left to serve, `/mcp` answers 404.
 
 ## Chat themes
 

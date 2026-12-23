@@ -240,6 +240,9 @@ test('an execution that another scheduler of the process is driving is left alon
   expect(reports.map(({ text }) => text)).toEqual(['done']);
 });
 
+/** A Policy that lets every call of `fleet_restart` run without asking. */
+const allowed = policyInForce(readPolicy({ rules: [{ tool: 'fleet_restart', outcome: 'allow' }] }));
+
 test.each([
   ['consequential', 1, 'unknown'],
   ['read', 2, 'reported'],
@@ -247,10 +250,7 @@ test.each([
   'a store failure while a %s call runs loses its result: the action runs %i time(s) and is %s',
   async (toolClass, times, outcome) => {
     const { tool, calls } = countingTool('fleet_restart', toolClass, () => 'restarted');
-    const { scheduler } = testScheduler({
-      tools: [tool],
-      policy: policyInForce(readPolicy({ rules: [{ tool: tool.name, outcome: 'allow' }] })),
-    });
+    const { scheduler } = testScheduler({ tools: [tool], policy: allowed });
     const { execution, reports } = await withStore(
       at(
         '2027-01-04T06:00:00.000Z',
@@ -281,3 +281,79 @@ test.each([
     expect(reports[0]?.text).not.toMatch(/restarted while/);
   },
 );
+
+test('a write whose result was lost is still unknown when its tool is not listed at the next look', async () => {
+  const { tool, calls } = countingTool('fleet_restart', 'consequential', () => 'restarted');
+  const listed = testScheduler({ tools: [tool], policy: allowed }).scheduler;
+  const unlisted = testScheduler({ tools: [], policy: allowed }).scheduler;
+  const { execution, reports } = await withStore(
+    at(
+      '2027-01-04T06:00:00.000Z',
+      Effect.gen(function* () {
+        yield* configured;
+        yield* scheduleOn('restart', check(tool.name));
+        yield* setTime('2027-01-04T07:30:00.000Z');
+        yield* during(
+          (store) => ({
+            executeAll: (commands) =>
+              calls.length > 0 ? Effect.fail(lost) : store.executeAll(commands),
+          }),
+          listed.tick('Odin'),
+        );
+        // The restart took its own Connection down.
+        yield* unlisted.tick('Odin');
+        return yield* readBack('x1', 'shared');
+      }),
+    ),
+  );
+  expect(calls).toHaveLength(1);
+  expect(Option.getOrThrow(execution).outcome).toBe('unknown');
+  expect(reports.map(({ text }) => text)).toEqual([
+    expect.stringMatching(/outcome is unknown.*did not run it again/),
+  ]);
+});
+
+test('a final reply recorded before the store failed is the report, with no other Model call', async () => {
+  const { tool, calls } = countingTool('fleet_restart', 'consequential', () => 'restarted');
+  const restart = { toolCalls: [{ id: 'p', name: tool.name, arguments: '{}' }] };
+  const { scheduler } = testScheduler({
+    tools: [tool],
+    policy: allowed,
+    replies: [restart, { text: 'Restarted valhalla.' }, restart, { text: 'Restarted it again.' }],
+  });
+  const { modelCalls, reports } = await withStore(
+    at(
+      '2027-01-04T06:00:00.000Z',
+      Effect.gen(function* () {
+        yield* configured;
+        yield* scheduleOn(
+          'restart',
+          check(tool.name, {
+            work: { kind: 'agent' },
+            instructions: 'Restart valhalla once.',
+            access: { tools: [tool.name], history: false, memory: false, ownExecutions: false },
+          }),
+        );
+        yield* setTime('2027-01-04T07:30:00.000Z');
+        yield* during(
+          (store) => ({
+            executeAll: (commands) =>
+              commands.some(({ _tag }) => _tag === 'CompleteRun' || _tag === 'FailRun')
+                ? Effect.fail(lost)
+                : store.executeAll(commands),
+          }),
+          scheduler.tick('Odin'),
+        );
+        yield* scheduler.tick('Odin');
+        const store = yield* ThreadStore;
+        return {
+          modelCalls: yield* store.modelCalls('x1'),
+          reports: (yield* readBack('x1', 'shared')).reports,
+        };
+      }),
+    ),
+  );
+  expect(calls).toHaveLength(1);
+  expect(modelCalls).toHaveLength(2);
+  expect(reports.map(({ text }) => text)).toEqual(['Restarted valhalla.']);
+});

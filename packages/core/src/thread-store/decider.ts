@@ -1120,7 +1120,7 @@ function recordJudgeVerdict(
  * Run completed: its last recorded step is a reply that called no tool, and
  * every tool call of the Run has a result.
  */
-function loopEnded(run: RunRecord, toolCalls: ReadonlyArray<ToolCallRecord>): boolean {
+export function loopEnded(run: RunRecord, toolCalls: ReadonlyArray<ToolCallRecord>): boolean {
   return (
     run.lastStep > 0 &&
     run.lastStep === run.lastReplyStep &&

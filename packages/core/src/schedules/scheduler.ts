@@ -7,7 +7,7 @@ import type { Judge } from '../judge.ts';
 import type { MemoryProvider } from '../memory/markdown.ts';
 import { toolRegistry } from '../tools.ts';
 import type { OdinTool, ToolRegistry } from '../tools.ts';
-import { runInProgress } from '../thread-store/decider.ts';
+import { loopEnded, runInProgress } from '../thread-store/decider.ts';
 import type { Command, CommandRejected } from '../thread-store/decider.ts';
 import type { RunInForce, StoredEvent } from '../thread-store/events.ts';
 import { snapshotMessages } from '../thread-store/model-messages.ts';
@@ -600,7 +600,15 @@ export function makeScheduler(options: SchedulerOptions) {
         const execution = Option.getOrUndefined(yield* store.execution(executionId));
         const run = Option.getOrUndefined(yield* store.run(executionId));
         if (execution !== undefined && run?.status === 'running') {
-          yield* runExecution(execution, run.lastStep + 1);
+          // The store can fail after the final reply commits and before the
+          // Run's end does. That reply is the report, so no model is asked again.
+          if (loopEnded(run, yield* store.openToolCalls(executionId))) {
+            yield* store
+              .execute({ _tag: 'CompleteRun', runId: executionId })
+              .pipe(Effect.catchTag('CommandRejected', () => Effect.void));
+          } else {
+            yield* runExecution(execution, run.lastStep + 1);
+          }
         }
         yield* settle(executionId);
       }).pipe(Effect.ensuring(Effect.sync(() => driving.delete(executionId))));

@@ -48,6 +48,7 @@ export {
   type ConnectionPool,
   type GatheredTools,
 } from './connections/pool.ts';
+export { mcpHandler, servedTools } from './mcp-server.ts';
 export { textAdapterFor } from './model-adapter.ts';
 export { startRun, type RunMessages } from './run.ts';
 export {

@@ -77,6 +77,17 @@ export class ToolOutput extends Data.TaggedClass('ToolOutput')<{
 export const isToolOutput = (value: unknown): value is ToolOutput =>
   Predicate.isTagged(value, 'ToolOutput');
 
+/**
+ * A tool's result as the text its caller is sent: a tool that answers with
+ * text, as a Connection's does, as that text, and any other result as its JSON.
+ */
+export function toolResultText(value: unknown): string {
+  if (isToolOutput(value)) {
+    return value.text;
+  }
+  return typeof value === 'string' ? value : (JSON.stringify(value) ?? 'null');
+}
+
 /** A tool call whose arguments the tool accepted: ready to run, and to ask about. */
 export interface PreparedCall {
   readonly run: Effect.Effect<unknown, ToolError>;

@@ -12,7 +12,7 @@ import { consultJudge, judgeCaseOf } from '../judge.ts';
 import type { Judge } from '../judge.ts';
 import { decidePolicy, policyPrincipalOf } from '../policy.ts';
 import type { PolicyDecision, PolicyInForce } from '../policy.ts';
-import { isToolOutput, toolRegistry } from '../tools.ts';
+import { isToolOutput, toolRegistry, toolResultText } from '../tools.ts';
 import type { OdinTool, ToolRegistry } from '../tools.ts';
 import { toolCallCutOff } from './decider.ts';
 import type {
@@ -1158,13 +1158,7 @@ export function recordRun({
                 ? {
                     toolCallId: call.id,
                     outcome: 'returned',
-                    // A tool that answers with text, as a Connection's does,
-                    // is recorded as that text; any other result as its JSON.
-                    content: isToolOutput(result.value)
-                      ? result.value.text
-                      : typeof result.value === 'string'
-                        ? result.value
-                        : (JSON.stringify(result.value) ?? 'null'),
+                    content: toolResultText(result.value),
                     durationMs,
                     nothingToReport: isToolOutput(result.value) && result.value.nothingToReport,
                   }

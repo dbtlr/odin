@@ -19,6 +19,7 @@
   "dependencies": {
     "@effect/sql-sqlite-node": "catalog:",
     "@modelcontextprotocol/client": "catalog:",
+    "@modelcontextprotocol/server": "catalog:",
     "@tanstack/ai": "catalog:",
     "@tanstack/ai-effect": "catalog:",
     "@tanstack/ai-mcp": "catalog:",
@@ -26,7 +27,6 @@
     "effect": "catalog:"
   },
   "devDependencies": {
-    "@modelcontextprotocol/server": "catalog:",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vite-plus": "catalog:"

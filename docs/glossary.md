@@ -104,7 +104,7 @@ The one-time exchange, approved by the owner, that gives a Caller its name, its 
 _Avoid_: Registration, login, enrollment
 
 **Direct call**:
-A Caller’s call to one of Odin’s tools. It belongs to no Thread and no Run, so nothing in it can wait for the owner.
+A Caller’s call to one of the Odin tools it was granted. It belongs to no Thread and no Run, so nothing in it can wait for the owner.
 _Avoid_: Request (a planned term), MCP call
 
 ### Planned terms

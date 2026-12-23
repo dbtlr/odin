@@ -401,7 +401,7 @@ One Caller is one project on one machine, such as `mimir on asgard`. Pair it onc
    }
    ```
 
-2. In Odin's Settings, open the Callers section and find the request that shows the same code. Correct the name if you need to, tick the tools this Caller may use, and approve it. If you did not start a request, decline it.
+2. In Odin's Settings, open the Callers section and find the request that shows the same code. Correct the name if you need to, tick the tools this Caller may use, and approve it. No tool starts ticked for a new Caller, and you must tick at least one. If you did not start a request, decline it. Odin sends no notification for a request, because the session that shows the code is already in front of you.
 3. In the project, collect the key with the secret from step 1. Ask again every few seconds while the answer is 202:
 
    ```sh
@@ -430,7 +430,7 @@ One Caller is one project on one machine, such as `mimir on asgard`. Pair it onc
 
 **The key** is handed out once, within 10 minutes of your approval. Odin stores only its SHA-256 hash, so it cannot show the key again. If the session loses the key, or never collects it, pair again under the same name.
 
-**The name** is how Policy rules and records know the Caller, so it cannot change after you approve it. A name is one line of at most 80 characters, with no invisible characters and no space at either end. Names are compared exactly, letter case included.
+**The name** is how Policy rules and records know the Caller, so it cannot change after you approve it. A name is one line of 1 to 80 characters, with no invisible characters and no space at either end. Names are compared exactly, letter case included.
 
 **Pairing again under a name that exists** gives the same Caller a new key. The old key stops working when you approve. The Caller keeps its Policy rules and its record of calls. The approval page says that it replaces a Caller's key and starts from the tools that Caller has.
 

@@ -686,13 +686,13 @@ When the owner approves a request, the server makes a key of 32 random bytes, se
 
 ### Caller commands
 
-| Command            | Events                        | Rejected when                                                                                                                                                 |
-| ------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Pair Caller        | Caller paired                 | The name is invalid, no tool is named, a tool is not one Odin serves now, or the command's `replaces` does not say truly whether a Caller has the name.       |
-| Set Caller tools   | Caller tools changed, or none | The Caller is unknown or its key is revoked, the revision is stale, the list is empty, or a tool is neither served now nor already granted.                   |
-| Revoke Caller key  | Caller key revoked, or none   | The Caller is unknown. A key that is already revoked records nothing.                                                                                         |
-| Decide direct call | Direct call decided           | The key's hash is not the current one of the Caller, the tool is not granted, the Policy table named is not the last one recorded, or the call's id is taken. |
-| End direct call    | Direct call ended             | The call is unknown, has ended, or was not decided `allow`.                                                                                                   |
+| Command            | Events                        | Rejected when                                                                                                                                                                                     |
+| ------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Pair Caller        | Caller paired                 | The name is invalid, no tool is named, a tool is neither served now nor already granted to the Caller of that name, or the command's `replaces` does not say truly whether a Caller has the name. |
+| Set Caller tools   | Caller tools changed, or none | The Caller is unknown or its key is revoked, the revision is stale, the list is empty, or a tool is neither served now nor already granted.                                                       |
+| Revoke Caller key  | Caller key revoked, or none   | The Caller is unknown. A key that is already revoked records nothing.                                                                                                                             |
+| Decide direct call | Direct call decided           | The key's hash is not the current one of the Caller, the tool is not granted, the Policy table named is not the last one recorded, or the call's id is taken.                                     |
+| End direct call    | Direct call ended             | The call is unknown, has ended, or was not decided `allow`.                                                                                                                                       |
 
 `replaces` keeps an approval truthful. The page tells the owner whether a name is new or belongs to a Caller, and the store refuses the approval when that changed after the page loaded. A Caller's revision is the version of the last event in its stream that changed its pairing, its tools or its key.
 

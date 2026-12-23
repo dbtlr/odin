@@ -1,6 +1,7 @@
 import { ThreadStore, configuredJudge, makeScheduler, startRun, textAdapterFor } from '@odin/core';
 import type {
   ConnectionPool,
+  DrivenExecutions,
   MemoryProvider,
   OdinConfig,
   RunInForce,
@@ -8,6 +9,7 @@ import type {
   ScheduleCatalog,
   ScheduledModel,
   Scheduler,
+  StoreError,
 } from '@odin/core';
 import { Clock, Context, Duration, Effect, Option, Scope } from 'effect';
 import { loadConfig } from './config.ts';
@@ -47,6 +49,8 @@ const report = (what: string) => (error: { readonly message: string }) =>
 
 /** The longest the scheduler sleeps between looks at the Schedules. */
 const maxSleepMs = 30_000;
+/** How long it waits after a look that could not claim, so a firing that stays due is not tried without a pause. */
+const failedClaimSleepMs = 5000;
 
 export interface ServerScheduler {
   readonly scheduler: Scheduler;
@@ -71,6 +75,7 @@ export function serverScheduler({
   memory,
   inForceOf,
   liveRuns,
+  driving,
 }: {
   /** The configuration the store opened with, used whenever a later read fails. */
   readonly bootConfig: OdinConfig;
@@ -84,7 +89,9 @@ export function serverScheduler({
     register: (runId: string, stop: RunStop) => void;
     forget: (runId: string, stop: RunStop) => void;
   };
-}): Effect.Effect<ServerScheduler> {
+  /** The executions this process is driving, kept across a reload of the server's modules. */
+  readonly driving: DrivenExecutions;
+}): Effect.Effect<ServerScheduler, StoreError> {
   return Effect.gen(function* () {
     const store = Context.get(storeContext, ThreadStore);
     const config: Effect.Effect<OdinConfig> = loadConfig.pipe(
@@ -95,10 +102,10 @@ export function serverScheduler({
         }),
       ),
     );
-    const saved = readSettings(store).pipe(Effect.orDie);
+    const saved = readSettings(store);
     const settings0 = yield* saved;
     const agent0 = runtimeAgent(bootConfig, settings0);
-    const model: Effect.Effect<ScheduledModel | undefined> = Effect.gen(function* () {
+    const model: Effect.Effect<ScheduledModel | undefined, StoreError> = Effect.gen(function* () {
       const current = yield* config;
       const settings = yield* saved;
       const agent = runtimeAgent(current, settings);
@@ -145,6 +152,7 @@ export function serverScheduler({
       ...(memory !== undefined && { memory }),
       inForce: Effect.map(saved, inForceOf),
       liveRuns,
+      driving,
     });
     const inStore = <A, E>(effect: Effect.Effect<A, E, ThreadStore>) =>
       Effect.provideContext(effect, storeContext);
@@ -154,14 +162,19 @@ export function serverScheduler({
         Effect.forkIn(scope),
         Effect.asVoid,
       );
-    // Each look claims what is due, drives each new execution in the
-    // background, and delivers what it can; then it sleeps until the next
-    // firing is due, or at most half a minute.
+    // Each look claims what is due, drives in the background each execution
+    // that has no driver, which are the new ones and any a store failure left
+    // behind, and delivers what it can; then it sleeps until the next firing
+    // is due, or at most half a minute.
     const look = Effect.gen(function* () {
-      const started = yield* inStore(scheduler.claim(agentName)).pipe(
-        Effect.catch((error) => Effect.as(report('claim due firings')(error), [])),
+      const claimed = yield* inStore(scheduler.claim(agentName)).pipe(
+        Effect.as(true),
+        Effect.catch((error) => Effect.as(report('claim due firings')(error), false)),
       );
-      for (const { id } of started) {
+      const undriven = yield* inStore(scheduler.undriven).pipe(
+        Effect.catch((error) => Effect.as(report('read the active executions')(error), [])),
+      );
+      for (const id of undriven) {
         yield* continueExecution(id);
       }
       yield* inStore(scheduler.deliver).pipe(Effect.catch(report('deliver reports')));
@@ -169,7 +182,8 @@ export function serverScheduler({
         Effect.catch((error) => Effect.as(report('read the next firing')(error), null)),
       );
       const now = yield* Clock.currentTimeMillis;
-      const wait = next === null ? maxSleepMs : Math.min(Math.max(next - now, 0), maxSleepMs);
+      const least = claimed ? 0 : failedClaimSleepMs;
+      const wait = next === null ? maxSleepMs : Math.min(Math.max(next - now, least), maxSleepMs);
       yield* Effect.sleep(Duration.millis(wait));
     });
     yield* inStore(scheduler.settleAll).pipe(Effect.catch(report('settle executions')));

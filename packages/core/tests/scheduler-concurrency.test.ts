@@ -268,16 +268,12 @@ test('overlapping executions that finish out of order each report on their own f
       Effect.gen(function* () {
         yield* configured;
         yield* scheduleOn('slow', check('fleet_slow', { maxActive: 2, rule: every(10) }));
-        const ids = executionIds();
+        const { scheduler } = testScheduler({ tools: [slow] });
         yield* setTime('2027-01-04T06:10:00.000Z');
-        const first = yield* Effect.forkChild(
-          testScheduler({ tools: [slow], newId: ids }).scheduler.tick('Odin'),
-        );
+        const first = yield* Effect.forkChild(scheduler.tick('Odin'));
         yield* Deferred.await(begun[0]);
         yield* setTime('2027-01-04T06:20:00.000Z');
-        const second = yield* Effect.forkChild(
-          testScheduler({ tools: [slow], newId: ids }).scheduler.tick('Odin'),
-        );
+        const second = yield* Effect.forkChild(scheduler.tick('Odin'));
         yield* Deferred.await(begun[1]);
         yield* Deferred.succeed(gates[1], 'second firing');
         yield* Fiber.join(second);

@@ -443,14 +443,17 @@ export const retryStoppedReason =
 
 /**
  * What the model is sent as the result of a tool call that started and has no
- * recorded result when its Run is cut off, by a restart, a stop or a failure.
- * Its outcome is unknown, and Odin does not run it again.
+ * recorded result when its Run is cut off, by a restart, a stop or a failure,
+ * or when its Run goes on in the same server after the store could not record
+ * the result. Its outcome is unknown, and Odin does not run it again.
  */
 export const toolCallCutOff = {
   restart:
     'The Odin server restarted while this tool call was running, so its outcome is unknown. Odin did not run it again. Check whether it took effect before you call it again.',
   stop: 'The owner stopped the Run while this tool call was running, so its outcome is unknown.',
   failure: 'The Run failed while this tool call was running, so its outcome is unknown.',
+  unrecorded:
+    'Odin could not record the result of this tool call, so its outcome is unknown. Odin did not run it again. Check whether it took effect before you call it again.',
 } as const;
 
 /** What the model is sent for a tool call that never started because its Run ended first. */

@@ -1470,8 +1470,10 @@ export function recordRun({
       /**
        * Takes one open tool call to its end, or to a wait for the owner's
        * answer, when it ends nothing. A call to a tool the registry does not
-       * hold fails without a decision. A call that started before a restart
-       * was decided then: a read runs again, and any other call is cut off. A
+       * hold fails without a decision. A call that started and has no result
+       * was decided then: a read runs again, and any other call is cut off.
+       * Recovery already cut off such a call after a restart, so here it is one
+       * whose result the store could not record. A
        * call that asked the owner goes on from the answer. Every other call is
        * decided by the Policy before anything else, and the decision commits
        * with what the loop does with it.
@@ -1504,7 +1506,7 @@ export function recordRun({
                 : yield* endWith([], {
                     toolCallId: call.id,
                     outcome: 'cut-off',
-                    content: toolCallCutOff.restart,
+                    content: toolCallCutOff.unrecorded,
                     durationMs: null,
                   }),
             );

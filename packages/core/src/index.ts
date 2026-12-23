@@ -227,6 +227,7 @@ export {
   nextDue,
   nothingToReportMarker,
   settle as settleExecution,
+  type DrivenExecutions,
   type LiveRuns,
   type ScheduledModel,
   type Scheduler,

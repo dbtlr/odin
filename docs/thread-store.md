@@ -633,7 +633,7 @@ The Agent is offered the granted Connection tools listed now, the brief and prov
 | Completed, the action returned              | `reported` | The tool's result, or the Agent's final reply    |
 | Completed, explicitly quiet, findings only  | `quiet`    | None                                             |
 | Completed, the action failed or was refused | `failed`   | The failure, or the Agent's reply about it       |
-| Write cut off by a stop or restart          | `unknown`  | The recorded warning that the outcome is unknown |
+| Write cut off, or its result not recorded   | `unknown`  | The recorded warning that the outcome is unknown |
 | Otherwise stopped by the owner or failed    | `failed`   | Why                                              |
 
 An explicit quiet success is a direct result whose tool said `nothing` to report, or an Agent reply of exactly `NOTHING_TO_REPORT`, in a Schedule that reports findings and failures only. Anything else is reported, including a quiet indication on a failure. In `every-result` the Agent's quiet reply after success posts as "Nothing to report." A quiet reply after a failed or refused action leaves the failure visible. An interrupted write always reports its unknown outcome. No model classifies a result.
@@ -651,6 +651,12 @@ Each Schedule's executions, with their due, start, end and delivery times, outco
 ### The scheduler
 
 `makeScheduler` in `@odin/core` claims due firings (`claim`), runs an execution's Run to its end or its wait (`drive`), records the end and delivers (`settle`, `deliver`), and watches committed events (`watch`): a Run that ends in a Thread frees it for delivery, and a private Run that ends without its driver, such as a waiting execution the owner stopped, ends its execution. The Odin server starts it when the store opens, before any request and with no client attached, and looks again at the next due firing or every 30 seconds. An Approval of an execution is notified like any other, names the Schedule, links to the execution's run page under Schedules (never to its private history as a Thread), and is answered there or through `POST /api/chat/approval` with the execution's id as `threadId`; the answer is `{ "activeRun": null, "execution": <id> }`, and the scheduler continues the same execution. The owner stops a running or waiting execution through `POST /api/chat/cancel` with the execution's id as both ids.
+
+**After a store failure.** A store operation that fails for a moment can leave an execution with no driver: a claim fails after it started some executions, a driver cannot read its execution, an answer commits while the driver that should take it up fails, or neither a step of the Run nor the Run's failure can be recorded. Each look therefore drives every execution that has not ended, is not waiting for the owner, and has no driver in this process (`undriven`). The executions a claim just started are found the same way. No other process can be driving one, because [one server process holds the store](#the-servers-claim). The record of what is being driven belongs to the process, so a reload of the development server's modules does not lose it.
+
+An execution picked up this way goes on under its own Run from its last recorded step, with no Recover Run and no new event. A call with a recorded result never runs again, an answered Approval stands, a read with no recorded result runs again, and any other started call is recorded as `cut-off`, with the reason that Odin could not record its result. The bound of two attempts per step counts restarts only; the limit of 50 Model calls bounds a Run that is picked up again and again. A Run whose failure was recorded has ended, so its execution ends as `failed` and is not picked up.
+
+A look that cannot claim, including because the saved settings cannot be read, logs why, still drives and delivers what it can, and waits at least five seconds before the next look.
 
 ### Managing Schedules
 
@@ -692,7 +698,7 @@ The owner stops a Run that is `running` or `waiting`, for example to end a reply
 
 When the Run ends before the stop takes hold, for example because the model finishes or another stop is recorded first, the Run keeps that outcome and the request is answered with 409 and a body that says how the Run ended. When the stop cannot be recorded, the Run is recorded as failed, as step 7 of [A chat message](#a-chat-message) says, and the request is answered with 500.
 
-A Run that is `running` in the store but that this server process is not running has nothing to abort: either its stream never started, or step 7 could not record how it ended. Stopping it records Stop Run alone, which frees its Thread without waiting for [recovery at boot](#recovery-at-boot).
+A Run that is `running` in the store but that this server process is not running has nothing to abort: either its stream never started, or step 7 could not record how it ended. Stopping it records Stop Run alone, which frees its Thread without waiting for [recovery at boot](#recovery-at-boot). Such a Run of a Schedule's execution goes on at [the scheduler's](#the-scheduler) next look unless it is stopped first.
 
 A `waiting` Run holds no process either, so stopping it records Stop Run alone, which retires its Approvals unanswered ([Waiting for the owner](#waiting-for-the-owner)). A Run that waits before the stop takes hold is stopped this way too, and the request is answered with 204.
 

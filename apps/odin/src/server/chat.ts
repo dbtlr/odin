@@ -926,11 +926,15 @@ function followRun(request: Request): Response {
 
 /**
  * Answers a request of an MCP client (docs/configuration.md, "Odin's MCP
- * server"), or 404 when Odin serves no tools.
+ * server"), or 404 when Odin serves no tools. With no section it does not need
+ * the store, so a store that cannot open changes nothing.
  */
 export function respondToMcp(request: Request): Effect.Effect<Response> {
   return Effect.gen(function* () {
-    yield* threadStoreFor(yield* loadConfig);
+    const config = yield* loadConfig;
+    if (config.mcp !== undefined) {
+      yield* threadStoreFor(config);
+    }
     const answer = mcpServer;
     return answer === undefined
       ? Response.json({ error: 'Odin serves no tools to MCP clients.' }, { status: 404 })

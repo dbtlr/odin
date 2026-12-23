@@ -30,7 +30,7 @@ afterEach(async () => {
 });
 
 /** Starts Odin with `mcp` as its file's section, or with none, and answers a function that makes its URLs. */
-async function startOdin(mcp?: unknown): Promise<(path: string) => URL> {
+async function startOdin(mcp?: unknown, storeFile = 'odin.db'): Promise<(path: string) => URL> {
   await writeFile(
     join(directory, 'odin.config.json'),
     JSON.stringify({
@@ -44,7 +44,7 @@ async function startOdin(mcp?: unknown): Promise<(path: string) => URL> {
           apiKeyEnv: 'ODIN_TEST_MODEL_KEY',
         },
       },
-      store: { file: join(directory, 'odin.db') },
+      store: { file: join(directory, storeFile) },
       ...(mcp !== undefined && { mcp }),
     }),
   );
@@ -53,6 +53,17 @@ async function startOdin(mcp?: unknown): Promise<(path: string) => URL> {
   const origin = app.resolvedUrls?.local[0];
   return (path) => new URL(path, origin);
 }
+
+/** Asks `/mcp` for its tools with a bare request, to read the HTTP status. */
+const listTools = (url: (path: string) => URL) =>
+  fetch(url('/mcp'), {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  });
 
 test('a client lists and calls the served tools, and a saved Policy decides the next call', async () => {
   const names = [
@@ -97,14 +108,13 @@ test.each([
 ])('with %s, /mcp answers 404 and the rest of Odin works', async (_what, mcp) => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   const url = await startOdin(mcp);
-  const answer = await fetch(url('/mcp'), {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      accept: 'application/json, text/event-stream',
-    },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
-  });
+  const answer = await listTools(url);
   expect(answer.status).toBe(404);
   expect((await fetch(url('/api/threads'))).status).toBe(200);
+});
+
+test('with no section, /mcp answers 404 even when the Thread store cannot open', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const url = await startOdin(undefined, 'missing/odin.db');
+  expect((await listTools(url)).status).toBe(404);
 });

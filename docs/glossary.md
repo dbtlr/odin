@@ -95,6 +95,10 @@ The result of an execution intended for its destination Thread. A delivered repo
 **Advance approval**:
 The owner's permission for the scheduler to invoke one fixed, versioned tool call once per firing of a particular Schedule.
 
+**Caller**:
+A party outside Odin, such as a coding session in another project, that calls Odin. A Caller has no name until it completes Pairing, and Odin cannot tell one unnamed Caller from another. A Caller is never a Workspace.
+_Avoid_: Client, paired Workspace, requester
+
 ### Planned terms
 
 **Workspace**:
@@ -109,16 +113,12 @@ _Avoid_: Engine, runtime, backend
 The per-machine daemon of the separate Handspike system. Write the name in full to distinguish it from an Agent hosted by Odin.
 _Avoid_: Agent (unqualified), node agent
 
-**Caller**:
-A party outside Odin, such as a coding session in another project, that has completed Pairing and makes Requests. A Caller is never a Workspace.
-_Avoid_: Client, paired Workspace, requester
-
 **Request**:
-A call that a Caller makes to Odin under that Caller’s Principal.
+A call that a paired Caller makes to Odin under that Caller’s Principal. An unnamed Caller’s call to one of Odin’s tools is not a Request.
 _Avoid_: Ask, ticket, message
 
 **Pairing**:
-The one-time exchange that gives a Caller a key bound to its Principal.
+The one-time exchange that gives a Caller a name and a key bound to its Principal.
 _Avoid_: Registration, login, enrollment
 
 **Trigger**:

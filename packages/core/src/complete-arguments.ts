@@ -20,6 +20,7 @@ interface OwnRequest {
 }
 
 const part = (source: string) => new RegExp(source, 'u');
+/** Every tool Odin defines, by name. One whose request always shows what its call does names no arguments. */
 const ownRequests = new Map<string, OwnRequest>(
   Object.entries({
     create_topic: { names: ['name'], question: [part(`the Topic “${argument}”`), 'this Topic'] },
@@ -52,8 +53,22 @@ const ownRequests = new Map<string, OwnRequest>(
       names: ['scheduleId', 'executionId'],
       question: [part(`the Schedule ${argument}`), 'a Schedule'],
     },
+    list_schedules: { names: [] },
+    // The slip of a Schedule's proposal shows its own scope.
+    create_schedule: { names: [] },
+    edit_schedule: { names: [] },
+    // The request names the Schedule its id stands for.
+    pause_schedule: { names: [] },
+    resume_schedule: { names: [] },
+    delete_schedule: { names: [] },
+    // The request names the brief in Odin's own words, `user` or `memory`.
+    read_brief: { names: [] },
+    read_memory_profile: { names: [] },
   } satisfies Record<string, OwnRequest>),
 );
+
+/** Whether `ownRequests` says how Odin's own tool `toolName` asks. `leftOut` takes a tool without an entry to show everything. */
+export const hasRequestEntry = (toolName: string): boolean => ownRequests.has(toolName);
 
 const decodeArguments = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.JsonObject));
 

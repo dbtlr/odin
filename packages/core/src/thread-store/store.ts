@@ -6,6 +6,8 @@ import { SqlClient } from 'effect/sql';
 import type { SqlError } from 'effect/sql/SqlError';
 import type { AttachmentRef } from '../attachments.ts';
 import { inlineTextLimit, textContentType } from '../attachments.ts';
+import type { CallerCommand, CallerRecord, DirectCallRecord } from '../callers/decide.ts';
+import { makeCallerRecords } from './callers.ts';
 import { chatViewOf } from './chat-view.ts';
 import type { ChatView } from './chat-view.ts';
 import { CommandRejected, decide, emptyDecisionState } from './decider.ts';
@@ -362,6 +364,17 @@ export class ThreadStore extends Context.Service<
     ) => Effect.Effect<{ readonly from: number; readonly summary: string | null }, StoreError>;
     /** Ended executions whose report waits for delivery, oldest first. */
     readonly pendingReports: Effect.Effect<ReadonlyArray<ExecutionRecord>, StoreError>;
+    /** Every Caller by name, those whose key is revoked included. */
+    readonly callers: Effect.Effect<ReadonlyArray<CallerRecord>, StoreError>;
+    /** The paired Caller whose current key has this SHA-256 hash. */
+    readonly callerByKey: (
+      keyHash: string,
+    ) => Effect.Effect<Option.Option<CallerRecord>, StoreError>;
+    /** A Caller's direct calls, newest first: `limit` after `skip`. */
+    readonly directCalls: (
+      caller: string,
+      page?: { readonly limit?: number; readonly skip?: number },
+    ) => Effect.Effect<ReadonlyArray<DirectCallRecord>, StoreError>;
     /** Clears every projection and applies the whole log again. */
     readonly rebuildProjections: Effect.Effect<void, StoreError>;
     /** Committed events, in log order, from the moment of subscribing. */
@@ -644,6 +657,7 @@ export const makeThreadStore = Effect.gen(function* () {
   const historySearch = makeHistorySearch(sql);
   const historyPages = makeHistoryPages(sql);
   const scheduleRecords = makeScheduleRecords(sql);
+  const callerRecords = makeCallerRecords(sql);
   const judgeVerdicts = makeJudgeVerdicts(sql);
 
   const agent = (name: string) =>
@@ -844,6 +858,9 @@ export const makeThreadStore = Effect.gen(function* () {
             (command.advanceApproval || command.approvalShownToJudge))
             ? yield* scheduleState(command)
             : emptyDecisionState.scheduling,
+        calling: isCallerCommand(command)
+          ? yield* callerState(command)
+          : emptyDecisionState.calling,
         context:
           command._tag === 'CompactThread' && Option.isSome(runRecord)
             ? yield* compactionContext(runRecord.value.threadId)
@@ -884,6 +901,23 @@ export const makeThreadStore = Effect.gen(function* () {
         threads: keyed(threadRecord, (record) => record.id),
         inputs: keyed(inputRecord, (record) => record.id),
         runs,
+      };
+    });
+
+  /** Loads the records a command about a Caller is decided against. */
+  const callerState = (command: CallerCommand) =>
+    Effect.gen(function* () {
+      const byKey = command._tag === 'DecideDirectCall';
+      const [caller, call] = yield* Effect.all([
+        byKey
+          ? callerRecords.callerBy('key_hash', command.keyHash)
+          : callerRecords.callerBy('name', command.name),
+        'callId' in command ? callerRecords.directCall(command.callId) : Effect.succeedNone,
+      ]).pipe(Effect.mapError(toStoreError));
+      return {
+        caller: Option.getOrNull(caller),
+        call: Option.getOrNull(call),
+        policyTable: byKey ? ((yield* lastPolicyTable)?.id ?? null) : null,
       };
     });
 
@@ -1159,6 +1193,12 @@ export const makeThreadStore = Effect.gen(function* () {
       case 'ExecutionStarted':
       case 'ExecutionEnded':
         return scheduleRecords.project(stored);
+      case 'CallerPaired':
+      case 'CallerToolsChanged':
+      case 'CallerKeyRevoked':
+      case 'DirectCallDecided':
+      case 'DirectCallEnded':
+        return callerRecords.project(stored);
       case 'ReportDelivered':
         // The report becomes an entry of its destination Thread's history.
         return Effect.andThen(
@@ -1534,6 +1574,7 @@ export const makeThreadStore = Effect.gen(function* () {
         yield* sql`DELETE FROM approvals`;
         yield* historySearch.clear;
         yield* scheduleRecords.clear;
+        yield* callerRecords.clear;
         const log = yield* events;
         yield* Effect.forEach(log, project, { discard: true });
       }),
@@ -1681,6 +1722,11 @@ export const makeThreadStore = Effect.gen(function* () {
       scheduleRecords.skippedOf(scheduleId, limit).pipe(Effect.mapError(toStoreError)),
     activeExecutions: scheduleRecords.activeExecutions.pipe(Effect.mapError(toStoreError)),
     pendingReports: scheduleRecords.pendingReports.pipe(Effect.mapError(toStoreError)),
+    callers: callerRecords.callers.pipe(Effect.mapError(toStoreError)),
+    callerByKey: (keyHash) =>
+      callerRecords.callerBy('key_hash', keyHash).pipe(Effect.mapError(toStoreError)),
+    directCalls: (caller, { limit = 20, skip = 0 } = {}) =>
+      callerRecords.directCallsOf(caller, limit, skip).pipe(Effect.mapError(toStoreError)),
     failureReason: (runId) =>
       Effect.map(
         rows(
@@ -1761,4 +1807,16 @@ const scheduleCommands: ReadonlySet<string> = new Set([
 
 function isScheduleCommand(command: Command): command is ScheduleCommand {
   return scheduleCommands.has(command._tag);
+}
+
+const callerCommands: ReadonlySet<string> = new Set([
+  'PairCaller',
+  'SetCallerTools',
+  'RevokeCallerKey',
+  'DecideDirectCall',
+  'EndDirectCall',
+] satisfies ReadonlyArray<CallerCommand['_tag']>);
+
+function isCallerCommand(command: Command): command is CallerCommand {
+  return callerCommands.has(command._tag);
 }

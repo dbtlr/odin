@@ -13,10 +13,12 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as SwDotjsRouteImport } from './routes/sw[.]js'
+import { Route as ApiCallersRouteImport } from './routes/api/callers'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
 import { Route as ApiPolicyRouteImport } from './routes/api/policy'
 import { Route as ApiSchedulesRouteImport } from './routes/api/schedules'
 import { Route as ApiThreadsRouteImport } from './routes/api/threads'
+import { Route as McpPairRouteImport } from './routes/mcp.pair'
 import { Route as ApiAgentAvatarRouteImport } from './routes/api/agent.avatar'
 import { Route as ApiAgentModelsRouteImport } from './routes/api/agent.models'
 import { Route as ApiAgentSettingsRouteImport } from './routes/api/agent.settings'
@@ -24,6 +26,7 @@ import { Route as ApiAttachmentsIdRouteImport } from './routes/api/attachments.$
 import { Route as ApiChatApprovalRouteImport } from './routes/api/chat.approval'
 import { Route as ApiChatCancelRouteImport } from './routes/api/chat.cancel'
 import { Route as ApiPolicyVerdictsRouteImport } from './routes/api/policy.verdicts'
+import { Route as McpPairKeyRouteImport } from './routes/mcp.pair.key'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -45,6 +48,11 @@ const SwDotjsRoute = SwDotjsRouteImport.update({
   path: '/sw.js',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCallersRoute = ApiCallersRouteImport.update({
+  id: '/api/callers',
+  path: '/api/callers',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiChatRoute = ApiChatRouteImport.update({
   id: '/api/chat',
   path: '/api/chat',
@@ -64,6 +72,11 @@ const ApiThreadsRoute = ApiThreadsRouteImport.update({
   id: '/api/threads',
   path: '/api/threads',
   getParentRoute: () => rootRouteImport,
+} as any)
+const McpPairRoute = McpPairRouteImport.update({
+  id: '/pair',
+  path: '/pair',
+  getParentRoute: () => McpRoute,
 } as any)
 const ApiAgentAvatarRoute = ApiAgentAvatarRouteImport.update({
   id: '/api/agent/avatar',
@@ -100,16 +113,23 @@ const ApiPolicyVerdictsRoute = ApiPolicyVerdictsRouteImport.update({
   path: '/verdicts',
   getParentRoute: () => ApiPolicyRoute,
 } as any)
+const McpPairKeyRoute = McpPairKeyRouteImport.update({
+  id: '/key',
+  path: '/key',
+  getParentRoute: () => McpPairRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/chat': typeof ChatRoute
-  '/mcp': typeof McpRoute
+  '/mcp': typeof McpRouteWithChildren
   '/sw.js': typeof SwDotjsRoute
+  '/api/callers': typeof ApiCallersRoute
   '/api/chat': typeof ApiChatRouteWithChildren
   '/api/policy': typeof ApiPolicyRouteWithChildren
   '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
+  '/mcp/pair': typeof McpPairRouteWithChildren
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
   '/api/agent/models': typeof ApiAgentModelsRoute
   '/api/agent/settings': typeof ApiAgentSettingsRoute
@@ -117,16 +137,19 @@ export interface FileRoutesByFullPath {
   '/api/chat/approval': typeof ApiChatApprovalRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
   '/api/policy/verdicts': typeof ApiPolicyVerdictsRoute
+  '/mcp/pair/key': typeof McpPairKeyRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/chat': typeof ChatRoute
-  '/mcp': typeof McpRoute
+  '/mcp': typeof McpRouteWithChildren
   '/sw.js': typeof SwDotjsRoute
+  '/api/callers': typeof ApiCallersRoute
   '/api/chat': typeof ApiChatRouteWithChildren
   '/api/policy': typeof ApiPolicyRouteWithChildren
   '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
+  '/mcp/pair': typeof McpPairRouteWithChildren
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
   '/api/agent/models': typeof ApiAgentModelsRoute
   '/api/agent/settings': typeof ApiAgentSettingsRoute
@@ -134,17 +157,20 @@ export interface FileRoutesByTo {
   '/api/chat/approval': typeof ApiChatApprovalRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
   '/api/policy/verdicts': typeof ApiPolicyVerdictsRoute
+  '/mcp/pair/key': typeof McpPairKeyRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/chat': typeof ChatRoute
-  '/mcp': typeof McpRoute
+  '/mcp': typeof McpRouteWithChildren
   '/sw.js': typeof SwDotjsRoute
+  '/api/callers': typeof ApiCallersRoute
   '/api/chat': typeof ApiChatRouteWithChildren
   '/api/policy': typeof ApiPolicyRouteWithChildren
   '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
+  '/mcp/pair': typeof McpPairRouteWithChildren
   '/api/agent/avatar': typeof ApiAgentAvatarRoute
   '/api/agent/models': typeof ApiAgentModelsRoute
   '/api/agent/settings': typeof ApiAgentSettingsRoute
@@ -152,6 +178,7 @@ export interface FileRoutesById {
   '/api/chat/approval': typeof ApiChatApprovalRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
   '/api/policy/verdicts': typeof ApiPolicyVerdictsRoute
+  '/mcp/pair/key': typeof McpPairKeyRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -160,10 +187,12 @@ export interface FileRouteTypes {
     | '/chat'
     | '/mcp'
     | '/sw.js'
+    | '/api/callers'
     | '/api/chat'
     | '/api/policy'
     | '/api/schedules'
     | '/api/threads'
+    | '/mcp/pair'
     | '/api/agent/avatar'
     | '/api/agent/models'
     | '/api/agent/settings'
@@ -171,16 +200,19 @@ export interface FileRouteTypes {
     | '/api/chat/approval'
     | '/api/chat/cancel'
     | '/api/policy/verdicts'
+    | '/mcp/pair/key'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/chat'
     | '/mcp'
     | '/sw.js'
+    | '/api/callers'
     | '/api/chat'
     | '/api/policy'
     | '/api/schedules'
     | '/api/threads'
+    | '/mcp/pair'
     | '/api/agent/avatar'
     | '/api/agent/models'
     | '/api/agent/settings'
@@ -188,16 +220,19 @@ export interface FileRouteTypes {
     | '/api/chat/approval'
     | '/api/chat/cancel'
     | '/api/policy/verdicts'
+    | '/mcp/pair/key'
   id:
     | '__root__'
     | '/'
     | '/chat'
     | '/mcp'
     | '/sw.js'
+    | '/api/callers'
     | '/api/chat'
     | '/api/policy'
     | '/api/schedules'
     | '/api/threads'
+    | '/mcp/pair'
     | '/api/agent/avatar'
     | '/api/agent/models'
     | '/api/agent/settings'
@@ -205,13 +240,15 @@ export interface FileRouteTypes {
     | '/api/chat/approval'
     | '/api/chat/cancel'
     | '/api/policy/verdicts'
+    | '/mcp/pair/key'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ChatRoute: typeof ChatRoute
-  McpRoute: typeof McpRoute
+  McpRoute: typeof McpRouteWithChildren
   SwDotjsRoute: typeof SwDotjsRoute
+  ApiCallersRoute: typeof ApiCallersRoute
   ApiChatRoute: typeof ApiChatRouteWithChildren
   ApiPolicyRoute: typeof ApiPolicyRouteWithChildren
   ApiSchedulesRoute: typeof ApiSchedulesRoute
@@ -252,6 +289,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SwDotjsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/callers': {
+      id: '/api/callers'
+      path: '/api/callers'
+      fullPath: '/api/callers'
+      preLoaderRoute: typeof ApiCallersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/chat': {
       id: '/api/chat'
       path: '/api/chat'
@@ -279,6 +323,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/api/threads'
       preLoaderRoute: typeof ApiThreadsRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/mcp/pair': {
+      id: '/mcp/pair'
+      path: '/pair'
+      fullPath: '/mcp/pair'
+      preLoaderRoute: typeof McpPairRouteImport
+      parentRoute: typeof McpRoute
     }
     '/api/agent/avatar': {
       id: '/api/agent/avatar'
@@ -329,8 +380,36 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPolicyVerdictsRouteImport
       parentRoute: typeof ApiPolicyRoute
     }
+    '/mcp/pair/key': {
+      id: '/mcp/pair/key'
+      path: '/key'
+      fullPath: '/mcp/pair/key'
+      preLoaderRoute: typeof McpPairKeyRouteImport
+      parentRoute: typeof McpPairRoute
+    }
   }
 }
+
+interface McpPairRouteChildren {
+  McpPairKeyRoute: typeof McpPairKeyRoute
+}
+
+const McpPairRouteChildren: McpPairRouteChildren = {
+  McpPairKeyRoute: McpPairKeyRoute,
+}
+
+const McpPairRouteWithChildren =
+  McpPairRoute._addFileChildren(McpPairRouteChildren)
+
+interface McpRouteChildren {
+  McpPairRoute: typeof McpPairRouteWithChildren
+}
+
+const McpRouteChildren: McpRouteChildren = {
+  McpPairRoute: McpPairRouteWithChildren,
+}
+
+const McpRouteWithChildren = McpRoute._addFileChildren(McpRouteChildren)
 
 interface ApiChatRouteChildren {
   ApiChatApprovalRoute: typeof ApiChatApprovalRoute
@@ -360,8 +439,9 @@ const ApiPolicyRouteWithChildren = ApiPolicyRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ChatRoute: ChatRoute,
-  McpRoute: McpRoute,
+  McpRoute: McpRouteWithChildren,
   SwDotjsRoute: SwDotjsRoute,
+  ApiCallersRoute: ApiCallersRoute,
   ApiChatRoute: ApiChatRouteWithChildren,
   ApiPolicyRoute: ApiPolicyRouteWithChildren,
   ApiSchedulesRoute: ApiSchedulesRoute,

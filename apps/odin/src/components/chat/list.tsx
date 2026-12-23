@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@ui-sdk/react/button';
+import { CallerLamp } from '../settings/glyphs.tsx';
 import { AnswerAction } from './approval.tsx';
 import type { ApprovalAnswer } from '@odin/core';
 import {
@@ -19,10 +20,49 @@ import {
   settledTime,
 } from './status.tsx';
 
+/** A pairing request that waits for the owner, as a row in Needs you. */
+export interface PairingRow {
+  readonly id: string;
+  readonly name: string;
+  readonly requestedAt: string;
+}
+
+function PairingRequestRow({
+  request: { id, name, requestedAt },
+  selected,
+  review,
+}: {
+  readonly request: PairingRow;
+  readonly selected?: string;
+  readonly review: (id: string) => void;
+}) {
+  return (
+    <div className="thread-row" data-pairing={id}>
+      <Link to="/chat" search={{ thread: selected, settings: 'callers', pairing: id }}>
+        <span className="row-label">
+          <span>{name}</span>
+          <time dateTime={requestedAt}>{activity(requestedAt)}</time>
+        </span>
+        <span className="row-status" data-action>
+          <CallerLamp />
+          Wants to pair
+        </span>
+      </Link>
+      <Button className="row-action" aria-label={`Review ${name}`} onClick={() => review(id)}>
+        <span>Review</span>
+      </Button>
+    </div>
+  );
+}
+
 interface ListProps {
   readonly topics: ReadonlyArray<Topic>;
   readonly rows: ReadonlyArray<ThreadSummary>;
   readonly selected?: string;
+  /** Pairing requests, which lead Needs you because they expire. */
+  readonly pairing?: ReadonlyArray<PairingRow>;
+  /** Opens the approval of a pairing request. */
+  readonly review?: (id: string) => void;
   readonly retry: (row: ThreadSummary) => void;
   /** Answers an Approval from a row's Answer action. */
   readonly answer?: (
@@ -74,6 +114,8 @@ export function ThreadList({
   rows,
   topics,
   selected,
+  pairing = [],
+  review = () => {},
   retry,
   answer,
   name,
@@ -94,7 +136,7 @@ export function ThreadList({
     const timer = window.setInterval(() => tick((t) => t + 1), 1000);
     return () => window.clearInterval(timer);
   }, [working]);
-  if (!rows.length && !heading) {
+  if (!rows.length && !heading && !pairing.length) {
     return null;
   }
   return (
@@ -103,9 +145,13 @@ export function ThreadList({
       {!rows.length && empty}
       {[...groups].map(
         ([title, group]) =>
-          group.length > 0 && (
+          (group.length > 0 || (title === 'Needs you' && pairing.length > 0)) && (
             <section key={title} className={title === 'Needs you' ? 'needs' : undefined}>
               <h2>{title}</h2>
+              {title === 'Needs you' &&
+                pairing.map((request) => (
+                  <PairingRequestRow key={request.id} {...{ request, selected, review }} />
+                ))}
               {group.map((row) => {
                 const { threadId } = row;
                 const latest = rowEntry(row);

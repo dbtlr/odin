@@ -94,6 +94,33 @@ const kinds = {
   ),
 } as const;
 
+/** A kind's glyph on the lamp's disc. */
+function Lamp({ children }: { readonly children: ReactNode }) {
+  return (
+    <span aria-hidden="true" className="lamp">
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 12 12"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        {children}
+      </svg>
+    </span>
+  );
+}
+
+/** A Caller that waits for the owner: the incoming arrow, on the lamp. */
+export const CallerLamp = () => (
+  <Lamp>
+    <path d="M9.6 2.4 3 9M3 4.6V9h4.4" />
+  </Lamp>
+);
+
 /** The status line's glyph for a phrase list. The general waiting list has none. */
 export function StateGlyph({ list }: { readonly list: PhraseKey }) {
   if (list === 'thinking' || list === 'replying') {
@@ -108,20 +135,5 @@ export function StateGlyph({ list }: { readonly list: PhraseKey }) {
   if (list === 'waiting') {
     return null;
   }
-  return (
-    <span aria-hidden="true" className="lamp">
-      <svg
-        width="12"
-        height="12"
-        viewBox="0 0 12 12"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        {kinds[list]}
-      </svg>
-    </span>
-  );
+  return <Lamp>{kinds[list]}</Lamp>;
 }

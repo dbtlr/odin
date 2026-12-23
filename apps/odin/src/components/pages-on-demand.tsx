@@ -2,7 +2,7 @@ import { use, useEffect } from 'react';
 import type { ComponentType } from 'react';
 import { Notice } from './chat/composer.tsx';
 
-// The Settings section pages, the Policy page and the Schedule pages open in
+// The Settings section pages, the Policy, Callers and Schedule pages open in
 // the Thread's region only when the owner asks for one, so they load on
 // demand. That keeps them, and the form components only they use, out of the
 // chat's first load.
@@ -63,6 +63,9 @@ export function onDemand<P extends object>(load: () => Promise<ComponentType<P>>
 export const PolicyPage = onDemand(() =>
   import('./settings/policy/policy-page.tsx').then((module) => module.PolicyPage),
 );
+export const CallersPage = onDemand(() =>
+  import('./settings/callers/callers-page.tsx').then((module) => module.CallersPage),
+);
 export const SectionPage = onDemand(() =>
   import('./settings/section-page.tsx').then((module) => module.SectionPage),
 );
@@ -72,7 +75,12 @@ export const ScheduleRegion = onDemand(() =>
 
 /** Loads every on-demand page's code. */
 export async function loadPages(): Promise<void> {
-  await Promise.all([PolicyPage.preload(), SectionPage.preload(), ScheduleRegion.preload()]);
+  await Promise.all([
+    PolicyPage.preload(),
+    CallersPage.preload(),
+    SectionPage.preload(),
+    ScheduleRegion.preload(),
+  ]);
 }
 
 // A failed preload is not an error: the page's own render fetches it again.

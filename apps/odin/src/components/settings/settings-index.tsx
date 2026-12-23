@@ -2,7 +2,8 @@ import { Link } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 import { sections } from './api.ts';
 import type { AgentSettings, Section } from './api.ts';
-import { Alert, Pen, Still } from './glyphs.tsx';
+import type { CallersState } from './callers/use-callers.ts';
+import { Alert, CallerLamp, Pen, Still } from './glyphs.tsx';
 import { phrasesSummary } from '../../status-phrases.ts';
 import type { AgentSettingsState, SaveState } from './use-agent-settings.ts';
 import type { PolicyState } from './policy/use-policy.ts';
@@ -92,6 +93,42 @@ export function policyMarker({ view, draft, save }: PolicyState): Marker | undef
   return unreadable === undefined ? undefined : { glyph: <Alert />, text: unreadable };
 }
 
+/**
+ * The Callers row's marker. A waiting request outranks an unsaved edit,
+ * because it expires; a save in progress or refused outranks both. What is
+ * kept of a request that is gone, or of a Caller revoked since, does not count.
+ */
+export function callersMarker({ view, edits, saves }: CallersState): Marker | undefined {
+  const paired = new Set(
+    view?.callers.flatMap(({ name, status }) => (status === 'paired' ? [name] : [])),
+  );
+  const requests = new Set(view?.waiting.map(({ id }) => id));
+  const standing = new Set(
+    [...saves].flatMap(([key, { kind }]) => (paired.has(key) || requests.has(key) ? [kind] : [])),
+  );
+  if (standing.has('pending')) {
+    return { glyph: <Still />, text: 'Saving…' };
+  }
+  if (standing.has('refused')) {
+    return { glyph: <Alert />, text: 'Not saved, change refused' };
+  }
+  const waiting = view?.waiting.length ?? 0;
+  if (waiting > 0) {
+    return {
+      glyph: <CallerLamp />,
+      text: waiting === 1 ? '1 project wants to pair' : `${waiting} projects want to pair`,
+    };
+  }
+  return [...edits.keys()].some((name) => paired.has(name))
+    ? { glyph: <Pen />, text: 'Edited, not saved' }
+    : undefined;
+}
+
+function callersSummary({ view }: CallersState): string {
+  const paired = view?.callers.filter(({ status }) => status === 'paired').length;
+  return paired === undefined ? '…' : paired === 0 ? 'None paired' : `${paired} paired`;
+}
+
 /** A row's second line: its marker, cut at its end when the column is narrow, or else its summary. */
 function RowStatus({ mark, summary }: { readonly mark?: Marker; readonly summary: string }) {
   return mark ? (
@@ -110,12 +147,13 @@ interface IndexProps {
   readonly theme?: string;
   readonly state: AgentSettingsState;
   readonly policy: PolicyState;
+  readonly callers: CallersState;
   /** The open section's row at desktop width, or none on a phone. */
-  readonly open?: Section | 'policy';
+  readonly open?: Section | 'policy' | 'callers';
   readonly thread?: string;
 }
 
-export function SettingsIndex({ state, policy, open, thread, theme }: IndexProps) {
+export function SettingsIndex({ state, policy, callers, open, thread, theme }: IndexProps) {
   const { settings, drafts, saves } = state;
   return (
     <nav aria-label="Settings" className="settings-index">
@@ -150,6 +188,18 @@ export function SettingsIndex({ state, policy, open, thread, theme }: IndexProps
             mark={policyMarker(policy)}
             summary={policy.view ? policySummary(policy.view) : '…'}
           />
+        </Link>
+      </div>
+      <div className="thread-row" data-open={open === 'callers'}>
+        <Link
+          to="/chat"
+          search={{ thread, settings: 'callers' }}
+          aria-current={open === 'callers' ? 'page' : undefined}
+        >
+          <span className="row-label">
+            <span>Callers</span>
+          </span>
+          <RowStatus mark={callersMarker(callers)} summary={callersSummary(callers)} />
         </Link>
       </div>
       <div className="thread-row">

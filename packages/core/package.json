@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./attachments": "./src/attachments.ts",
+    "./callers/name": "./src/callers/name.ts",
     "./schedules/describe": "./src/schedules/describe.ts",
     "./schedules/model": "./src/schedules/model.ts",
     "./schedules/rules": "./src/schedules/rules.ts",

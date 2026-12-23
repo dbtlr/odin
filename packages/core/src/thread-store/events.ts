@@ -847,6 +847,52 @@ export const ReportDelivered = Schema.TaggedStruct('ReportDelivered', {
   report: ScheduleReport,
 });
 
+/**
+ * The owner paired a Caller: its key, as a hash alone, and the tools it may
+ * call. A second one under the same name replaces both.
+ */
+export const CallerPaired = Schema.TaggedStruct('CallerPaired', {
+  callerName: Schema.String,
+  keyHash: Schema.String,
+  tools: Schema.Array(Schema.String),
+});
+
+/** The owner changed the tools a Caller may call, to this whole list. */
+export const CallerToolsChanged = Schema.TaggedStruct('CallerToolsChanged', {
+  callerName: Schema.String,
+  tools: Schema.Array(Schema.String),
+});
+
+/** The owner revoked a Caller's key. */
+export const CallerKeyRevoked = Schema.TaggedStruct('CallerKeyRevoked', {
+  callerName: Schema.String,
+});
+
+/** The Policy decided a Caller's direct call. Only `allow` runs it. */
+export const DirectCallDecided = Schema.TaggedStruct('DirectCallDecided', {
+  callerName: Schema.String,
+  callId: Schema.String,
+  tool: Schema.String,
+  toolClass: ToolClass,
+  arguments: Schema.String,
+  outcome: PolicyOutcome,
+  rule: PolicyRuleRef,
+  tableId: Schema.String,
+  raisedForUnreadableRule: Schema.Boolean,
+});
+
+/** How an allowed direct call ended: the tool returned or failed. */
+export const DirectCallOutcome = Schema.Literals(['returned', 'failed']);
+
+/** An allowed direct call ended. `content` is the text the Caller was sent. */
+export const DirectCallEnded = Schema.TaggedStruct('DirectCallEnded', {
+  callerName: Schema.String,
+  callId: Schema.String,
+  outcome: DirectCallOutcome,
+  content: Schema.String,
+  durationMs: Schema.Number,
+});
+
 /** Every event the Thread store records, at its current version. */
 export const OdinEvent = Schema.Union([
   AgentConfigured,
@@ -887,6 +933,11 @@ export const OdinEvent = Schema.Union([
   ExecutionStarted,
   ExecutionEnded,
   ReportDelivered,
+  CallerPaired,
+  CallerToolsChanged,
+  CallerKeyRevoked,
+  DirectCallDecided,
+  DirectCallEnded,
 ]);
 export type OdinEvent = typeof OdinEvent.Type;
 export type OdinEventType = OdinEvent['_tag'];
@@ -931,18 +982,26 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   ExecutionStarted: 1,
   ExecutionEnded: 1,
   ReportDelivered: 1,
+  CallerPaired: 1,
+  CallerToolsChanged: 1,
+  CallerKeyRevoked: 1,
+  DirectCallDecided: 1,
+  DirectCallEnded: 1,
 };
 
 /** The stream of the Policy's tables: the Odin server has one Policy. */
 export const policyStream = 'policy';
 
 /**
- * The stream an event belongs to: its Agent's, its Schedule's, its Thread's,
- * or the Policy's. A delivered report belongs to its destination Thread.
+ * The stream an event belongs to: its Agent's, its Schedule's, its Caller's,
+ * its Thread's, or the Policy's. A delivered report belongs to its destination Thread.
  */
 export function streamIdOf(event: OdinEvent): string {
   if ('scheduleId' in event && !('threadId' in event)) {
     return `schedule:${event.scheduleId}`;
+  }
+  if ('callerName' in event) {
+    return `caller:${event.callerName}`;
   }
   if ('agentId' in event) {
     return `agent:${event.agentId}`;

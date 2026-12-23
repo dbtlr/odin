@@ -1,20 +1,7 @@
 import { Button } from '@ui-sdk/react/button';
-import {
-  Drawer,
-  DrawerBackdrop,
-  DrawerContent,
-  DrawerTitle,
-  DrawerTrigger,
-} from '@ui-sdk/react/drawer';
-import {
-  Popover,
-  PopoverArrow,
-  PopoverContent,
-  PopoverTitle,
-  PopoverTrigger,
-} from '@ui-sdk/react/popover';
 import { useEffect, useRef, useState } from 'react';
 import type { ScheduleView } from '../../schedule-api.ts';
+import { ActionPopup } from '../action-popup.tsx';
 import { Notice } from '../chat/composer.tsx';
 import { TopicIcon } from '../chat/topic-icon.tsx';
 import { explanation } from '../chat/use-threads.ts';
@@ -130,45 +117,23 @@ export function ScheduleMenu({
       {error && <Notice text={error} />}
     </div>
   );
-  const shared = {
-    open: !!panel,
-    onOpenChange: (open: boolean) => {
-      if (!pending) {
-        show(open ? 'menu' : undefined);
-      }
-    },
-  };
-  const trigger = {
-    'aria-label': `${name} menu`,
-    className: 'topic-trigger schedule-menu',
-    children: <TopicIcon name="more" />,
-  };
-  if (phone) {
-    return (
-      <Drawer {...shared} side="bottom">
-        <DrawerTrigger {...trigger} />
-        <DrawerBackdrop className="topic-scrim" />
-        <DrawerContent className="topic-popup topic-sheet">
-          <div className="topic-grabber" />
-          <DrawerTitle className="topic-title">{title}</DrawerTitle>
-          {content}
-        </DrawerContent>
-      </Drawer>
-    );
-  }
   return (
-    <Popover {...shared} modal>
-      <PopoverTrigger {...trigger} />
-      <PopoverContent
-        className="topic-popup topic-popover"
-        align="end"
-        side="bottom"
-        sideOffset={8}
-      >
-        <PopoverArrow className="topic-pointer" />
-        <PopoverTitle className="topic-title">{title}</PopoverTitle>
-        {content}
-      </PopoverContent>
-    </Popover>
+    <ActionPopup
+      phone={phone}
+      title={title}
+      open={!!panel}
+      onOpenChange={(open) => {
+        if (!pending) {
+          show(open ? 'menu' : undefined);
+        }
+      }}
+      trigger={{
+        'aria-label': `${name} menu`,
+        className: 'topic-trigger schedule-menu',
+        children: <TopicIcon name="more" />,
+      }}
+    >
+      {content}
+    </ActionPopup>
   );
 }

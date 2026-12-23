@@ -1,5 +1,7 @@
 import { Data, Result } from 'effect';
 import type { AttachmentRef } from '../attachments.ts';
+import { decideCaller } from '../callers/decide.ts';
+import type { CallerCommand, CallerState } from '../callers/decide.ts';
 import { decideSchedule } from '../schedules/decide.ts';
 import type { ScheduleCommand, ScheduleState } from '../schedules/decide.ts';
 import { sameApproval } from '../schedules/model.ts';
@@ -192,6 +194,8 @@ export interface DecisionState {
   readonly policyTable: string | null;
   /** For a command about a Schedule, the records it is decided against. */
   readonly scheduling: ScheduleState;
+  /** The records a command about a Caller names. Empty for every other command. */
+  readonly calling: CallerState;
 }
 
 export const emptyDecisionState: DecisionState = {
@@ -217,6 +221,7 @@ export const emptyDecisionState: DecisionState = {
     destinationSettled: false,
     executionRunInProgress: false,
   },
+  calling: { caller: null, call: null, policyTable: null },
 };
 
 export type Command =
@@ -428,7 +433,8 @@ export type Command =
       /** What is in force when the Run continues. */
       readonly inForce: RunInForce;
     }
-  | ScheduleCommand;
+  | ScheduleCommand
+  | CallerCommand;
 
 /** Why Recover Run fails a Run that restarts cut off twice at the same step (docs/thread-store.md, Recovery at boot). */
 export const cutOffTwiceReason =
@@ -526,7 +532,19 @@ export type RejectionRule =
   | 'ExecutionRunning'
   | 'InvalidReport'
   | 'NothingToDeliver'
-  | 'ReportDelivered';
+  | 'ReportDelivered'
+  | 'PairingGone'
+  | 'InvalidCallerName'
+  | 'InvalidCallerTools'
+  | 'CallerNotFound'
+  | 'CallerRevoked'
+  | 'StaleCaller'
+  | 'CallerKeyUnknown'
+  | 'ToolNotGranted'
+  | 'DirectCallExists'
+  | 'DirectCallNotFound'
+  | 'DirectCallNotAllowed'
+  | 'DirectCallEnded';
 
 /** A command the store refused. `message` says which rule it broke. */
 export class CommandRejected extends Data.TaggedError('CommandRejected')<{
@@ -580,6 +598,15 @@ export function decide(state: DecisionState, command: Command): Decision {
     case 'DeliverReport':
       return Result.mapError(
         decideSchedule(state.scheduling, command),
+        (rejection) => new CommandRejected(rejection),
+      );
+    case 'PairCaller':
+    case 'SetCallerTools':
+    case 'RevokeCallerKey':
+    case 'DecideDirectCall':
+    case 'EndDirectCall':
+      return Result.mapError(
+        decideCaller(state.calling, command),
         (rejection) => new CommandRejected(rejection),
       );
     case 'RemoveTopic': {

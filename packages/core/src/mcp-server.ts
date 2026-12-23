@@ -1,25 +1,30 @@
+import { randomUUID } from 'node:crypto';
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
 import type { CallToolResult, StandardSchemaWithJSON } from '@modelcontextprotocol/server';
 import { convertSchemaToJsonSchema } from '@tanstack/ai';
-import { Cause, Effect, Option, Result, Schema } from 'effect';
+import { Cause, Clock, Effect, Option, Result, Schema } from 'effect';
 import type { OdinConfig } from './agent-config.ts';
+import type { CallerRecord } from './callers/decide.ts';
+import { hashOf } from './callers/pairing.ts';
 import { decidePolicy } from './policy.ts';
-import type { PolicyRuleRef } from './policy.ts';
+import type { PolicyDecision, PolicyRuleRef } from './policy.ts';
 import { StoreError } from './thread-store/store.ts';
 import type { ThreadStore } from './thread-store/store.ts';
+import type { CommandRejected } from './thread-store/decider.ts';
 import { toolResultText } from './tools.ts';
 import type { OdinTool } from './tools.ts';
 
 // Odin's MCP server (docs/configuration.md, "Odin's MCP server"): the tools
-// the configuration names, served to MCP clients outside Odin from the same
-// definitions the Agent calls.
+// the configuration names, served to paired Callers from the same definitions
+// the Agent calls. Each direct call is decided and recorded
+// (docs/thread-store.md, "Direct calls").
 
 /**
  * The tools Odin can serve, each a read of the hosted Agent's own data that
  * needs no Thread or Run. A new tool is served only once it is added here and
  * to docs/configuration.md, which says what each one returns.
  */
-const servable: ReadonlySet<string> = new Set([
+export const servableTools: ReadonlySet<string> = new Set([
   'search_history',
   'list_threads',
   'read_thread',
@@ -36,9 +41,9 @@ const servable: ReadonlySet<string> = new Set([
 // A Connection can list a tool whose full name is one of these, such as the
 // tool `recall` of a Connection named `hindsight`.
 const canServe = (tool: OdinTool) =>
-  servable.has(tool.name) && tool.toolClass === 'read' && tool.connection === undefined;
+  servableTools.has(tool.name) && tool.toolClass === 'read' && tool.connection === undefined;
 
-/** The tools served to MCP clients, and what to warn of in the section that names them. */
+/** The tools Callers can be granted, and what to warn of in the section that names them. */
 export interface ServedTools {
   readonly tools: ReadonlyArray<OdinTool>;
   readonly warnings: ReadonlyArray<string>;
@@ -66,7 +71,7 @@ export function servedTools(
     return {
       tools: [],
       warnings: [
-        `The mcp section cannot be read, so Odin serves no tools to MCP clients until it is fixed:\n${section.failure.message}`,
+        `The mcp section cannot be read, so Odin serves no tools to Callers until it is fixed:\n${section.failure.message}`,
       ],
     };
   }
@@ -76,7 +81,7 @@ export function servedTools(
     const tool = available.find((each) => each.name === name && canServe(each));
     if (tool === undefined) {
       warnings.push(
-        `The mcp section names the tool ${name}, which Odin cannot serve to MCP clients, so it is left out. docs/configuration.md lists the tools it can serve.`,
+        `The mcp section names the tool ${name}, which Odin cannot serve to Callers, so it is left out. docs/configuration.md lists the tools it can serve.`,
       );
     } else {
       tools.push(tool);
@@ -92,44 +97,107 @@ const ruleText = (rule: PolicyRuleRef) =>
   rule.source === 'file' ? `the Policy’s rule ${rule.rule}` : `the default row ${rule.row}`;
 
 const noPolicyTable = new StoreError({
-  message:
-    'Thread store: no Policy table is recorded, so no call from an MCP client can be decided.',
+  message: 'Thread store: no Policy table is recorded, so no direct call can be decided.',
 });
 
+/** One direct call: the Caller's name, the hash of the key it sent, the tool and its arguments. */
+interface DirectCall {
+  readonly name: string;
+  readonly keyHash: string;
+  readonly tool: OdinTool;
+  readonly argumentsText: string;
+}
+
 /**
- * Answers one call: decides it under the Policy table in force, as a Caller
- * with no name, logs the decision, and runs the tool only on `allow`. The call
- * belongs to no Run, so nothing can wait for the Judge or the owner.
+ * Decides one direct call under the Policy table in force and records the
+ * decision. The store checks the key, the grant and the table again as it
+ * records, so a newer table decides the call again, and a revocation or a
+ * change of tools that came first fails with its sentence.
  */
-function answerCall(tool: OdinTool, argumentsText: string, store: PolicyStore) {
+function decideCall(
+  { name, keyHash, tool, argumentsText }: DirectCall,
+  callId: string,
+  store: CallStore,
+): Effect.Effect<PolicyDecision, CommandRejected | StoreError> {
   return Effect.gen(function* () {
     const recorded = yield* store.policyTable;
     if (Option.isNone(recorded)) {
       return yield* noPolicyTable;
     }
-    const { outcome, rule } = decidePolicy({
-      table: recorded.value.table,
-      principal: { kind: 'caller' },
-      tool,
+    const { table, tableId } = recorded.value;
+    const decision = decidePolicy({ table, principal: { kind: 'caller', name }, tool });
+    yield* store.execute({
+      _tag: 'DecideDirectCall',
+      callId,
+      keyHash,
+      tool: tool.name,
+      toolClass: tool.toolClass,
+      arguments: argumentsText,
+      tableId,
+      ...decision,
     });
-    console.error(`An MCP client called ${tool.name}: ${outcome}, by ${ruleText(rule)}.`);
-    if (outcome !== 'allow') {
-      return errorResult(
-        `Odin did not run ${tool.name}: its Policy answers ${outcome}, and a call from an MCP client runs only on allow.`,
-      );
-    }
-    const { run } = yield* tool.prepare(argumentsText);
-    return textResult(toolResultText(yield* run));
+    return decision;
   }).pipe(
-    Effect.catchTag('ToolError', ({ message }) => Effect.succeed(errorResult(message))),
+    Effect.retry({
+      while: (error) => error._tag === 'CommandRejected' && error.rule === 'PolicyTableNotRecorded',
+    }),
+  );
+}
+
+/** Runs an allowed call's tool. A failure of any kind but an interruption is a result too. */
+function runTool({ name, tool, argumentsText }: DirectCall) {
+  return Effect.gen(function* () {
+    const { run } = yield* tool.prepare(argumentsText);
+    return { outcome: 'returned' as const, content: toolResultText(yield* run) };
+  }).pipe(
+    Effect.catchTag('ToolError', ({ message }) =>
+      Effect.succeed({ outcome: 'failed' as const, content: message }),
+    ),
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)
         : Effect.sync(() => {
-            console.error(`Odin could not answer an MCP client’s call to ${tool.name}:`, cause);
-            return errorResult(
-              `Odin could not run ${tool.name}. The Odin server’s log says what went wrong.`,
-            );
+            console.error(`Odin could not run ${tool.name} for ${name}:`, cause);
+            return { outcome: 'failed' as const, content: couldNotRun(tool) };
+          }),
+    ),
+  );
+}
+
+const couldNotRun = (tool: OdinTool) =>
+  `Odin could not run ${tool.name}. The Odin server’s log says what went wrong.`;
+
+/**
+ * Answers one direct call: decides it, logs and records the decision, runs
+ * the tool only on `allow`, and records what the Caller is sent before it is
+ * sent. The call belongs to no Run, so nothing can wait for the Judge or the
+ * owner. An interrupted call keeps its decision and no end.
+ */
+function answerCall(call: DirectCall, store: CallStore) {
+  const { name, tool } = call;
+  return Effect.gen(function* () {
+    const callId = randomUUID();
+    const { outcome, rule } = yield* decideCall(call, callId, store);
+    console.error(`${name} called ${tool.name}: ${outcome}, by ${ruleText(rule)}.`);
+    if (outcome !== 'allow') {
+      return errorResult(
+        `Odin did not run ${tool.name}: its Policy answers ${outcome}, and a direct call runs only on allow.`,
+      );
+    }
+    const startedAt = yield* Clock.currentTimeMillis;
+    const result = yield* runTool(call);
+    const durationMs = (yield* Clock.currentTimeMillis) - startedAt;
+    yield* store.execute({ _tag: 'EndDirectCall', name, callId, durationMs, ...result });
+    return result.outcome === 'returned' ? textResult(result.content) : errorResult(result.content);
+  }).pipe(
+    // The key was revoked or the tool taken away after the request arrived.
+    Effect.catchTag('CommandRejected', ({ message }) => Effect.succeed(errorResult(message))),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.failCause(cause)
+        : Effect.sync(() => {
+            console.error(`Odin could not answer ${name}’s call to ${tool.name}:`, cause);
+            return errorResult(couldNotRun(tool));
           }),
     ),
   );
@@ -161,16 +229,47 @@ function clientInput(tool: OdinTool): StandardSchemaWithJSON<Schema.JsonObject> 
   };
 }
 
-/** What deciding a call reads. */
-type PolicyStore = Pick<typeof ThreadStore.Service, 'policyTable'>;
+/** What answering a direct call reads and records. */
+type CallStore = Pick<typeof ThreadStore.Service, 'policyTable' | 'execute' | 'callerByKey'>;
 
 // The descriptions are written for the Agent, whose “you” a client would take for itself.
 const instructions =
   'These tools read what the Agent hosted by this Odin server keeps. In their descriptions, “you” and “your” mean that Agent, not the client that calls them, and “the owner” is the person the Agent works for.';
 
+const bearer = /^Bearer +(\S+)$/i;
+
+/** A Caller as a request shows it, with the hash of the key it sent. */
+interface AuthenticatedCaller {
+  readonly caller: CallerRecord;
+  readonly keyHash: string;
+}
+
+/** The Caller whose current key the request carries. */
+function callerOf(request: Request, store: CallStore) {
+  const key = bearer.exec(request.headers.get('authorization') ?? '')?.[1];
+  if (key === undefined) {
+    return Effect.succeedNone;
+  }
+  const keyHash = hashOf(key);
+  return Effect.map(
+    store.callerByKey(keyHash),
+    Option.map((caller): AuthenticatedCaller => ({ caller, keyHash })),
+  );
+}
+
+const noCaller = () =>
+  Response.json(
+    {
+      error:
+        'Send the key of a paired Caller as “Authorization: Bearer <key>”. To get a key, pair this project with Odin.',
+    },
+    { status: 401, headers: { 'WWW-Authenticate': 'Bearer' } },
+  );
+
 /**
- * Serves `tools` over Streamable HTTP. Each request is answered on its own, so
- * a client keeps no session here.
+ * Serves `tools` over Streamable HTTP to paired Callers, each of which lists
+ * and calls only those it was granted. Each request is answered on its own,
+ * so a client keeps no session here.
  */
 export function mcpHandler({
   tools,
@@ -178,29 +277,45 @@ export function mcpHandler({
   version,
 }: {
   readonly tools: ReadonlyArray<OdinTool>;
-  readonly store: PolicyStore;
+  readonly store: CallStore;
   readonly version: string;
-}): (request: Request) => Promise<Response> {
+}): (request: Request) => Effect.Effect<Response, StoreError> {
   const registered = tools.map((tool) => ({
     tool,
     inputSchema: clientInput(tool),
   }));
-  const handler = createMcpHandler(() => {
+  // The library passes authInfo from the request to this factory: the
+  // Caller's name, the hash of its key, never the key, and its grants.
+  const handler = createMcpHandler(({ authInfo }) => {
     const server = new McpServer({ name: 'odin', version }, { instructions });
     for (const { tool, inputSchema } of registered) {
+      if (authInfo === undefined || !authInfo.scopes.includes(tool.name)) {
+        continue;
+      }
+      const { clientId: name, token: keyHash } = authInfo;
       server.registerTool(
         tool.name,
-        {
-          description: tool.description,
-          inputSchema,
-        },
+        { description: tool.description, inputSchema },
         (args, { mcpReq }) =>
-          Effect.runPromise(answerCall(tool, JSON.stringify(args), store), {
-            signal: mcpReq.signal,
-          }),
+          Effect.runPromise(
+            answerCall({ name, keyHash, tool, argumentsText: JSON.stringify(args) }, store),
+            { signal: mcpReq.signal },
+          ),
       );
     }
     return server;
   });
-  return (request) => handler.fetch(request);
+  return (request) =>
+    Effect.flatMap(
+      callerOf(request, store),
+      Option.match({
+        onNone: () => Effect.sync(noCaller),
+        onSome: ({ caller, keyHash }) =>
+          Effect.promise(() =>
+            handler.fetch(request, {
+              authInfo: { token: keyHash, clientId: caller.name, scopes: [...caller.tools] },
+            }),
+          ),
+      }),
+    );
 }

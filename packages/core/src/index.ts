@@ -48,7 +48,16 @@ export {
   type ConnectionPool,
   type GatheredTools,
 } from './connections/pool.ts';
-export { mcpHandler, servedTools } from './mcp-server.ts';
+export { mcpHandler, servableTools, servedTools } from './mcp-server.ts';
+// Callers: pairing, and what the store holds of each.
+export {
+  makePairing,
+  type Pairing,
+  type PairingAnswer,
+  type PairingStart,
+  type WaitingPairing,
+} from './callers/pairing.ts';
+export type { CallerCommand, CallerRecord, DirectCallRecord } from './callers/decide.ts';
 export { textAdapterFor } from './model-adapter.ts';
 export { startRun, type RunMessages } from './run.ts';
 export {

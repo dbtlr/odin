@@ -925,20 +925,26 @@ function followRun(request: Request): Response {
 }
 
 /**
- * Answers a request of an MCP client (docs/configuration.md, "Odin's MCP
- * server"), or 404 when Odin serves no tools. With no section it does not need
- * the store, so a store that cannot open changes nothing.
+ * Odin's MCP server, or undefined when it serves no tools. With no `mcp`
+ * section it does not need the store, so a store that cannot open changes
+ * nothing.
  */
-export function respondToMcp(request: Request): Effect.Effect<Response> {
+export function mcpServerFor(config: OdinConfig) {
   return Effect.gen(function* () {
-    const config = yield* loadConfig;
     if (config.mcp !== undefined) {
       yield* threadStoreFor(config);
     }
-    const answer = mcpServer;
-    return answer === undefined
-      ? Response.json({ error: 'Odin serves no tools to MCP clients.' }, { status: 404 })
-      : yield* Effect.promise(() => answer(request));
+    return mcpServer;
+  });
+}
+
+/** Answers a Caller's request (docs/configuration.md, "Odin's MCP server"), or 404 when Odin serves no tools. */
+export function respondToMcp(request: Request): Effect.Effect<Response> {
+  return Effect.gen(function* () {
+    const server = yield* mcpServerFor(yield* loadConfig);
+    return server === undefined
+      ? Response.json({ error: 'Odin serves no tools to Callers.' }, { status: 404 })
+      : yield* server.answer(request);
   }).pipe(Effect.catch((error) => serverError(error.message)));
 }
 
@@ -969,8 +975,12 @@ export function respondToThreads(request: Request): Effect.Effect<Response> {
       return yield* new StoreError({ message: 'The Agent has no settings.' });
     }
     const revision = yield* store.revision;
+    // Pairing requests live in memory, so no event marks a change of them.
+    const pairing = (yield* mcpServer?.pairing.waiting ?? Effect.succeed([])).map(
+      ({ id: requestId, name, requestedAt }) => ({ id: requestId, name, requestedAt }),
+    );
     const tag = createHash('sha256')
-      .update(JSON.stringify([id.value, selected, revision, ...replying]))
+      .update(JSON.stringify([id.value, selected, revision, pairing, ...replying]))
       .digest('hex');
     const headers = { 'Cache-Control': 'private, no-cache', ETag: '"' + tag + '"' };
     if (request.headers.get('If-None-Match') === headers.ETag) {
@@ -987,6 +997,8 @@ export function respondToThreads(request: Request): Effect.Effect<Response> {
         reports: view.reports,
         // Executions waiting for the owner, which the list's Schedules entry counts.
         schedulesWaiting: yield* waitingExecutions(store),
+        // Pairing requests waiting for the owner, which the list shows in Needs you.
+        pairing,
       },
       { headers },
     );

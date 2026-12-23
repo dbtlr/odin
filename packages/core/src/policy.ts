@@ -24,13 +24,12 @@ import type {
 export type { PolicyOutcome, PolicyRuleRef, PolicyTable } from './thread-store/events.ts';
 
 /**
- * Who is behind a call, as the Policy matches it. A Caller that has not paired
- * has no name, so no rule that names a Caller matches it. No named Caller or
- * Trigger exists yet; the file can already name them, so the Policy decides
- * for them too.
+ * Who is behind a call, as the Policy matches it. A Caller is named by the
+ * name the owner approved when it paired. No Trigger exists yet; the file can
+ * already name one, so the Policy decides for it too.
  */
 export type PolicyPrincipal =
-  | { readonly kind: 'owner' | 'caller' }
+  | { readonly kind: 'owner' }
   | { readonly kind: 'caller' | 'schedule' | 'trigger'; readonly name: string };
 
 /**

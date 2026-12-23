@@ -54,7 +54,7 @@ _Avoid_: Truncation, pruning, summarization
 ### Permission
 
 **Principal**:
-Who is behind an Input, a Schedule firing, an action on a Run, or a Caller’s call to one of Odin’s tools. The owner answers an Approval even when the Run’s Principal is a Schedule.
+Who is behind an Input, a Schedule firing, an action on a Run, or a direct call. The owner answers an Approval even when the Run’s Principal is a Schedule.
 _Avoid_: User, actor, identity
 
 **Tool class**:
@@ -96,8 +96,16 @@ The result of an execution intended for its destination Thread. A delivered repo
 The owner's permission for the scheduler to invoke one fixed, versioned tool call once per firing of a particular Schedule.
 
 **Caller**:
-A party outside Odin, such as a coding session in another project, that calls Odin. A Caller has no name until it completes Pairing, and Odin cannot tell one unnamed Caller from another. A Caller is never a Workspace.
+One project on one machine outside Odin that has completed Pairing and calls Odin under its own name. Every coding session in that project is the same Caller. A Caller is never a Workspace.
 _Avoid_: Client, paired Workspace, requester
+
+**Pairing**:
+The one-time exchange, approved by the owner, that gives a Caller its name, its key, and the tools it may call. Pairing again under the same name replaces the key of the same Caller.
+_Avoid_: Registration, login, enrollment
+
+**Direct call**:
+A Caller’s call to one of the Odin tools it was granted. It belongs to no Thread and no Run, so nothing in it can wait for the owner.
+_Avoid_: Request (a planned term), MCP call
 
 ### Planned terms
 
@@ -114,12 +122,8 @@ The per-machine daemon of the separate Handspike system. Write the name in full 
 _Avoid_: Agent (unqualified), node agent
 
 **Request**:
-A call that a paired Caller makes to Odin under that Caller’s Principal. An unnamed Caller’s call to one of Odin’s tools is not a Request.
+Work that a Caller asks of Odin, which becomes an Input under that Caller’s Principal. A direct call to one of Odin’s tools is not a Request.
 _Avoid_: Ask, ticket, message
-
-**Pairing**:
-The one-time exchange that gives a Caller a name and a key bound to its Principal.
-_Avoid_: Registration, login, enrollment
 
 **Trigger**:
 A subscription that turns external events into Inputs.

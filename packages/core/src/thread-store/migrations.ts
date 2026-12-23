@@ -438,4 +438,21 @@ export const threadStoreMigrations = Migrator.fromRecord({
     `;
     yield* sql`CREATE INDEX IF NOT EXISTS tool_calls_by_verdict ON tool_calls (judge_sequence)`;
   }),
+
+  // Callers and their direct calls (docs/thread-store.md, "Callers"). The
+  // tables start empty: no earlier event names a Caller.
+  '0019_callers': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE IF NOT EXISTS callers (
+      name TEXT PRIMARY KEY, key_hash TEXT UNIQUE, tools TEXT NOT NULL,
+      revision INTEGER NOT NULL, paired_at TEXT NOT NULL, revoked_at TEXT
+    )`;
+    yield* sql`CREATE TABLE IF NOT EXISTS direct_calls (
+      id TEXT PRIMARY KEY, caller TEXT NOT NULL, tool TEXT NOT NULL, tool_class TEXT NOT NULL,
+      arguments TEXT NOT NULL, decision TEXT NOT NULL, rule TEXT NOT NULL, table_id TEXT NOT NULL,
+      raised INTEGER NOT NULL, decided_at TEXT NOT NULL, ended_at TEXT, outcome TEXT,
+      content TEXT, duration_ms INTEGER, sequence INTEGER NOT NULL
+    )`;
+    yield* sql`CREATE INDEX IF NOT EXISTS direct_calls_by_caller ON direct_calls (caller, sequence)`;
+  }),
 });

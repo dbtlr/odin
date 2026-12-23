@@ -141,9 +141,12 @@ function principalOf(key: string): RulePrincipal | undefined {
       : { schedule: name };
 }
 
-// Who's menu: the fixed choices, each Schedule, and every named Principal the
-// table holds, each after its kind's "Any" choice.
-function whoChoices(entries: ReadonlyArray<DraftEntry>, schedules: PolicyView['schedules']) {
+// Who's menu: the fixed choices, each Schedule, each Caller, and every named
+// Principal the table holds, each after its kind's "Any" choice.
+function whoChoices(
+  entries: ReadonlyArray<DraftEntry>,
+  { schedules, callers }: Pick<PolicyView, 'schedules' | 'callers'>,
+) {
   const held = entries.flatMap((entry) =>
     entry.kind === 'rule' ? [whoKey(entry.value.principal)] : [],
   );
@@ -154,6 +157,7 @@ function whoChoices(entries: ReadonlyArray<DraftEntry>, schedules: PolicyView['s
     ...schedules.map(({ id }) => `schedule:${id}`),
     ...named('schedule'),
     'caller',
+    ...callers.map((name) => `caller:${name}`),
     ...named('caller'),
     'trigger',
     ...named('trigger'),
@@ -284,7 +288,7 @@ function RuleEditor({
 }) {
   const { value } = entry;
   const set = (next: RuleValue) => policy.edit(entry.key, next);
-  const who = whoChoices(policy.entries, view.schedules);
+  const who = whoChoices(policy.entries, view);
   return (
     <div className="rule-editor">
       <Field className="setting">

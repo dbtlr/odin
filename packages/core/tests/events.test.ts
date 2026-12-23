@@ -303,6 +303,34 @@ const storedSamples: ReadonlyArray<{
     payload: '{"_tag":"ScheduleDeleted","scheduleId":"disk-check"}',
   },
   {
+    type: 'CallerPaired',
+    version: 1,
+    payload:
+      '{"_tag":"CallerPaired","callerName":"mimir on asgard","keyHash":"9f2c","tools":["search_history"]}',
+  },
+  {
+    type: 'CallerToolsChanged',
+    version: 1,
+    payload:
+      '{"_tag":"CallerToolsChanged","callerName":"mimir on asgard","tools":["search_history","read_brief"]}',
+  },
+  {
+    type: 'CallerKeyRevoked',
+    version: 1,
+    payload: '{"_tag":"CallerKeyRevoked","callerName":"mimir on asgard"}',
+  },
+  {
+    type: 'DirectCallDecided',
+    version: 1,
+    payload: String.raw`{"_tag":"DirectCallDecided","callerName":"mimir on asgard","callId":"c1","tool":"search_history","toolClass":"read","arguments":"{\"query\":\"boat\"}","outcome":"allow","rule":{"source":"default","row":"any-read"},"tableId":"p1","raisedForUnreadableRule":false}`,
+  },
+  {
+    type: 'DirectCallEnded',
+    version: 1,
+    payload:
+      '{"_tag":"DirectCallEnded","callerName":"mimir on asgard","callId":"c1","outcome":"returned","content":"In the shed.","durationMs":12}',
+  },
+  {
     type: 'AdvanceApprovalGranted',
     version: 1,
     payload:

@@ -1,3 +1,4 @@
+import type { PairingRow } from './list.tsx';
 import type { FilingEdit } from '../../filing.ts';
 import type { MessageContent } from './draft-attachments.ts';
 import { fetchServerSentEvents } from '@tanstack/ai-react';
@@ -72,6 +73,7 @@ const reportLine = {
   author: Schema.Literals(['scheduler', 'agent']),
   deliveredAt: Schema.String,
 };
+const noPairing: ReadonlyArray<PairingRow> = [];
 const decodeView = Schema.decodeUnknownSync(
   Schema.Struct({
     topics: Schema.Array(
@@ -94,6 +96,10 @@ const decodeView = Schema.decodeUnknownSync(
     // A server from before Schedules sends none.
     // Executions waiting for the owner, which the Schedules entry counts.
     schedulesWaiting: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+    // Pairing requests waiting for the owner. A server from before Callers sends none.
+    pairing: Schema.Array(
+      Schema.Struct({ id: Schema.String, name: Schema.String, requestedAt: Schema.String }),
+    ).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
     reports: Schema.Array(
       Schema.Struct({
         ...reportLine,
@@ -288,6 +294,7 @@ export function useThreads(selected?: string) {
     rows: snapshot?.threads,
     topics: snapshot?.topics ?? [],
     schedulesWaiting: snapshot?.schedulesWaiting ?? 0,
+    pairing: snapshot?.pairing ?? noPairing,
     error,
     refresh,
   };

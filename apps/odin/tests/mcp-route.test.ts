@@ -54,6 +54,28 @@ async function startOdin(mcp?: unknown, storeFile = 'odin.db'): Promise<(path: s
   return (path) => new URL(path, origin);
 }
 
+/** Pairs a Caller granted `tools` through the server's own routes, and answers its key. */
+async function pairCaller(url: (path: string) => URL, tools: ReadonlyArray<string>) {
+  const post = (path: string, body: unknown) =>
+    fetch(url(path), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const name = 'mimir on asgard';
+  const { secret } = await (await post('/mcp/pair', { name })).json();
+  const { waiting } = await (await fetch(url('/api/callers'))).json();
+  await post('/api/callers', {
+    action: 'approve',
+    id: waiting[0].id,
+    name,
+    tools,
+    replaces: null,
+  });
+  const { key } = await (await post('/mcp/pair/key', { secret })).json();
+  return String(key);
+}
+
 /** Asks `/mcp` for its tools with a bare request, to read the HTTP status. */
 const listTools = (url: (path: string) => URL) =>
   fetch(url('/mcp'), {
@@ -80,7 +102,13 @@ test('a client lists and calls the served tools, and a saved Policy decides the 
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const url = await startOdin({ tools: [...names, 'rename_thread', 'hindsight_recall'] });
   const client = new Client({ name: 'test-client', version: '0.0.0' });
-  await client.connect(new StreamableHTTPClientTransport(url('/mcp')));
+  const key = await pairCaller(url, names);
+  await client.connect(
+    new StreamableHTTPClientTransport(url('/mcp'), {
+      requestInit: { headers: { authorization: `Bearer ${key}` } },
+    }),
+  );
+  expect((await listTools(url)).status).toBe(401);
   expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(names);
   expect(await client.callTool({ name: 'list_threads' })).toMatchObject({
     content: [{ type: 'text', text: '{"threads":[]}' }],

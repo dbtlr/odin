@@ -31,18 +31,22 @@ import {
 } from '../components/chat/use-threads.ts';
 import '../components/chat/chat.css';
 import '../components/settings/settings.css';
-// In the first stylesheet, so a link straight to the on-demand Policy page arrives styled.
+// In the first stylesheet, so a link straight to an on-demand Settings page arrives styled.
 import '../components/settings/policy/policy.css';
+import '../components/settings/callers/callers.css';
 import { pageIdentityOf, sections } from '../components/settings/api.ts';
 import { Back, Gear } from '../components/settings/glyphs.tsx';
 import { emptyPhrases, phraseFor } from '../status-phrases.ts';
 import {
+  CallersPage,
   PolicyPage,
   ScheduleRegion,
   SectionPage,
   usePreloadPages,
 } from '../components/pages-on-demand.tsx';
 import { SettingsIndex } from '../components/settings/settings-index.tsx';
+import type { CallersPlace } from '../components/settings/callers/callers-page.tsx';
+import { useCallers } from '../components/settings/callers/use-callers.ts';
 import { usePolicy } from '../components/settings/policy/use-policy.ts';
 import { ScheduleFrom, SchedulePage, placeSearch } from '../components/schedules/place.ts';
 import type { SchedulePlace } from '../components/schedules/place.ts';
@@ -61,7 +65,10 @@ import type { PageIdentity } from '../server/agent-identity.ts';
 // Theme is a browser preference and has its own editor outside the Agent sections.
 const ChatSearch = Schema.Struct({
   thread: Schema.optional(Schema.NonEmptyString),
-  settings: Schema.optional(Schema.Literals(['index', 'theme', ...sections, 'policy'])),
+  settings: Schema.optional(Schema.Literals(['index', 'theme', ...sections, 'policy', 'callers'])),
+  // The page open in Callers: a waiting pairing request by its id, or a Caller by its name.
+  pairing: Schema.optional(Schema.NonEmptyString),
+  caller: Schema.optional(Schema.NonEmptyString),
   // A new Policy rule a fold's link asks for: its tool, and the Schedule whose run asked (the owner's otherwise).
   draftTool: Schema.optional(Schema.NonEmptyString),
   draftSchedule: Schema.optional(Schema.NonEmptyString),
@@ -122,6 +129,8 @@ function Chat() {
     schedules: schedulesSearch,
     draftTool,
     draftSchedule,
+    pairing: pairingSearch,
+    caller: callerSearch,
     ...placeSearchParams
   } = Route.useSearch();
   const navigate = Route.useNavigate();
@@ -141,6 +150,8 @@ function Chat() {
   const loadedIdentity = Route.useLoaderData();
   const identity = settings ? pageIdentityOf(settings) : loadedIdentity;
   const inSettings = settingsView !== undefined;
+  // The Policy page lists each Caller by name, so a new one reads it again.
+  const callers = useCallers({ enabled: inSettings, onPaired: reloadPolicy });
   const settledView = !!settledSearch && !inSettings;
   const inSchedules = !!schedulesSearch && !inSettings && !settledView;
   const scheduleDrafts = useScheduleDrafts();
@@ -151,7 +162,7 @@ function Chat() {
       reloadPolicy();
     }
   }, [inSettings, reloadSettings, reloadPolicy]);
-  const { view, rows, topics, error, refresh, schedulesWaiting } = useThreads(selected);
+  const { view, rows, topics, error, refresh, schedulesWaiting, pairing } = useThreads(selected);
   const latest = view?.transcript.at(-1);
   const active = activeState(latest);
   // The live output an answer named, followed until the view shows the Run
@@ -229,8 +240,11 @@ function Chat() {
   const unavailable = !!destinationId && !topics.some((t) => t.id === destinationId);
   const filtered = currentFilter !== undefined;
   const visibleRows = filtered ? listed?.filter((row) => row.topicId === currentFilter) : listed;
+  // A pairing request belongs to no Topic, so a filter hides it.
   const hidden =
-    listed?.filter((row) => row.topicId !== currentFilter && needsOwner(rowEntry(row))).length ?? 0;
+    pairing.length +
+    (listed?.filter((row) => row.topicId !== currentFilter && needsOwner(rowEntry(row))).length ??
+      0);
   function changeFilter(id: string | null | undefined) {
     if (!holdsDraft('')) {
       setChoice(undefined);
@@ -557,7 +571,8 @@ function Chat() {
     survivor?.focus();
   }, [rows, phone]);
   const count =
-    listed?.filter((row) => row.threadId !== selected && needsOwner(rowEntry(row))).length ?? 0;
+    pairing.length +
+    (listed?.filter((row) => row.threadId !== selected && needsOwner(rowEntry(row))).length ?? 0);
   const first = home && rows?.length === 0;
   const title = open?.title ?? (home || ready ? 'New Thread' : 'Loading Thread…');
   const state = live.waiting ? undefined : live.text && active === 'thinking' ? 'replying' : active;
@@ -618,7 +633,9 @@ function Chat() {
     <Notice text="This browser couldn't save your theme. It applies until you reload." />
   );
   const listVisible = !phone || (inSettings ? !section : home);
-  const needYou = listed?.filter((row) => needsOwner(rowEntry(row))).length ?? 0;
+  const needYou = pairing.length + (listed?.filter((row) => needsOwner(rowEntry(row))).length ?? 0);
+  const goCallers = (next: CallersPlace) =>
+    void navigate({ search: { thread: selected, settings: 'callers', ...next } });
   function openSettings() {
     void navigate({
       search: { thread: selected, settings: phone ? 'index' : (section ?? 'identity') },
@@ -746,6 +763,7 @@ function Chat() {
               theme={appearance.saved?.theme}
               state={agentSettings}
               policy={policy}
+              callers={callers}
               open={phone ? undefined : section}
               thread={selected}
             />
@@ -813,6 +831,8 @@ function Chat() {
                 rows={visibleRows}
                 topics={filtered ? [] : topics}
                 selected={selected}
+                pairing={filtered ? [] : pairing}
+                review={(id) => goCallers({ pairing: id })}
                 busy={busy}
                 errors={rowErrors}
                 retry={(row) => void act('again', row)}
@@ -856,7 +876,16 @@ function Chat() {
               }
             />
           )}
-          {section && section !== 'policy' && (
+          {section === 'callers' && (
+            <CallersPage
+              state={callers}
+              place={{ pairing: pairingSearch, caller: callerSearch }}
+              phone={phone}
+              thread={selected}
+              go={goCallers}
+            />
+          )}
+          {section && section !== 'policy' && section !== 'callers' && (
             <SectionPage
               key={section}
               section={section}

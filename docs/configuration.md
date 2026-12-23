@@ -18,7 +18,7 @@ Unset variables take the defaults. Invalid or empty settings fail startup with t
 
 ### Phone access
 
-Odin has no sign-in. Keep the host trusted and restrict access to the owner at a tailnet-only HTTPS proxy on the same host. Give Odin a dedicated origin. Forward the entire site to the loopback listener over HTTP, preserve the original Host header and stream responses without buffering. Set `ODIN_ORIGIN` to the address the phone opens. The proxy handles certificates and access control. Setting the origin alone does not publish Odin or verify tailnet membership. The same access covers [Odin's MCP server](#odins-mcp-server) at `/mcp` when it is on.
+Odin has no sign-in. Keep the host trusted and restrict access to the owner at a tailnet-only HTTPS proxy on the same host. Give Odin a dedicated origin. Forward the entire site to the loopback listener over HTTP, preserve the original Host header and stream responses without buffering. Set `ODIN_ORIGIN` to the address the phone opens. The proxy handles certificates and access control. Setting the origin alone does not publish Odin or verify tailnet membership. The same access covers [Odin's MCP server](#odins-mcp-server) at `/mcp` when it is on. To let another machine call Odin's tools without giving it the chat app, see [Limit a machine to the Caller paths](#limit-a-machine-to-the-caller-paths).
 
 The listener accepts only the expected Host (including a non-default port) and rejects a supplied Origin that differs from the expected origin. Without `ODIN_ORIGIN`, use the literal loopback address, such as `http://[::1]:3000` for IPv6. These checks apply to the built server. Use separate origins for development and the installed app.
 
@@ -55,25 +55,25 @@ The server reads the file at the path in the `ODIN_CONFIG` environment variable.
 
 The file defines one Agent, under `agent`. A later change that hosts several Agents changes this shape.
 
-| Field                | Type            | Meaning                                                                                                                |
-| -------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `agent.name`         | non-empty text  | Initial display name and permanent Agent id at setup.                                                                  |
-| `agent.instructions` | non-empty text  | The Agent's instructions. Each Run sends them as the system prompt.                                                    |
-| `agent.model`        | model selection | The model that the Agent's Runs call, and how the Odin server reaches it.                                              |
-| `agent.avatar`       | text            | Optional. The Agent's avatar image, as a file path or a URL. See [The Agent's identity](#the-agents-identity).         |
-| `agent.color`        | text            | Legacy. Accepted for existing files and ignored. See [Chat themes](#chat-themes).                                      |
-| `agent.phrases`      | object          | Optional initial [status phrases](#status-phrases).                                                                    |
-| `providers`          | array           | Optional extra [model providers](#provider-menu).                                                                      |
-| `store`              | object          | Optional. Where the Thread store keeps its data.                                                                       |
-| `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                        |
-| `policy`             | object          | Optional. The [Policy](#the-policy)'s first table, read only to set up a new Thread store.                             |
-| `notification`       | object          | Optional. Where Odin sends a [notification](#notifications) when an Approval waits for the owner.                      |
-| `memory`             | object or false | Optional. [Shared memory](#memory) across Threads, enabled by default.                                                 |
-| `compaction`         | object          | Optional. [Model context windows and working brief model](#compaction).                                                |
-| `judge`              | object          | Optional. The [Judge](#the-judge)'s model and timeout.                                                                 |
-| `connections`        | array           | Optional. The external MCP servers Odin can reach, as [Connections](#connections).                                     |
-| `agent.connections`  | array of text   | Optional. The names of the [Connections](#connections) the Agent may use. With none, it uses none.                     |
-| `mcp`                | object          | Optional. The tools Odin serves to MCP clients. See [Odin's MCP server](#odins-mcp-server). With none, it serves none. |
+| Field                | Type            | Meaning                                                                                                                      |
+| -------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `agent.name`         | non-empty text  | Initial display name and permanent Agent id at setup.                                                                        |
+| `agent.instructions` | non-empty text  | The Agent's instructions. Each Run sends them as the system prompt.                                                          |
+| `agent.model`        | model selection | The model that the Agent's Runs call, and how the Odin server reaches it.                                                    |
+| `agent.avatar`       | text            | Optional. The Agent's avatar image, as a file path or a URL. See [The Agent's identity](#the-agents-identity).               |
+| `agent.color`        | text            | Legacy. Accepted for existing files and ignored. See [Chat themes](#chat-themes).                                            |
+| `agent.phrases`      | object          | Optional initial [status phrases](#status-phrases).                                                                          |
+| `providers`          | array           | Optional extra [model providers](#provider-menu).                                                                            |
+| `store`              | object          | Optional. Where the Thread store keeps its data.                                                                             |
+| `store.file`         | non-empty text  | The Thread store's SQLite database file. Defaults to `odin.db`.                                                              |
+| `policy`             | object          | Optional. The [Policy](#the-policy)'s first table, read only to set up a new Thread store.                                   |
+| `notification`       | object          | Optional. Where Odin sends a [notification](#notifications) when an Approval waits for the owner.                            |
+| `memory`             | object or false | Optional. [Shared memory](#memory) across Threads, enabled by default.                                                       |
+| `compaction`         | object          | Optional. [Model context windows and working brief model](#compaction).                                                      |
+| `judge`              | object          | Optional. The [Judge](#the-judge)'s model and timeout.                                                                       |
+| `connections`        | array           | Optional. The external MCP servers Odin can reach, as [Connections](#connections).                                           |
+| `agent.connections`  | array of text   | Optional. The names of the [Connections](#connections) the Agent may use. With none, it uses none.                           |
+| `mcp`                | object          | Optional. The tools Odin can serve to paired Callers. See [Odin's MCP server](#odins-mcp-server). With none, it serves none. |
 
 A relative `store.file` resolves against the server's working directory, like `ODIN_CONFIG`. The server creates the file when it does not exist. SQLite also keeps `-wal` and `-shm` files beside it, and the server keeps an empty `.lock` file there for [its claim](thread-store.md#the-servers-claim). Git ignores `odin.db` and those files. See [thread-store.md](thread-store.md) for what the store holds.
 
@@ -134,7 +134,7 @@ The optional top-level `policy` object holds a `rules` list. The Policy page edi
 | `workspace` | Optional. The name of a Workspace. The rule can only [tighten the outcome](#workspace-rules) for matching calls everywhere.                                                                                              |
 | `outcome`   | Required. `allow`, `review`, `ask` or `deny`.                                                                                                                                                                            |
 
-The owner in chat is the Principal `owner`. A Schedule's execution is the Principal `schedule`, named by the Schedule's stable id, which never changes when the Schedule is renamed or moved: `{ "schedule": "disk-check" }` matches that Schedule alone. A call to [Odin's MCP server](#odins-mcp-server) is decided as a `caller` with no name. Named Callers and Triggers do not exist yet; rules can name them ahead of time.
+The owner in chat is the Principal `owner`. A Schedule's execution is the Principal `schedule`, named by the Schedule's stable id, which never changes when the Schedule is renamed or moved: `{ "schedule": "disk-check" }` matches that Schedule alone. A direct call to [Odin's MCP server](#odins-mcp-server) has the Principal `caller`, named by the name the owner approved at [pairing](#pair-a-caller). A rule can name a Caller before it pairs. Triggers do not exist yet; rules can name them ahead of time.
 
 ### Which rule decides
 
@@ -354,7 +354,7 @@ Fix the file and restart the server to bring the Connection back.
 
 ## Odin's MCP server
 
-Odin can serve some of its own tools to MCP clients outside it, such as a coding session in another project. A client lists and calls them over Streamable HTTP at `/mcp` on the server's origin. The endpoint is off until the optional top-level `mcp` object names the tools to serve:
+Odin can serve some of its own tools to [Callers](glossary.md#reach): projects on other machines, or on this one, whose coding sessions connect to Odin as MCP clients. A Caller lists and calls tools over Streamable HTTP at `/mcp` on the server's origin, with the key it got by [pairing](#pair-a-caller). The endpoint is off until the optional top-level `mcp` object names the tools to serve:
 
 ```json
 {
@@ -362,7 +362,9 @@ Odin can serve some of its own tools to MCP clients outside it, such as a coding
 }
 ```
 
-**Anyone who can reach Odin's origin can use the tools you list.** Odin does not identify MCP clients yet, and the endpoint asks for no key. It has the same protection as the chat app: the loopback listener, its Host and Origin checks, and the proxy you put in front of it ([Phone access](#phone-access)). List a tool only when everyone with that access may read what it returns.
+The list is the most any Caller can be granted. Each Caller gets only the tools you tick for it when you approve its pairing.
+
+**A Caller's key does not protect the rest of Odin.** The key tells Odin which Caller is calling. The chat app and its API have no sign-in, so a machine that can reach all of Odin's origin can read every Thread, change the Policy and approve its own pairing. To make the key a boundary for a machine, let that machine reach only the paths a Caller needs, as [Limit a machine to the Caller paths](#limit-a-machine-to-the-caller-paths) describes.
 
 | Field   | Value                                                                                              |
 | ------- | -------------------------------------------------------------------------------------------------- |
@@ -380,23 +382,116 @@ Only Odin's own `read` tools can be served, and each reads the hosted Agent's da
 
 Each tool keeps the name, description, input and result it has for the Agent. A tool that changes something, a Connection's tool and `read_attachment`, which reads only the Thread that calls it, cannot be served.
 
+### Pair a Caller
+
+One Caller is one project on one machine, such as `mimir on asgard`. Pair it once, and every session in that project uses the same key. Pairing is on while Odin serves at least one tool.
+
+1. In the project, start pairing with the name you want the Caller to have:
+
+   ```sh
+   curl -sS https://odin.example/mcp/pair \
+     -H 'content-type: application/json' -d '{ "name": "mimir on asgard" }'
+   ```
+
+   ```json
+   {
+     "code": "K7QM-4XTD",
+     "secret": "…",
+     "expiresAt": "2026-12-23T16:20:00.000Z"
+   }
+   ```
+
+2. In Odin's Settings, open the Callers section and find the request that shows the same code. Correct the name if you need to, tick the tools this Caller may use, and approve it. No tool starts ticked for a new Caller, and you must tick at least one. If you did not start a request, decline it. Odin sends no notification for a request, because the session that shows the code is already in front of you.
+3. In the project, collect the key with the secret from step 1. Ask again every few seconds while the answer is 202:
+
+   ```sh
+   curl -sS https://odin.example/mcp/pair/key \
+     -H 'content-type: application/json' -d '{ "secret": "…" }'
+   ```
+
+   ```json
+   { "name": "mimir on asgard", "key": "odin_…" }
+   ```
+
+4. Store the key where the project's MCP client reads it, and never commit it. For Claude Code, the default `local` scope keeps the server and its header private to you in that project:
+
+   ```sh
+   claude mcp add --transport http odin https://odin.example/mcp \
+     --header "Authorization: Bearer $ODIN_CALLER_KEY"
+   ```
+
+   Codex reads the key from an environment variable that you set in that project:
+
+   ```sh
+   codex mcp add odin --url https://odin.example/mcp --bearer-token-env-var ODIN_CALLER_KEY
+   ```
+
+**The code** is for matching what the session shows with what Odin shows. You have 10 minutes to approve it, and it works for one pairing. **The secret** collects the key, so keep it in the session that started pairing.
+
+**The key** is handed out once, within 10 minutes of your approval. Odin stores only its SHA-256 hash, so it cannot show the key again. If the session loses the key, or never collects it, pair again under the same name.
+
+**The name** is how Policy rules and records know the Caller, so it cannot change after you approve it. A name is one line of 1 to 80 characters, with no invisible characters and no space at either end. Names are compared exactly, letter case included.
+
+**Pairing again under a name that exists** gives the same Caller a new key. The old key stops working when you approve. The Caller keeps its Policy rules and its record of calls. The approval page says that it replaces a Caller's key and starts from the tools that Caller has.
+
+Requests and uncollected keys are kept in memory, so a restart of the server drops them. At most 10 requests can wait at once.
+
+| Request              | Body                 | Answer                                                                                                                                                                                                                     |
+| -------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /mcp/pair`     | `{ "name": <name> }` | 201 with `code`, `secret` and `expiresAt`. 400 for a name it cannot take. 429 when 10 requests wait.                                                                                                                       |
+| `POST /mcp/pair/key` | `{ "secret": … }`    | 202 while the request waits for you. 200 with `name` and `key`, once. 403 when you declined it. 410 when the secret collects nothing: time ran out, the key was collected, the server restarted, or it was never a secret. |
+
+A 202 has a `status` sentence, and each refusal has an `error` sentence that says why. With no tool to serve, both paths answer 404.
+
+### Change or revoke a Caller
+
+The Callers section in Settings lists every Caller you have paired. A change to its tools and a revocation both apply from its next direct call. A call that already started finishes.
+
+- **Tools.** A Caller has at least one tool. To take them all away, revoke its key.
+- **Revoke.** The key stops working. The Caller's name, tools, Policy rules and record of calls stay, and pairing again under its name brings it back.
+
+A tool that you remove from the `mcp` section is served to no Caller. A Caller that was granted the tool gets it back if you list it again.
+
 ### How a call is decided
 
-The [Policy](#the-policy) decides each call when it arrives, under the table in force, so a saved rule applies to the next call. The Principal is a Caller with no name: rules for `caller` and for any Principal match it, and a rule that names one Caller never does. With no matching rule, the default rows allow a `read`.
+Every request to `/mcp` needs `Authorization: Bearer <key>` with the key of a paired Caller. Any other request gets 401 before Odin reads it, a request to list tools included.
 
-Only `allow` runs the call. A direct call belongs to no Run, so nothing can wait for the Judge or for the owner's Approval: `review`, `ask` and `deny` all refuse it, and the client gets an error result that names the outcome. A tool the Policy refuses stays in the list the client sees.
+A Caller lists only the tools that it was granted and that Odin serves. A call to any other name fails as an unknown tool, and Odin neither decides nor records it.
 
-The server's log gets a line for each call the Policy decides, with the tool, the outcome and the rule that gave it. It never holds the call's arguments or result. The Thread store records nothing about these calls.
+The [Policy](#the-policy) decides each direct call when it arrives, under the table in force, so a saved rule applies to the next call. The Principal is the Caller by its name: rules for that name, for `caller` and for any Principal match it. With no matching rule, the default rows allow a `read`. A grant never overrides the Policy: a rule can still refuse a tool that you granted.
+
+Only `allow` runs the call. A direct call belongs to no Run, so nothing can wait for the Judge or for the owner's Approval: `review`, `ask` and `deny` all refuse it, and the Caller gets an error result that names the outcome. A tool the Policy refuses stays in the list the Caller sees.
+
+The Thread store records every decided call with its arguments and its result ([thread-store.md](thread-store.md#direct-calls)). The server's log gets a line for each, with the Caller, the tool, the outcome and the rule that gave it. The log never holds a key, a code, a secret, or a call's arguments or result.
+
+### Limit a machine to the Caller paths
+
+A Caller needs exactly three paths: `/mcp`, `/mcp/pair` and `/mcp/pair/key`. Have the [proxy](#phone-access) refuse every other path from a machine that is not one of your own devices. Compare them with the address exactly as it was sent. A prefix such as `/mcp/*`, or a matcher that decodes the path first, as Caddy’s `path` does, also passes encoded paths that the proxy and the server can read differently.
+
+For example, this Caddy site gives the whole of Odin to one device and only the Caller paths to everyone else who can reach it:
+
+```caddyfile
+odin.example {
+	@callers {
+		not remote_ip 100.64.0.10
+		not vars {http.request.uri} /mcp /mcp/pair /mcp/pair/key
+	}
+	respond @callers 403
+	reverse_proxy 127.0.0.1:3000
+}
+```
+
+`remote_ip` must be the address of the device itself. Behind another proxy it is that proxy's address, and the rule then treats every machine alike. A session on Odin's own host reaches the loopback listener without the proxy, so no proxy rule limits it.
 
 ### Names the server cannot serve
 
 The server reads the section when it opens the Thread store, and an edit takes effect at the next restart. A name that is not in the list above, or whose memory provider is not the one in use, logs a warning and is left out:
 
 ```text
-The mcp section names the tool rename_thread, which Odin cannot serve to MCP clients, so it is left out. docs/configuration.md lists the tools it can serve.
+The mcp section names the tool rename_thread, which Odin cannot serve to Callers, so it is left out. docs/configuration.md lists the tools it can serve.
 ```
 
-An `mcp` value that is not an object with a `tools` list of names, or that has another field, logs a warning and serves nothing. Neither fails the file. With no section, or no tool left to serve, `/mcp` answers 404.
+An `mcp` value that is not an object with a `tools` list of names, or that has another field, logs a warning and serves nothing. Neither fails the file. With no section, or no tool left to serve, `/mcp` and the pairing paths answer 404.
 
 ## Chat themes
 

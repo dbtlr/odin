@@ -47,7 +47,7 @@ export function entriesOf(table: PolicyTable): ReadonlyArray<PolicyEntry> {
 function viewOf(
   recorded: RecordedPolicyTable,
   tools: ReadonlyArray<OdinTool>,
-  schedules: PolicyView['schedules'],
+  { schedules, callers }: Pick<PolicyView, 'schedules' | 'callers'>,
 ): PolicyView {
   return {
     revision: recorded.tableId,
@@ -65,6 +65,7 @@ function viewOf(
       ...(connection !== undefined && { connection }),
     })),
     schedules,
+    callers,
   };
 }
 
@@ -88,7 +89,8 @@ function currentView(store: Store, tools: ReadonlyArray<OdinTool>) {
       id,
       name: definition.name,
     }));
-    return viewOf(recorded.value, tools, schedules);
+    const callers = (yield* store.callers).map(({ name }) => name);
+    return viewOf(recorded.value, tools, { schedules, callers });
   });
 }
 

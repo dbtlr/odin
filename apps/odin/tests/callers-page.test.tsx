@@ -176,7 +176,7 @@ test('a new Caller starts with nothing ticked, and is approved with the tools th
   await user.click(await box(/^Read the briefs/));
   await user.click(await button('Approve'));
   expect(posted).toEqual([
-    { action: 'approve', id: 'r1', name, tools: ['read_brief'], replaces: false },
+    { action: 'approve', id: 'r1', name, tools: ['read_brief'], replaces: null },
   ]);
   // The owner lands on the Caller, told what its session does next.
   expect(await heading(name)).toBeTruthy();
@@ -193,7 +193,7 @@ test('pairing again says so, starts from the Caller’s tools, and names the rep
   expect(note.textContent).toBe(`${name} is already paired.`);
   expect(ticked()).toEqual(['search_history', 'read_thread']);
   await user.click(await button('Approve and replace key'));
-  expect(posted).toMatchObject([{ replaces: true, tools: ['search_history', 'read_thread'] }]);
+  expect(posted).toMatchObject([{ replaces: 1, tools: ['search_history', 'read_thread'] }]);
 });
 
 test('pairing a revoked Caller again gives it a key, and replaces none', async () => {
@@ -202,7 +202,7 @@ test('pairing a revoked Caller again gives it a key, and replaces none', async (
   const { user } = await openChat({ url: approval });
   expect(await screen.findByText(/Approving gives it a new key\./)).toBeTruthy();
   await user.click(await button('Approve'));
-  expect(posted).toMatchObject([{ action: 'approve', replaces: true }]);
+  expect(posted).toMatchObject([{ action: 'approve', replaces: 1 }]);
 });
 
 test('the note, the button and the starting ticks follow the name, but never the owner’s ticks', async () => {
@@ -350,4 +350,79 @@ test('the count beside Threads in Settings includes a waiting request', async ()
   serve({ view: view({ waiting: [request()] }) });
   await openChat({ url: list });
   expect(await screen.findByRole('link', { name: 'Threads, 1 need you' })).toBeTruthy();
+});
+
+test('approving a pairing keeps an unsaved edit of that Caller, to discard by choice', async () => {
+  serve(
+    accepting(
+      view({ waiting: [request()], callers: [caller()] }),
+      view({ callers: [caller({ revision: 2 })] }),
+    ),
+  );
+  const { user } = await openChat({ url: callerPage });
+  await user.click(await box(/^Read the briefs/));
+  await user.click(screen.getByRole('link', { name: 'Callers' }));
+  await user.click(await button(`Review ${name}`));
+  await user.click(await button('Approve and replace key'));
+  expect(await heading(name)).toBeTruthy();
+  expect(ticked()).toEqual(['search_history', 'read_thread', 'read_brief']);
+  expect((await screen.findByRole('alert')).textContent).toContain('This Caller changed');
+  await user.click(await button('Discard'));
+  expect(ticked()).toEqual(['search_history', 'read_thread']);
+});
+
+const index = () =>
+  within(screen.getByRole('navigation', { name: 'Settings' })).getByRole('link', {
+    name: /^Callers/,
+  }).textContent;
+
+test('a refused approval leaves the index once its request no longer waits', async () => {
+  const server: Server = {
+    view: view({ waiting: [request()] }),
+    change: () => {
+      server.view = view({ waiting: [request({ id: 'r2', name: 'loom' })] });
+      return Response.json({ error: 'This request no longer waits.' }, { status: 409 });
+    },
+  };
+  serve(server);
+  const { user } = await openChat({ url: approval });
+  await user.click(await box(/^Read the briefs/));
+  await user.click(await button('Approve'));
+  await waitFor(() => expect(index()).toContain('1 project wants to pair'));
+});
+
+test('an edit of a Caller revoked elsewhere leaves the index with its page read only', async () => {
+  const server: Server = { view: view({ callers: [caller()] }) };
+  serve(server);
+  const { user } = await openChat({ url: callerPage });
+  await user.click(await box(/^Read a Thread/));
+  expect(index()).toContain('Edited, not saved');
+  server.view = view({
+    callers: [caller({ status: 'revoked', revokedAt: requestedAt, revision: 2 })],
+  });
+  window.dispatchEvent(new Event('focus'));
+  await waitFor(() => expect(index()).toContain('None paired'));
+});
+
+test('Review on home never calls a new request expired while the Callers load', async () => {
+  const server: Server = { view: view() };
+  serve(server);
+  const { user, router } = await openChat({ url: list });
+  expect(await screen.findByText(/^To pair a project/)).toBeTruthy();
+  await router.navigate({ to: '/chat', search: {} });
+  server.view = view({ waiting: [request()] });
+  const review = await screen.findByRole('button', { name: `Review ${name}` }, { timeout: 4000 });
+  let loading = true;
+  const answer = globalThis.fetch;
+  vi.stubGlobal('fetch', async (...call: Parameters<typeof fetch>) => {
+    if (String(call[0]).startsWith('/api/callers')) {
+      await waitFor(() => expect(loading).toBe(false), { timeout: 4000 });
+    }
+    return answer(...call);
+  });
+  await user.click(review);
+  expect(await screen.findByRole('link', { name: 'Callers' })).toBeTruthy();
+  expect(screen.queryByRole('alert')).toBeNull();
+  loading = false;
+  expect(await screen.findByText('K7QM-4XTD')).toBeTruthy();
 });

@@ -44,14 +44,14 @@ const started = (pairing: Pairing, proposed = name) =>
 const approve = (
   pairing: Pairing,
   code: string,
-  change: { name?: string; tools?: ReadonlyArray<string>; replaces?: boolean } = {},
+  change: { name?: string; tools?: ReadonlyArray<string>; replaces?: number | null } = {},
 ) =>
   Effect.flatMap(pairing.waiting, (waiting) =>
     pairing.approve({
       id: waiting.find((request) => request.code === code)?.id ?? 'gone',
       name,
       tools: ['search_history'],
-      replaces: false,
+      replaces: null,
       ...change,
     }),
   );
@@ -181,7 +181,7 @@ test('a refused approval leaves the request waiting, and a code approves once', 
       const waiting = yield* pairing.collect(secret);
       const both = yield* Effect.all(
         [1, 2].map(() =>
-          refusal(pairing.approve({ id, name, tools: ['list_threads'], replaces: false })),
+          refusal(pairing.approve({ id, name, tools: ['list_threads'], replaces: null })),
         ),
         { concurrency: 2 },
       );
@@ -203,7 +203,7 @@ test('approving a second request under the same name replaces the first key', as
       yield* approve(pairing, first.code);
       const old = keyHashOf(yield* pairing.collect(first.secret));
       const untold = yield* refusal(approve(pairing, second.code));
-      yield* approve(pairing, second.code, { replaces: true });
+      yield* approve(pairing, second.code, { replaces: 1 });
       const now = keyHashOf(yield* pairing.collect(second.secret));
       return {
         untold,

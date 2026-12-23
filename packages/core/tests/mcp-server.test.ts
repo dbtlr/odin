@@ -110,7 +110,7 @@ function withClient(
         name,
         keyHash: hashOf(key),
         tools: granted ?? served,
-        replaces: false,
+        replaces: null,
         served,
       });
       const handle = mcpHandler({ tools, store: storeFor(store), version: '1.2.3' });

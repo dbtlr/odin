@@ -70,7 +70,7 @@ async function pairCaller(url: (path: string) => URL, tools: ReadonlyArray<strin
     id: waiting[0].id,
     name,
     tools,
-    replaces: false,
+    replaces: null,
   });
   const { key } = await (await post('/mcp/pair/key', { secret })).json();
   return String(key);

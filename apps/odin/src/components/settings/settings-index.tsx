@@ -95,10 +95,17 @@ export function policyMarker({ view, draft, save }: PolicyState): Marker | undef
 
 /**
  * The Callers row's marker. A waiting request outranks an unsaved edit,
- * because it expires; a save in progress or refused outranks both.
+ * because it expires; a save in progress or refused outranks both. What is
+ * kept of a request that is gone, or of a Caller revoked since, does not count.
  */
 export function callersMarker({ view, edits, saves }: CallersState): Marker | undefined {
-  const standing = new Set([...saves.values()].map(({ kind }) => kind));
+  const paired = new Set(
+    view?.callers.flatMap(({ name, status }) => (status === 'paired' ? [name] : [])),
+  );
+  const requests = new Set(view?.waiting.map(({ id }) => id));
+  const standing = new Set(
+    [...saves].flatMap(([key, { kind }]) => (paired.has(key) || requests.has(key) ? [kind] : [])),
+  );
   if (standing.has('pending')) {
     return { glyph: <Still />, text: 'Saving…' };
   }
@@ -112,7 +119,9 @@ export function callersMarker({ view, edits, saves }: CallersState): Marker | un
       text: waiting === 1 ? '1 project wants to pair' : `${waiting} projects want to pair`,
     };
   }
-  return edits.size > 0 ? { glyph: <Pen />, text: 'Edited, not saved' } : undefined;
+  return [...edits.keys()].some((name) => paired.has(name))
+    ? { glyph: <Pen />, text: 'Edited, not saved' }
+    : undefined;
 }
 
 function callersSummary({ view }: CallersState): string {

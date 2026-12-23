@@ -20,7 +20,7 @@ const pair = (
   name,
   keyHash: 'hash-1',
   tools: ['search_history'],
-  replaces: false,
+  replaces: null,
   served,
   ...change,
 });
@@ -91,7 +91,7 @@ test.each([
   ['a name of 80 characters', { name: 'm'.repeat(80) }, 'accepted'],
   ['no tool', { tools: [] }, 'InvalidCallerTools'],
   ['a tool Odin does not serve', { tools: ['rename_thread'] }, 'InvalidCallerTools'],
-  ['a replacement of a Caller that does not exist', { replaces: true }, 'StaleCaller'],
+  ['a replacement of a Caller that does not exist', { replaces: 1 }, 'StaleCaller'],
 ])('pairing with %s', async (_what, change, expected) => {
   expect(await withStore(refusal(pair(change)))).toBe(expected);
 });
@@ -102,7 +102,7 @@ test('pairing again replaces the key and tools of the same Caller, only when the
       const store = yield* ThreadStore;
       yield* execute(pair());
       const untold = yield* refusal(pair({ keyHash: 'hash-2' }));
-      yield* execute(pair({ keyHash: 'hash-2', tools: ['list_threads'], replaces: true }));
+      yield* execute(pair({ keyHash: 'hash-2', tools: ['list_threads'], replaces: 1 }));
       return {
         untold,
         old: yield* store.callerByKey('hash-1'),
@@ -117,13 +117,49 @@ test('pairing again replaces the key and tools of the same Caller, only when the
   expect(result.count).toBe(1);
 });
 
+test('an approval of a Caller as it was before a change is refused, and changes nothing', async () => {
+  const result = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* execute(pair({ tools: ['search_history', 'list_threads'] }));
+      yield* execute({
+        _tag: 'SetCallerTools',
+        name,
+        revision: 1,
+        tools: ['list_threads'],
+        served,
+      });
+      // The page still showed both tools, or a Caller with no key.
+      const narrowed = yield* refusal(
+        pair({ keyHash: 'hash-2', tools: ['search_history', 'list_threads'], replaces: 1 }),
+      );
+      const { tools } = (yield* caller)!;
+      yield* execute({ _tag: 'RevokeCallerKey', name });
+      yield* execute(pair({ keyHash: 'hash-3', replaces: 3 }));
+      const revived = yield* refusal(pair({ keyHash: 'hash-4', replaces: 3 }));
+      return {
+        narrowed,
+        tools,
+        revived,
+        live: Option.isSome(yield* store.callerByKey('hash-3')),
+      };
+    }),
+  );
+  expect(result).toEqual({
+    narrowed: 'StaleCaller',
+    tools: ['list_threads'],
+    revived: 'StaleCaller',
+    live: true,
+  });
+});
+
 test('a tool that is no longer served can stay with its Caller, and with no other', async () => {
   const onlyThreads = { served: ['list_threads'] };
   const result = await withStore(
     Effect.gen(function* () {
       yield* execute(pair({ tools: ['read_brief'] }));
       const again = yield* refusal(
-        pair({ keyHash: 'hash-2', tools: ['read_brief'], replaces: true, ...onlyThreads }),
+        pair({ keyHash: 'hash-2', tools: ['read_brief'], replaces: 1, ...onlyThreads }),
       );
       const { revision } = (yield* caller)!;
       const kept = yield* refusal({
@@ -188,7 +224,7 @@ test('a revoked key finds no Caller, and pairing again brings the Caller back', 
       const byKey = yield* store.callerByKey('hash-1');
       const revoked = yield* caller;
       const asNew = yield* refusal(pair({ keyHash: 'hash-2' }));
-      yield* execute(pair({ keyHash: 'hash-2', replaces: true }));
+      yield* execute(pair({ keyHash: 'hash-2', replaces: 2 }));
       return { unknown, again, byKey, revoked, asNew, back: yield* caller };
     }),
   );
@@ -309,7 +345,7 @@ test('Callers and their calls are the same after a rebuild from the log', async 
       yield* execute(decideCall({ callId: 'cut-off' }));
       yield* execute(pair({ name: 'loom', keyHash: 'hash-2' }));
       yield* execute({ _tag: 'RevokeCallerKey', name: 'loom' });
-      yield* execute(pair({ keyHash: 'hash-3', tools: ['list_threads'], replaces: true }));
+      yield* execute(pair({ keyHash: 'hash-3', tools: ['list_threads'], replaces: 1 }));
       const read = Effect.all({ callers: store.callers, calls: store.directCalls(name) });
       const live = yield* read;
       yield* store.rebuildProjections;

@@ -22,7 +22,10 @@ export interface CallerRecord {
   readonly lastCalledAt: string | null;
 }
 
-/** One direct call of a Caller. One with the decision `allow` and no end was cut off. */
+/**
+ * One direct call of a Caller. One with the decision `allow` and no end was
+ * cut off, or Odin could not record its end.
+ */
 export interface DirectCallRecord {
   readonly id: string;
   readonly caller: string;
@@ -49,8 +52,8 @@ export type CallerCommand =
       readonly name: string;
       readonly keyHash: string;
       readonly tools: ReadonlyArray<string>;
-      /** Whether the owner was told that a Caller has this name and gets a new key. */
-      readonly replaces: boolean;
+      /** The revision of the Caller the owner was shown under this name, or null when none was. */
+      readonly replaces: number | null;
       readonly served: ReadonlyArray<string>;
     }
   | {
@@ -134,12 +137,14 @@ export function decideCaller(
       if (problem !== undefined) {
         return reject('InvalidCallerName', problem);
       }
-      if (replaces !== (caller !== null)) {
+      if (replaces !== (caller?.revision ?? null)) {
         return reject(
           'StaleCaller',
           caller === null
             ? `No Caller is named ${name} any more. Check the request again before you approve it.`
-            : `${name} is already a Caller. Check the request again before you replace its key.`,
+            : replaces === null
+              ? `${name} is already a Caller. Check the request again before you replace its key.`
+              : `${name} changed after this page showed it. Check the request again before you approve it.`,
         );
       }
       return (

@@ -74,7 +74,7 @@ export interface Pairing {
     readonly id: string;
     readonly name: string;
     readonly tools: ReadonlyArray<string>;
-    readonly replaces: boolean;
+    readonly replaces: number | null;
   }) => Effect.Effect<void, CommandRejected | StoreError>;
   readonly decline: (id: string) => Effect.Effect<void, CommandRejected>;
 }

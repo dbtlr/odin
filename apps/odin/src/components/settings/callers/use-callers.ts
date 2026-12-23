@@ -86,6 +86,8 @@ export function useCallers({
   const [saves, setSaves] = useState<ReadonlyMap<string, CallerSave>>(new Map());
   const refresh = useCallback(() => setGeneration((value) => value + 1), []);
 
+  // The view goes when Settings closes: an old one would call a request made since then expired.
+  useEffect(() => (enabled ? () => setView(undefined) : undefined), [enabled]);
   useEffect(() => {
     if (!enabled) {
       return;
@@ -168,13 +170,12 @@ export function useCallers({
       id,
       name,
       tools,
-      replaces: replaces !== undefined,
+      replaces: replaces?.revision ?? null,
     });
     if (!made) {
       return undefined;
     }
     setApprovals((old) => without(old, id));
-    setEdits((old) => without(old, name));
     setSave(name, { kind: 'paired', at: new Date().toISOString() });
     onPaired();
     return name;

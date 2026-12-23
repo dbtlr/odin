@@ -441,7 +441,7 @@ Requests and uncollected keys are kept in memory, so a restart of the server dro
 | `POST /mcp/pair`     | `{ "name": <name> }` | 201 with `code`, `secret` and `expiresAt`. 400 for a name it cannot take. 429 when 10 requests wait.                                                                                                                       |
 | `POST /mcp/pair/key` | `{ "secret": … }`    | 202 while the request waits for you. 200 with `name` and `key`, once. 403 when you declined it. 410 when the secret collects nothing: time ran out, the key was collected, the server restarted, or it was never a secret. |
 
-A 202 has a `status` sentence, and each refusal has an `error` sentence that says what to do next. With no tool to serve, both paths answer 404.
+A 202 has a `status` sentence, and each refusal has an `error` sentence that says why. With no tool to serve, both paths answer 404.
 
 ### Change or revoke a Caller
 

@@ -46,8 +46,8 @@ export const CallerChange = Schema.Union([
     id: Schema.String,
     name: Schema.String,
     tools,
-    /** Whether the page said that a Caller has this name and gets a new key. */
-    replaces: Schema.Boolean,
+    /** The revision of the Caller the page showed under this name, or null when it showed none. */
+    replaces: Schema.NullOr(Schema.Number),
   }),
   Schema.Struct({ action: Schema.Literal('decline'), id: Schema.String }),
   Schema.Struct({

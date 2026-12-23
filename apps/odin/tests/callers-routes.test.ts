@@ -103,7 +103,7 @@ test('a session pairs, the owner approves its code, and its key works until it i
     id: before.waiting[0]?.id ?? '',
     name,
     tools: ['list_threads'],
-    replaces: false,
+    replaces: null,
   });
   expect(approved.status).toBe(200);
   const after = Schema.decodeUnknownSync(CallersView)(await approved.json());
@@ -152,7 +152,7 @@ test('a declined session is told so, and an answered request cannot be answered 
     id,
     name,
     tools: ['list_threads'],
-    replaces: false,
+    replaces: null,
   });
   expect(again.status).toBe(409);
   expect((await odin.callers()).callers).toEqual([]);
@@ -204,6 +204,6 @@ test('the Policy page can name each paired Caller', async () => {
   const odin = await startOdin(['list_threads']);
   await odin.pair();
   const id = (await odin.callers()).waiting[0]?.id ?? '';
-  await odin.change({ action: 'approve', id, name, tools: ['list_threads'], replaces: false });
+  await odin.change({ action: 'approve', id, name, tools: ['list_threads'], replaces: null });
   expect(await (await odin.get('/api/policy')).json()).toMatchObject({ callers: [name] });
 });

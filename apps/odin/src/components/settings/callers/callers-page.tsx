@@ -472,12 +472,26 @@ function CallerList({
   );
 }
 
+/** Why the Callers could not be read, with a way to try again, or nothing while they load. */
+function LoadError({ state: { loadError, refresh } }: Pick<PageProps, 'state'>) {
+  return (
+    loadError && (
+      <div className="load-error">
+        <Note kind="alert">{loadError}</Note>
+        <Button className="outline-action" onClick={refresh}>
+          Try again
+        </Button>
+      </div>
+    )
+  );
+}
+
 /** The Callers section, at the page `place` names. */
 export function CallersPage({ state, place, phone, thread, go }: PageProps) {
-  const { view, loadError } = state;
+  const { view } = state;
   const request = view?.waiting.find(({ id }) => id === place.pairing);
   const caller = view?.callers.find(({ name }) => name === place.caller);
-  const gone = view && (place.pairing !== undefined || place.caller !== undefined);
+  const named = place.pairing !== undefined || place.caller !== undefined;
   return (
     <div className="reading">
       <div className="column settings-page callers-page">
@@ -485,15 +499,19 @@ export function CallersPage({ state, place, phone, thread, go }: PageProps) {
           <ApprovalPage key={request.id} {...{ request, view, state, thread, go }} />
         ) : view && caller ? (
           <CallerPage key={caller.name} {...{ caller, view, state, phone, thread }} />
-        ) : gone ? (
+        ) : named ? (
           <>
             <BackToCallers thread={thread} />
             <Title>{place.pairing === undefined ? 'Caller' : 'Pair a Caller'}</Title>
-            <Note kind="alert">
-              {place.pairing === undefined
-                ? 'No Caller has this name.'
-                : 'This request no longer waits: it expired or was already answered. Start pairing again from the session.'}
-            </Note>
+            {view ? (
+              <Note kind="alert">
+                {place.pairing === undefined
+                  ? 'No Caller has this name.'
+                  : 'This request no longer waits: it expired or was already answered. Start pairing again from the session.'}
+              </Note>
+            ) : (
+              <LoadError state={state} />
+            )}
           </>
         ) : (
           <>
@@ -511,14 +529,7 @@ export function CallersPage({ state, place, phone, thread, go }: PageProps) {
             <p className="section-line">
               Projects outside Odin that may read what Odin keeps. Each has its own key.
             </p>
-            {loadError && !view && (
-              <div className="load-error">
-                <Note kind="alert">{loadError}</Note>
-                <Button className="outline-action" onClick={state.refresh}>
-                  Try again
-                </Button>
-              </div>
-            )}
+            {!view && <LoadError state={state} />}
             {view && <CallerList view={view} thread={thread} go={go} />}
           </>
         )}

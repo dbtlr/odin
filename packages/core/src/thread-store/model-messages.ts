@@ -137,7 +137,12 @@ function modelMessageOf(message: ThreadMessage, files: ReadonlyArray<ContentPart
       toolCalls: message.toolCalls.map((call) => ({
         id: call.id,
         type: 'function',
-        function: { name: call.name, arguments: call.arguments },
+        // Providers expect a JSON object, and a model that passes no
+        // arguments can leave the text empty.
+        function: {
+          name: call.name,
+          arguments: call.arguments.trim() === '' ? '{}' : call.arguments,
+        },
       })),
     };
   }

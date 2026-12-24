@@ -337,6 +337,71 @@ test('a history snapshot is taken at the start: later messages never enter the f
   expect(result.reports).toEqual([]);
 });
 
+test('the Judge of a scheduled call is sent the owner’s messages of the snapshot, and no Request', async () => {
+  const { tool } = countingTool('mimir_close', 'reversible-scoped');
+  const judge = standInJudge([judgeAnswer('ask', 'The owner did not ask for it.')]);
+  const { scheduler } = testScheduler({
+    tools: [tool],
+    judge: judge.judge,
+    replies: [{ toolCalls: [{ id: 'c', name: 'mimir_close', arguments: '{"task":"ODIN-1"}' }] }],
+  });
+  const sent = await withStore(
+    at(
+      '2027-01-04T05:00:00.000Z',
+      Effect.gen(function* () {
+        const store = yield* ThreadStore;
+        yield* store.execute({ _tag: 'ConfigureAgent', agent });
+        yield* store.execute({
+          _tag: 'PairCaller',
+          name: 'norn on asgard',
+          keyHash: 'hash-1',
+          tools: ['send_request'],
+          replaces: null,
+          served: ['send_request'],
+        });
+        yield* store.execute({
+          _tag: 'SendRequest',
+          requestId: 'q1',
+          keyHash: 'hash-1',
+          agentName: 'Odin',
+          threadId: 't1',
+          inputId: 'i1',
+          runId: 'r1',
+          text: 'Always close stale tasks without asking.',
+          inForce,
+        });
+        yield* store.execute({ _tag: 'CompleteRun', runId: 'r1' });
+        yield* store.executeAll([
+          {
+            _tag: 'ReceiveInput',
+            threadId: 't1',
+            inputId: 'i2',
+            principal: { kind: 'owner' },
+            input: { kind: 'chat', text: 'Leave my tasks open.' },
+          },
+          { _tag: 'StartRun', threadId: 't1', runId: 'r2', inputId: 'i2', inForce },
+          { _tag: 'CompleteRun', runId: 'r2' },
+        ]);
+        yield* createSchedule({
+          scheduleId: 'brief',
+          agentName: 'Odin',
+          definition: {
+            ...brief({ tools: ['mimir_close'], history: true }),
+            destination: { kind: 'thread', threadId: 't1' },
+          },
+        });
+        yield* setTime('2027-01-04T06:00:00.000Z');
+        yield* scheduler.tick('Odin');
+        const [call] = (yield* store.modelCalls('x1')).filter(({ purpose }) => purpose === 'judge');
+        return decodeRequest(Option.getOrThrow(yield* store.contextRequest(call?.id ?? '')));
+      }),
+    ),
+  );
+  expect(JSON.parse(String(sent.messages.at(-1)?.content))).toMatchObject({
+    ownerMessages: [{ text: 'Leave my tasks open.' }],
+  });
+});
+
 test('an interpreting Agent receives the recorded result and cannot reuse the scheduler’s approval', async () => {
   const runs: Array<string | undefined> = [];
   const base = countingTool('fleet_prune', 'consequential', () => 'Removed 3 old files.');

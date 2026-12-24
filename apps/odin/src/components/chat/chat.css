@@ -226,7 +226,8 @@
   font-size: var(--text-sm);
   color: var(--color-ink-muted);
 }
-.row-source > svg {
+.row-source > .row-kind {
+  display: flex;
   flex: none;
 }
 .row-source > bdi {

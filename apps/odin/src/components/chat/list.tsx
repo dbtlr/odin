@@ -205,7 +205,9 @@ export function ThreadList({
                       </span>
                       {source !== undefined && (
                         <span className="row-source">
-                          <TopicIcon name="incoming" />
+                          <span className="row-kind" role="img" aria-label="from a Caller">
+                            <TopicIcon name="incoming" />
+                          </span>
                           <bdi>
                             <MiddleCut name={source} tail={10} />
                           </bdi>

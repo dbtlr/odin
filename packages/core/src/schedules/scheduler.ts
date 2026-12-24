@@ -257,12 +257,12 @@ export function executionOutcome({
   return { outcome, report: { text, author: lastReply === undefined ? 'scheduler' : 'agent' } };
 }
 
-/** The owner's chat messages of a destination Thread within a history snapshot. */
+/** The owner's chat messages of a destination Thread within a history snapshot. A Caller's Request is not one. */
 function snapshotOwnerMessages(threadId: string, through: number) {
   return Effect.gen(function* () {
     const store = yield* ThreadStore;
     return (yield* store.threadMessages(threadId)).flatMap((message): Array<OwnerMessage> =>
-      message.role === 'user' && message.sequence <= through
+      message.role === 'user' && message.caller === null && message.sequence <= through
         ? [{ text: message.text, attachments: message.attachments }]
         : [],
     );

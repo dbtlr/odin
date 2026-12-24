@@ -206,6 +206,24 @@ test.each([
   },
 );
 
+test('text before a tool call is never the reply, even when the last turn says nothing', async () => {
+  const result = await withStore(
+    Effect.gen(function* () {
+      yield* setUp;
+      yield* send('q1', 'What is a norn?');
+      yield* runLoop({
+        responses: [
+          { text: 'I will look it up.', ...call('lookup', { word: 'norn' }) },
+          { text: '' },
+        ],
+        tools: [lookup],
+      });
+      return yield* request;
+    }),
+  );
+  expect(result).toMatchObject({ status: 'completed', reply: '' });
+});
+
 test('the Judge of a Request’s call is sent nothing the owner wrote in its Thread', async () => {
   const { tool, sent } = noteTool();
   const seen: Array<JudgeCase> = [];

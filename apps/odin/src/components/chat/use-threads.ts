@@ -48,6 +48,7 @@ const approval = Schema.Struct({
 const exchange = {
   inputId: Schema.String,
   caller: Schema.optionalKey(Schema.String),
+  askedAt: Schema.optionalKey(Schema.String),
   text: Schema.String,
   attachments: Schema.Array(attachment),
   runId: Schema.String,

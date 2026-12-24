@@ -33,12 +33,14 @@ const decodeLatest = Schema.decodeUnknownEffect(Schema.Array(LatestRow));
 const decodeIds = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ id: Schema.String })));
 
 export function makeRequestRecords(sql: SqlClient.SqlClient) {
-  // The reply is the last one with text that a completed Run recorded.
+  // The reply is the last one with text that a completed Run recorded. Text
+  // beside a tool call came before the answer, so it is never the reply.
   const columns = sql.literal(`q.id, q.caller, q.thread_id AS threadId,
     json_extract(i.content, '$.text') AS text, r.id AS runId, r.status,
     CASE WHEN r.status = 'completed' THEN COALESCE((
       SELECT m.text FROM messages m JOIN events e ON e.sequence = m.sequence
       WHERE m.thread_id = q.thread_id AND m.role = 'assistant' AND m.text <> ''
+        AND m.tool_calls = '[]'
         AND json_extract(e.payload, '$.runId') = r.id
       ORDER BY m.sequence DESC LIMIT 1), '') END AS reply`);
   const joined = sql.literal(

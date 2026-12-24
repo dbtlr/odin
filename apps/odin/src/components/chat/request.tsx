@@ -31,7 +31,7 @@ export function RequestFold({
         </span>
         <span className="fold-sentence">
           <bdi className="fold-source">{caller}</bdi>{' '}
-          <span className="fold-when">asked at {clock(entry.startedAt)}</span>
+          <span className="fold-when">asked at {clock(entry.askedAt ?? entry.startedAt)}</span>
         </span>
         <Chevron />
       </CollapsibleTrigger>

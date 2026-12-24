@@ -39,6 +39,7 @@ interface Sent {
   readonly status: string;
   readonly caller?: string;
   readonly text?: string;
+  readonly askedAt?: string;
   readonly approvals?: ReadonlyArray<ExchangeApproval>;
 }
 
@@ -109,6 +110,12 @@ test('a Request shows as a fold that names its Caller, with its text as plain te
   expect(document.querySelector('.owner')).toBeNull();
 });
 
+test('a Request that Odin continued after a restart still says when it was asked', async () => {
+  serve([{ status: 'completed', caller, askedAt: at(20) }]);
+  await openChat();
+  await screen.findByRole('button', { name: /norn on asgard asked at 13:20/ });
+});
+
 test('a Request’s fold is closed once something newer follows it', async () => {
   serve([
     { status: 'completed', caller },
@@ -125,7 +132,8 @@ test('a row that needs the owner names the Caller, and Run again sends the Reque
   const { user } = await openChat({ url: '/chat' });
   const needs = await row();
   expect(needs.querySelector('.row-source')?.textContent).toBe(caller);
-  expect(within(needs).queryByRole('img', { name: 'from a Caller' })).toBeNull();
+  expect(within(needs).getAllByRole('img', { name: 'from a Caller' })).toHaveLength(1);
+  within(needs).getByRole('link', { name: /from a Caller.*asgard/ });
   await user.click(
     within(needs).getByRole('button', { name: 'Run again as norn on asgard in Look at this' }),
   );

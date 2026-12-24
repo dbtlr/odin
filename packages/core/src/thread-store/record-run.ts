@@ -1253,9 +1253,15 @@ export function recordRun({
               startedAt: new Date(startedAt).toISOString(),
             });
             const evidence =
-              judgeEvidence === undefined
-                ? { ownerMessages: yield* store.ownerMessages(threadId), approvedAction: null }
-                : yield* judgeEvidence;
+              judgeEvidence !== undefined
+                ? yield* judgeEvidence
+                : {
+                    // What the owner wrote in the Thread asked for something
+                    // else, and permits nothing in a Request's Run.
+                    ownerMessages:
+                      principal.kind === 'caller' ? [] : yield* store.ownerMessages(threadId),
+                    approvedAction: null,
+                  };
             const judgeCase = judgeCaseOf({
               tool,
               argumentsText: call.arguments,

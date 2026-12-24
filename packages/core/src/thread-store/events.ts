@@ -23,14 +23,26 @@ const StoredModelSelection = Schema.Struct({
 export const OwnerPrincipal = Schema.Struct({ kind: Schema.Literal('owner') });
 export type OwnerPrincipal = typeof OwnerPrincipal.Type;
 
+const SchedulePrincipal = Schema.Struct({
+  kind: Schema.Literal('schedule'),
+  scheduleId: Schema.String,
+});
+
+/** The Principals of the events written before a Caller could send a Request. */
+const principalBeforeCallers = Schema.Union([OwnerPrincipal, SchedulePrincipal]);
+
+/** A Caller, by the name the owner approved when it paired. */
+export const CallerPrincipal = Schema.Struct({
+  kind: Schema.Literal('caller'),
+  name: Schema.String,
+});
+export type CallerPrincipal = typeof CallerPrincipal.Type;
+
 /**
- * Who is behind an Input, a firing or a tool call: the owner in chat, or a
- * Schedule under its stable id. A Schedule never acts as the owner.
+ * Who is behind an Input, a firing or a tool call: the owner in chat, a
+ * Schedule under its stable id, or a Caller. Only the owner acts as the owner.
  */
-export const Principal = Schema.Union([
-  OwnerPrincipal,
-  Schema.Struct({ kind: Schema.Literal('schedule'), scheduleId: Schema.String }),
-]);
+export const Principal = Schema.Union([OwnerPrincipal, SchedulePrincipal, CallerPrincipal]);
 export type Principal = typeof Principal.Type;
 
 /** One Attachment as an event names it: its content id, never its bytes. */
@@ -41,15 +53,27 @@ const StoredAttachmentRef = Schema.Struct({
   size: Schema.Number,
 });
 
-/**
- * What an Input carries: its kind, its text and its attachments in order. A
- * chat message is the owner's; a firing is a Schedule's, and has none.
- */
-export const InputContent = Schema.Struct({
+const inputBeforeRequests = Schema.Struct({
   kind: Schema.Literals(['chat', 'firing']),
   text: Schema.String,
   attachments: Schema.Array(StoredAttachmentRef),
 });
+
+/**
+ * What an Input carries: its kind, its text and its attachments in order. A
+ * chat message is the owner's. A firing is a Schedule's and a Request is a
+ * Caller's, and neither has attachments. Every Input of one Request, the ones
+ * that run it again included, names its `requestId`.
+ */
+export const InputContent = Schema.Union([
+  inputBeforeRequests,
+  Schema.Struct({
+    kind: Schema.Literal('request'),
+    requestId: Schema.String,
+    text: Schema.String,
+    attachments: Schema.Array(StoredAttachmentRef),
+  }),
+]);
 export type InputContent = typeof InputContent.Type;
 
 export const AgentConfigured = Schema.TaggedStruct('AgentConfigured', {
@@ -153,14 +177,25 @@ const threadRenamedV1 = Schema.TaggedStruct('ThreadRenamed', {
 export const RenameSource = Schema.Literals(['owner', 'agent']);
 export type RenameSource = typeof RenameSource.Type;
 
+const threadRenamedV2 = Schema.TaggedStruct('ThreadRenamed', {
+  threadId: Schema.String,
+  principal: OwnerPrincipal,
+  title: Schema.String,
+  source: RenameSource,
+});
+
+/** Who can be behind a rename: the owner, or the Caller whose Request's Run made it. */
+export const RenamePrincipal = Schema.Union([OwnerPrincipal, CallerPrincipal]);
+export type RenamePrincipal = typeof RenamePrincipal.Type;
+
 /**
  * A Thread given a title, which shows in place of the one from its first
  * Input. `principal` is the owner for the owner's own rename, and the
- * Principal of the Run's Input for the Agent's.
+ * Principal of the Run's Input for the Agent's. Version 2 had only the owner.
  */
 const ThreadRenamed = Schema.TaggedStruct('ThreadRenamed', {
   threadId: Schema.String,
-  principal: OwnerPrincipal,
+  principal: RenamePrincipal,
   title: Schema.String,
   source: RenameSource,
 });
@@ -199,10 +234,17 @@ const inputReceivedV2 = Schema.TaggedStruct('InputReceived', {
   }),
 });
 
+const inputReceivedV3 = Schema.TaggedStruct('InputReceived', {
+  threadId: Schema.String,
+  inputId: Schema.String,
+  principal: principalBeforeCallers,
+  input: inputBeforeRequests,
+});
+
 /**
- * An Input: the owner's chat message, or a Schedule firing that starts the
- * Run of an execution in its private history, under the Schedule's Principal.
- * Version 2 had only the owner's chat messages.
+ * An Input: the owner's chat message, a Schedule firing that starts the Run
+ * of an execution in its private history, or a Caller's Request, each under
+ * its own Principal. Version 3 had no Requests.
  */
 export const InputReceived = Schema.TaggedStruct('InputReceived', {
   threadId: Schema.String,
@@ -501,7 +543,7 @@ const toolCallDecidedV3 = Schema.TaggedStruct('ToolCallDecided', {
   runId: Schema.String,
   toolCallId: Schema.String,
   toolClass: ToolClass,
-  principal: Principal,
+  principal: principalBeforeCallers,
   outcome: PolicyOutcome,
   rule: PolicyRuleRef,
   tableId: Schema.String,
@@ -515,6 +557,21 @@ const toolCallDecidedV3 = Schema.TaggedStruct('ToolCallDecided', {
  * call that creates or changes a Schedule would grant. Version 3 checked
  * titles and Topics alone, which read as written.
  */
+const toolCallDecidedV4 = Schema.TaggedStruct('ToolCallDecided', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  toolCallId: Schema.String,
+  toolClass: ToolClass,
+  principal: principalBeforeCallers,
+  outcome: PolicyOutcome,
+  rule: PolicyRuleRef,
+  tableId: Schema.String,
+  raisedForUnreadableRule: Schema.Boolean,
+  ownerChoice: Schema.NullOr(OwnerChoiceCheck),
+  advanceApproval: Schema.NullOr(AdvanceApproval),
+});
+
+/** The same decision at version 5, where the Principal can be a Caller. Version 4 reads as written. */
 export const ToolCallDecided = Schema.TaggedStruct('ToolCallDecided', {
   threadId: Schema.String,
   runId: Schema.String,
@@ -579,7 +636,18 @@ const toolCallStartedV1 = Schema.TaggedStruct('ToolCallStarted', {
   arguments: Schema.String,
 });
 
-/** Version 2 lets the Principal be a Schedule. Version 1 was the owner's alone. */
+const toolCallStartedV2 = Schema.TaggedStruct('ToolCallStarted', {
+  threadId: Schema.String,
+  runId: Schema.String,
+  step: Schema.Number,
+  toolCallId: Schema.String,
+  name: Schema.String,
+  toolClass: ToolClass,
+  principal: principalBeforeCallers,
+  arguments: Schema.String,
+});
+
+/** Version 3 lets the Principal be a Caller, and version 2 a Schedule. Version 1 was the owner's alone. */
 export const ToolCallStarted = Schema.TaggedStruct('ToolCallStarted', {
   threadId: Schema.String,
   runId: Schema.String,
@@ -953,16 +1021,16 @@ export const currentEventVersion: Readonly<Record<OdinEventType, number>> = {
   ThreadReturned: 1,
   TopicRemoved: 1,
   TopicRenamed: 1,
-  ThreadRenamed: 2,
+  ThreadRenamed: 3,
   ThreadOpened: 1,
-  InputReceived: 3,
+  InputReceived: 4,
   RunStarted: 2,
   RunContinued: 2,
   ThreadCompacted: 1,
   AssistantMessageRecorded: 3,
   PolicyTableRecorded: 2,
-  ToolCallDecided: 4,
-  ToolCallStarted: 2,
+  ToolCallDecided: 5,
+  ToolCallStarted: 3,
   ToolCallEnded: 3,
   RunCompleted: 1,
   RunStopped: 1,
@@ -1036,6 +1104,14 @@ const decodeSettledV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(threadS
 const decodeSectionV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(sectionV1));
 const decodeInputV1 = Schema.decodeUnknownEffect(Schema.fromJsonString(inputReceivedV1));
 const decodeInputV2 = Schema.decodeUnknownEffect(Schema.fromJsonString(inputReceivedV2));
+const decodeInputV3 = Schema.decodeUnknownEffect(Schema.fromJsonString(inputReceivedV3));
+const decodeThreadRenamedV2 = Schema.decodeUnknownEffect(Schema.fromJsonString(threadRenamedV2));
+const decodeToolCallDecidedV4 = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(toolCallDecidedV4),
+);
+const decodeToolCallStartedV2 = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(toolCallStartedV2),
+);
 const decodeToolCallDecidedV2 = Schema.decodeUnknownEffect(
   Schema.fromJsonString(toolCallDecidedV2),
 );
@@ -1115,6 +1191,19 @@ export function decodeStoredEvent({
   if (type === 'InputReceived' && version === 2) {
     // Version 2 held the owner's chat messages alone, which read as written.
     return decodeInputV2(payload).pipe(Effect.mapError(() => invalid));
+  }
+  // No Caller was behind an Input, a call or a rename at these versions, which read as written.
+  if (type === 'InputReceived' && version === 3) {
+    return decodeInputV3(payload).pipe(Effect.mapError(() => invalid));
+  }
+  if (type === 'ThreadRenamed' && version === 2) {
+    return decodeThreadRenamedV2(payload).pipe(Effect.mapError(() => invalid));
+  }
+  if (type === 'ToolCallDecided' && version === 4) {
+    return decodeToolCallDecidedV4(payload).pipe(Effect.mapError(() => invalid));
+  }
+  if (type === 'ToolCallStarted' && version === 2) {
+    return decodeToolCallStartedV2(payload).pipe(Effect.mapError(() => invalid));
   }
   if (type === 'ToolCallDecided' && version === 2) {
     // No advance approval decided a call before version 3.

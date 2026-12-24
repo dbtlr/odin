@@ -65,6 +65,8 @@ const unusedStore = {
   callers: Effect.die('unused'),
   callerByKey: () => Effect.die('unused'),
   directCalls: () => Effect.die('unused'),
+  request: () => Effect.die('unused'),
+  requests: () => Effect.die('unused'),
   runToolCalls: () => Effect.die('unused'),
   failureReason: () => Effect.die('unused'),
   pointerAt: () => Effect.die('unused'),

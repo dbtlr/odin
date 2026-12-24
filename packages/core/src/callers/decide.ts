@@ -18,7 +18,7 @@ export interface CallerRecord {
   readonly pairedAt: string;
   /** When its key was revoked, or null while it is paired. */
   readonly revokedAt: string | null;
-  /** When its latest direct call was decided, or null before its first. */
+  /** When it last made a direct call or sent a Request, or null before its first. */
   readonly lastCalledAt: string | null;
 }
 

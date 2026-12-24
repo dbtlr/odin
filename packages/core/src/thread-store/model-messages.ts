@@ -33,6 +33,15 @@ export function reportText(message: Pick<ThreadMessage, 'text' | 'report'>): str
   return `<schedule-report schedule="${name}" by="${by}">\n${message.text.replaceAll('<', '‹')}\n</schedule-report>`;
 }
 
+/**
+ * A Request as the model reads it: quoted, with the Caller that sent it, never
+ * as the owner's words. Its own `<` characters are replaced so it cannot
+ * close the quotation.
+ */
+function requestText(text: string, caller: string): string {
+  return `<request from="${attributeValue(caller)}">\n${text.replaceAll('<', '‹')}\n</request>`;
+}
+
 /** A text file as a text part that names it. */
 function textFilePart(ref: AttachmentRef, content: AttachmentContent): ContentPart {
   return {
@@ -114,6 +123,9 @@ function attachmentParts(
 function modelMessageOf(message: ThreadMessage, files: ReadonlyArray<ContentPart>): ModelMessage {
   if (message.role === 'report') {
     return { role: 'user', content: reportText(message) };
+  }
+  if (message.caller !== null) {
+    return { role: 'user', content: requestText(message.text, message.caller) };
   }
   if (message.role === 'tool') {
     return { role: 'tool', content: message.text, toolCallId: message.toolCallId ?? undefined };

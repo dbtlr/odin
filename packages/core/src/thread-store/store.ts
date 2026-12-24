@@ -8,6 +8,8 @@ import type { AttachmentRef } from '../attachments.ts';
 import { inlineTextLimit, textContentType } from '../attachments.ts';
 import type { CallerCommand, CallerRecord, DirectCallRecord } from '../callers/decide.ts';
 import { makeCallerRecords } from './callers.ts';
+import { makeRequestRecords } from './requests.ts';
+import type { RequestCommand, RequestRecord } from '../requests/decide.ts';
 import { chatViewOf } from './chat-view.ts';
 import type { ChatView } from './chat-view.ts';
 import { CommandRejected, decide, emptyDecisionState } from './decider.ts';
@@ -75,6 +77,8 @@ export interface ThreadMessage {
   readonly toolCalls: ReadonlyArray<RequestedToolCall>;
   /** For a `tool` message, the tool call it is the result of. */
   readonly toolCallId: string | null;
+  /** For a Request's `user` message, the name of the Caller that sent it. */
+  readonly caller: string | null;
   /** For a `report` message, the Schedule and execution that delivered it. */
   readonly report: DeliveredReport | null;
 }
@@ -375,6 +379,16 @@ export class ThreadStore extends Context.Service<
       caller: string,
       page?: { readonly limit?: number; readonly skip?: number },
     ) => Effect.Effect<ReadonlyArray<DirectCallRecord>, StoreError>;
+    /** One Request of a Caller by its id. Another Caller's reads as absent. */
+    readonly request: (read: {
+      readonly caller: string;
+      readonly id: string;
+    }) => Effect.Effect<Option.Option<RequestRecord>, StoreError>;
+    /** A Caller's `limit` newest Requests, newest first. */
+    readonly requests: (read: {
+      readonly caller: string;
+      readonly limit: number;
+    }) => Effect.Effect<ReadonlyArray<RequestRecord>, StoreError>;
     /** Clears every projection and applies the whole log again. */
     readonly rebuildProjections: Effect.Effect<void, StoreError>;
     /** Committed events, in log order, from the moment of subscribing. */
@@ -584,6 +598,7 @@ const MessageRow = Schema.Struct({
   attachments: Schema.fromJsonString(AttachmentRefs),
   toolCalls: Schema.fromJsonString(RequestedToolCalls),
   toolCallId: Schema.NullOr(Schema.String),
+  caller: Schema.NullOr(Schema.String),
   report: Schema.NullOr(Schema.fromJsonString(ReportRef)),
 });
 const RunToolCallRow = Schema.Struct({
@@ -658,6 +673,7 @@ export const makeThreadStore = Effect.gen(function* () {
   const historyPages = makeHistoryPages(sql);
   const scheduleRecords = makeScheduleRecords(sql);
   const callerRecords = makeCallerRecords(sql);
+  const requestRecords = makeRequestRecords(sql);
   const judgeVerdicts = makeJudgeVerdicts(sql);
 
   const agent = (name: string) =>
@@ -861,6 +877,13 @@ export const makeThreadStore = Effect.gen(function* () {
         calling: isCallerCommand(command)
           ? yield* callerState(command)
           : emptyDecisionState.calling,
+        requesting: isRequestCommand(command)
+          ? yield* requestState(command)
+          : emptyDecisionState.requesting,
+        settling:
+          command._tag === 'CompleteRun' || command._tag === 'RecoverRun'
+            ? yield* settlingOf(command.runId)
+            : emptyDecisionState.settling,
         context:
           command._tag === 'CompactThread' && Option.isSome(runRecord)
             ? yield* compactionContext(runRecord.value.threadId)
@@ -901,6 +924,54 @@ export const makeThreadStore = Effect.gen(function* () {
         threads: keyed(threadRecord, (record) => record.id),
         inputs: keyed(inputRecord, (record) => record.id),
         runs,
+      };
+    });
+
+  /** Whether a Run is a Request's, and whether the owner has written in its Thread. */
+  const settlingOf = (runId: string) =>
+    Effect.map(
+      first(
+        Schema.Struct({ ofRequest: Schema.Number, ownerWrote: Schema.Number }),
+        sql`
+          SELECT json_extract(i.principal, '$.kind') = 'caller' AS ofRequest,
+            EXISTS (SELECT 1 FROM inputs o WHERE o.thread_id = r.thread_id
+              AND json_extract(o.principal, '$.kind') = 'owner') AS ownerWrote
+          FROM runs r JOIN inputs i ON i.id = r.input_id WHERE r.id = ${runId}
+        `,
+      ),
+      Option.match({
+        onNone: () => emptyDecisionState.settling,
+        onSome: (row) => ({ ofRequest: row.ofRequest === 1, ownerWrote: row.ownerWrote === 1 }),
+      }),
+    );
+
+  /** Loads the records a command about a Request is decided against. */
+  const requestState = (command: RequestCommand) =>
+    Effect.gen(function* () {
+      const caller =
+        command._tag === 'SendRequest'
+          ? Option.getOrNull(
+              yield* callerRecords
+                .callerBy('key_hash', command.keyHash)
+                .pipe(Effect.mapError(toStoreError)),
+            )
+          : null;
+      const records = yield* requestRecords
+        .stateOf(command, caller?.name)
+        .pipe(Effect.mapError(toStoreError));
+      const joins = command._tag === 'SendRequest' ? records.continued : command.threadId;
+      const inProgress = joins === null ? Option.none<RunRecord>() : yield* inProgressRun(joins);
+      return {
+        ...records,
+        caller,
+        agentExists:
+          command._tag === 'SendRequest' && Option.isSome(yield* agent(command.agentName)),
+        busy: Option.match(inProgress, {
+          onNone: () => null,
+          onSome: ({ status }): 'running' | 'waiting' =>
+            status === 'waiting' ? 'waiting' : 'running',
+        }),
+        settled: joins !== null && (yield* filing(joins)).settledAt !== null,
       };
     });
 
@@ -983,7 +1054,12 @@ export const makeThreadStore = Effect.gen(function* () {
 
   /** Applies one stored event to the projections. */
   const project = (stored: StoredEvent): Effect.Effect<void, SqlError> =>
-    Effect.andThen(projectState(stored), historySearch.project(stored));
+    Effect.all(
+      [projectState(stored), requestRecords.project(stored), historySearch.project(stored)],
+      {
+        discard: true,
+      },
+    );
 
   /** Applies one stored event to the projections other than history search. */
   const projectState = (stored: StoredEvent): Effect.Effect<void, SqlError> => {
@@ -1356,7 +1432,16 @@ export const makeThreadStore = Effect.gen(function* () {
   const messagesQuery = (threadId: string, from: number) =>
     rows(
       MessageRow,
-      sql`SELECT sequence, role, text, attachments, tool_calls AS toolCalls, tool_call_id AS toolCallId, report FROM messages WHERE thread_id = ${threadId} AND sequence >= ${from} ORDER BY sequence`,
+      sql`
+        SELECT m.sequence, m.role, m.text, m.attachments, m.tool_calls AS toolCalls,
+          m.tool_call_id AS toolCallId, m.report,
+          CASE WHEN m.role = 'user' THEN (
+            SELECT json_extract(e.payload, '$.principal.name') FROM events e
+            WHERE e.sequence = m.sequence
+              AND json_extract(e.payload, '$.principal.kind') = 'caller') END AS caller
+        FROM messages m
+        WHERE m.thread_id = ${threadId} AND m.sequence >= ${from} ORDER BY m.sequence
+      `,
     );
 
   const contextPointer = (threadId: string) =>
@@ -1575,6 +1660,7 @@ export const makeThreadStore = Effect.gen(function* () {
         yield* historySearch.clear;
         yield* scheduleRecords.clear;
         yield* callerRecords.clear;
+        yield* requestRecords.clear;
         const log = yield* events;
         yield* Effect.forEach(log, project, { discard: true });
       }),
@@ -1727,6 +1813,10 @@ export const makeThreadStore = Effect.gen(function* () {
       callerRecords.callerBy('key_hash', keyHash).pipe(Effect.mapError(toStoreError)),
     directCalls: (caller, { limit = 20, skip = 0 } = {}) =>
       callerRecords.directCallsOf(caller, limit, skip).pipe(Effect.mapError(toStoreError)),
+    request: ({ caller, id }) =>
+      requestRecords.request(caller, id).pipe(Effect.mapError(toStoreError)),
+    requests: ({ caller, limit }) =>
+      requestRecords.requestsOf(caller, limit).pipe(Effect.mapError(toStoreError)),
     failureReason: (runId) =>
       Effect.map(
         rows(
@@ -1816,6 +1906,15 @@ const callerCommands: ReadonlySet<string> = new Set([
   'DecideDirectCall',
   'EndDirectCall',
 ] satisfies ReadonlyArray<CallerCommand['_tag']>);
+
+const requestCommands: ReadonlySet<string> = new Set([
+  'SendRequest',
+  'RunRequestAgain',
+] satisfies ReadonlyArray<RequestCommand['_tag']>);
+
+function isRequestCommand(command: Command): command is RequestCommand {
+  return requestCommands.has(command._tag);
+}
 
 function isCallerCommand(command: Command): command is CallerCommand {
   return callerCommands.has(command._tag);

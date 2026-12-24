@@ -35,10 +35,12 @@ export type PolicyPrincipal =
 /**
  * The Principal of a Run as the Policy matches it. A Schedule is named by its
  * stable id, so a rule that names a Schedule follows it across renames and
- * moves, and no other Schedule matches it.
+ * moves, and no other Schedule matches it. A Caller is named by its own name.
  */
 export function policyPrincipalOf(principal: Principal): PolicyPrincipal {
-  return principal.kind === 'owner' ? principal : { kind: 'schedule', name: principal.scheduleId };
+  return principal.kind === 'schedule'
+    ? { kind: 'schedule', name: principal.scheduleId }
+    : principal;
 }
 
 /** What the Policy decided for one call, before the loop acts on it. */

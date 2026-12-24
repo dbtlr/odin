@@ -26,8 +26,9 @@ const CallerRow = Schema.Struct({
 });
 const callerColumns = `c.name, CASE WHEN c.key_hash IS NULL THEN 'revoked' ELSE 'paired' END AS status,
   c.tools, c.revision, c.paired_at AS pairedAt, c.revoked_at AS revokedAt,
-  (SELECT d.decided_at FROM direct_calls d WHERE d.caller = c.name
-    ORDER BY d.sequence DESC LIMIT 1) AS lastCalledAt`;
+  NULLIF(MAX(
+    COALESCE((SELECT MAX(d.decided_at) FROM direct_calls d WHERE d.caller = c.name), ''),
+    COALESCE((SELECT MAX(q.sent_at) FROM requests q WHERE q.caller = c.name), '')), '') AS lastCalledAt`;
 
 const DirectCallRow = Schema.Struct({
   id: Schema.String,

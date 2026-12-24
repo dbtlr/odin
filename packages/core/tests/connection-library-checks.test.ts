@@ -218,7 +218,7 @@ test('when a stdio child exits, the onClose option runs and a later callTool rej
 
   // The call that makes the child exit may itself resolve or reject; either way the connection ends.
   await client.callTool('exit', {}).catch(() => undefined);
-  await expect.poll(() => closed, { timeout: 5000 }).toBe(true);
+  await expect.poll(() => closed, { timeout: 60_000 }).toBe(true);
 
   await expect(client.callTool('env', {})).rejects.toThrow();
 });

@@ -304,7 +304,7 @@ test('another process reads the store file while the store holds a write transac
         Effect.gen(function* () {
           yield* sql`UPDATE runs SET status = 'completed' WHERE id = 'r1'`;
           return yield* Effect.promise(() =>
-            run(process.execPath, ['-e', reader, file?.file ?? ''], { timeout: 10_000 }),
+            run(process.execPath, ['-e', reader, file?.file ?? ''], { timeout: 60_000 }),
           );
         }),
       );

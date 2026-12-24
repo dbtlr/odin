@@ -1,7 +1,7 @@
 import { Field, FieldLabel } from '@ui-sdk/react/field';
 import { Input } from '@ui-sdk/react/input';
 import { Textarea } from '@ui-sdk/react/textarea';
-import type { ThreadSummary, Topic } from '@odin/core';
+import type { CountedTopic, ThreadSummary, Topic } from '@odin/core';
 import { Button } from '@ui-sdk/react/button';
 import {
   Drawer,
@@ -28,7 +28,7 @@ import { activeState } from './status.tsx';
 type Destination = string | null;
 interface Controls {
   readonly phone: boolean;
-  readonly topics: ReadonlyArray<Topic>;
+  readonly topics: ReadonlyArray<CountedTopic>;
   readonly rows: ReadonlyArray<ThreadSummary>;
   readonly refresh: () => void;
   readonly start: (id: Destination) => void;
@@ -40,7 +40,7 @@ interface Controls {
 type Panel =
   | { kind: 'filter' }
   | { kind: 'draft'; id: Destination }
-  | { kind: 'manage' | 'remove'; topic: Topic; count: number }
+  | { kind: 'manage' | 'remove'; topic: CountedTopic }
   | { kind: 'thread'; row: ThreadSummary; focus?: 'rename' }
   | { kind: 'move'; row: ThreadSummary }
   | { kind: 'renameThread'; row: ThreadSummary }
@@ -111,12 +111,10 @@ function Choices({ controls, current, pending, show, save }: ChoiceProps) {
     }
     show();
   }
-  function choice(topic: Topic | null) {
+  function choice(topic: CountedTopic | null) {
     const id = topic?.id ?? null;
     const name = topic?.name ?? 'Unfiled';
-    // Settled Threads are filed too, so removing the Topic moves them as well.
-    const filed = rows.filter((row) => row.topicId === id);
-    const count = filed.filter((row) => !row.settledAt).length;
+    const count = rows.filter((row) => row.topicId === id && !row.settledAt).length;
     return (
       <div className="topic-option" key={id ?? ''}>
         <Button
@@ -146,7 +144,7 @@ function Choices({ controls, current, pending, show, save }: ChoiceProps) {
             <Button
               aria-label={'Manage ' + name}
               className="topic-more"
-              onClick={() => show({ kind: 'manage', topic, count: filed.length })}
+              onClick={() => show({ kind: 'manage', topic })}
             >
               <TopicIcon name="more" />
             </Button>
@@ -367,12 +365,12 @@ function Menu({ controls, initial, label, children, disabled, className }: MenuP
           </>
         );
       case 'remove': {
-        const { topic, count } = current;
+        const { topic } = current;
         return (
           <>
             <p>
-              {count === 1 ? '1 Thread' : count + ' Threads'} will move to Unfiled. History and pins
-              will stay intact.
+              {topic.members === 1 ? '1 Thread' : topic.members + ' Threads'} will move to Unfiled.
+              History and pins will stay intact.
             </p>
             <Button
               disabled={pending}
@@ -582,7 +580,7 @@ export function TopicFilter({
   readonly controls: Controls;
   readonly filter: Destination | undefined;
 }) {
-  const { rows, topics } = controls;
+  const { topics } = controls;
   if (filter === undefined) {
     return (
       <div className="topic-nav">
@@ -614,7 +612,6 @@ export function TopicFilter({
           initial={{
             kind: 'manage',
             topic,
-            count: rows.filter((row) => row.topicId === filter).length,
           }}
         >
           <TopicIcon name="more" />

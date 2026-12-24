@@ -79,7 +79,12 @@ const noPairing: ReadonlyArray<PairingRow> = [];
 const decodeView = Schema.decodeUnknownSync(
   Schema.Struct({
     topics: Schema.Array(
-      Schema.Struct({ id: Schema.String, name: Schema.String, revision: Schema.String }),
+      Schema.Struct({
+        id: Schema.String,
+        name: Schema.String,
+        revision: Schema.String,
+        members: Schema.Number,
+      }),
     ),
     threads: Schema.Array(
       Schema.Struct({

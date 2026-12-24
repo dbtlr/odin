@@ -151,6 +151,7 @@ export {
 } from './thread-store/store.ts';
 export type {
   ChatView,
+  CountedTopic,
   Exchange,
   ExchangeAttachment,
   ThreadSummary,

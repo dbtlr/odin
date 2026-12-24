@@ -352,7 +352,7 @@
   min-width: 0;
 }
 /* A tool's full name sits under its display name, where a hint would, and stays at full contrast when the row is disabled. */
-.check-text [data-slot='field-label'] code {
+:is(.check-text [data-slot='field-label'], .tool-option) code {
   display: block;
   width: fit-content;
   max-width: 100%;
@@ -364,8 +364,12 @@
   font: 400 var(--text-sm) / 1.5 var(--font-mono);
   overflow-wrap: anywhere;
 }
-.check-text [data-slot='field-label'] code:only-child {
+:is(.check-text [data-slot='field-label'], .tool-option) code:only-child {
   margin-top: 0;
+}
+.tool-option {
+  min-width: 0;
+  padding: 8px 0;
 }
 .check-text [data-slot='field-label'] {
   font-size: var(--text-sm);

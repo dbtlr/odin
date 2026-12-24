@@ -55,7 +55,7 @@ function snapshot(status: string = 'stopped', details: Pick<TranscriptEntry, 'co
     },
   ];
   return Response.json({
-    topics: [{ id: 'fleet', name: 'Fleet', revision: 'r' }],
+    topics: [{ id: 'fleet', name: 'Fleet', revision: 'r', members: 2 }],
     threads,
     transcript: [{ ...latest, replies: ['First answer'], ...details }],
   });
@@ -228,7 +228,8 @@ test('filtering counts only hidden attention and cancelling removal sends nothin
   expect(screen.getByRole('button', { name: 'All Threads, 1 need you' })).toBeTruthy();
   await user.click(screen.getByRole('button', { name: 'Manage Fleet' }));
   await user.click(await screen.findByRole('button', { name: 'Remove Topic' }));
-  expect(screen.getByText(/1 Thread will move to Unfiled/)).toBeTruthy();
+  // One of the two is a Thread the list does not show yet.
+  expect(screen.getByText(/2 Threads will move to Unfiled/)).toBeTruthy();
   await user.click(screen.getByRole('button', { name: 'Keep Fleet' }));
   expect(calls).toEqual([]);
 });

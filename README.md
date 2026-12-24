@@ -101,10 +101,18 @@ The [principles](docs/principles.md) explain what matters when choosing between 
 
 `apps/odin` contains the TanStack Start web app and Node server. `packages/core` contains the Agent runtime built on Effect. The pnpm workspace pins package versions in `pnpm-workspace.yaml`.
 
-`pnpm install` installs a pre-commit hook that runs `vp check --fix` on staged files. Before pushing, run the same checks as CI.
+`pnpm install` installs a pre-commit hook that runs `vp check --fix` on staged files. Before pushing, run these checks:
 
 ```sh
 pnpm run ready
 ```
 
 [Vite+](https://viteplus.dev) checks formatting, lint, and types, then tests and builds each package. CI also checks for changes to tracked files. If the build updates `apps/odin/src/routeTree.gen.ts`, commit the generated file.
+
+CI then runs the browser suite, which `pnpm run ready` leaves out. Run it yourself when you change the chat page’s UI:
+
+```sh
+pnpm run test:browser
+```
+
+The first time, get the browser with `pnpm --filter @odin/odin exec playwright install --only-shell chromium`.

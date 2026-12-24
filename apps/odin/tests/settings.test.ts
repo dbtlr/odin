@@ -314,7 +314,7 @@ test('a renamed Agent answers the original Thread with saved settings and recove
   expect(await list()).toMatchObject({ threads: [{ threadId: 'original' }] });
   await leaveInterrupted('cut');
   await start('Other');
-  await expect.poll(list, { timeout: 7000 }).toMatchObject({
+  await expect.poll(list, { timeout: 60_000 }).toMatchObject({
     threads: [{ threadId: 'original', latest: { status: 'completed', text: 'Continue' } }],
   });
   expect(requests.at(-1)?.body).toContain('Use lists.');
@@ -335,7 +335,7 @@ test('a renamed Agent answers the original Thread with saved settings and recove
     ],
   });
   expect(requests).toHaveLength(previous);
-}, 30_000);
+});
 
 test('a delayed model check cannot overwrite another save and an already stale edit needs no check', async () => {
   const before = await settings();

@@ -77,9 +77,8 @@ export function runOutcome(run: ExecutionView) {
     case 'unknown':
       return { glyph: 'failed' as const, label: 'Outcome unknown' };
     default:
-      return run.finding
-        ? { glyph: 'flag' as const, label: 'Finding' }
-        : { glyph: 'check' as const, label: 'Reported' };
+      // The flag says that a run which may stay quiet posted, not that its result is a finding.
+      return { glyph: run.finding ? ('flag' as const) : ('check' as const), label: 'Reported' };
   }
 }
 
@@ -186,16 +185,12 @@ export function newDraft(now = Date.now()): ScheduleDraft {
   };
 }
 
-/** A run's outcome as one line, with when it posted: "Finding reported at 10:04". */
+/** A run's outcome as one line, with when it posted: "Failed. Reported at 10:04". */
 export function outcomeSentence(run: ExecutionView): string {
   const { label } = runOutcome(run);
   if (run.state !== 'ended' || run.deliveredAt === null) {
     return label;
   }
   const at = clock(run.deliveredAt);
-  return label === 'Reported'
-    ? `Reported at ${at}`
-    : label === 'Finding'
-      ? `Finding reported at ${at}`
-      : `${label}. Reported at ${at}`;
+  return label === 'Reported' ? `Reported at ${at}` : `${label}. Reported at ${at}`;
 }

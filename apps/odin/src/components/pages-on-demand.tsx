@@ -18,15 +18,16 @@ import { Notice } from './chat/composer.tsx';
  * requests.
  */
 export function onDemand<P extends object>(load: () => Promise<ComponentType<P>>) {
-  let loaded: ComponentType<P> | undefined;
   // The latest fetch: it settles on the page, or on Unavailable when it failed.
   let attempt: Promise<ComponentType<P>> | undefined;
   let failed = false;
   function Unavailable() {
-    // Leaving the page lets the next open fetch again.
+    // Leaving the page lets the next open fetch again, unless a preload already has.
     useEffect(
       () => () => {
-        attempt = undefined;
+        if (failed) {
+          attempt = undefined;
+        }
       },
       [],
     );
@@ -34,13 +35,17 @@ export function onDemand<P extends object>(load: () => Promise<ComponentType<P>>
   }
   const start = () => {
     failed = false;
-    return (attempt = load().then(
-      (component) => (loaded = component),
-      () => {
+    const fetched: Promise<ComponentType<P>> = load()
+      .catch(() => {
         failed = true;
         return Unavailable;
-      },
-    ));
+      })
+      .then((component) => {
+        // React reads these fields, so use() returns a settled fetch at once.
+        void Object.assign(fetched, { status: 'fulfilled', value: component });
+        return component;
+      });
+    return (attempt = fetched);
   };
   /** Fetches the code unless it is loaded or on its way; a failed fetch is tried again. */
   const preload = async () => {
@@ -52,7 +57,8 @@ export function onDemand<P extends object>(load: () => Promise<ComponentType<P>>
     return component;
   };
   function OnDemand(props: P) {
-    const Component = loaded ?? use(attempt ?? start());
+    // Called on every render: React reports a render that suspended here and then skipped it.
+    const Component = use(attempt ?? start());
     // Component is one module's export, set once and never replaced, so its state is never reset.
     // oxlint-disable-next-line react/static-components
     return <Component {...props} />;

@@ -217,7 +217,7 @@ export function ScheduleOverview({
       ) : runs.length === 0 ? (
         <p className="section-line">No runs yet.</p>
       ) : (
-        <ol className="runs">
+        <ol className="runs" role="list">
           {runs.slice(0, 3).map((run) => (
             <RunRow key={run.id} context={context} schedule={schedule.id} run={run} />
           ))}
@@ -269,7 +269,7 @@ export function RunHistory({
       {[...days].map(([heading, group]) => (
         <section key={heading} className="run-day">
           <h2>{heading}</h2>
-          <ol className="runs">
+          <ol className="runs" role="list">
             {group.map((run) => (
               <RunRow key={run.id} context={context} schedule={schedule.id} run={run} />
             ))}
@@ -420,7 +420,7 @@ export function RunPage({
         <h2>Execution</h2>
         <p>{executionSentence(run, context.name)}</p>
         {others.length > 0 && (
-          <ul className="run-calls">
+          <ul className="run-calls" role="list">
             {others.map((call) => (
               <li key={call.id}>
                 {call.outcome === 'returned'

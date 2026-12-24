@@ -94,7 +94,7 @@ export const ExecutionView = Schema.Struct({
   state: Schema.Literals(['running', 'waiting', 'ended']),
   /** When the oldest unanswered Approval was requested. */
   waitingSince: Schema.optionalKey(Schema.String),
-  /** Whether its result was a finding: reported in findings-and-failures mode, or flagged. */
+  /** Whether it reported a result in findings-and-failures mode, where a quiet success posts nothing. */
   finding: Schema.Boolean,
 });
 export type ExecutionView = typeof ExecutionView.Type;

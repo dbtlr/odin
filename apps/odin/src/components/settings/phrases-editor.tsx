@@ -26,7 +26,7 @@ function AtRest({ list, phrases }: { readonly list: PhraseKey; readonly phrases:
   const usable = phrases[list].filter((phrase) => phrase.trim() !== '');
   if (usable.length > 0) {
     return (
-      <ul className="phrases">
+      <ul className="phrases" role="list">
         {usable.map((phrase, position) => (
           <li key={`${position}-${phrase}`}>
             <Phrase list={list} text={phrase} />

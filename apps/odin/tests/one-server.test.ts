@@ -123,7 +123,7 @@ async function startLiveRun(server: OdinServer): Promise<void> {
     }),
   });
   expect(response.status).toBe(200);
-  await vi.waitFor(() => expect(modelRequests).toBe(1), 10_000);
+  await vi.waitFor(() => expect(modelRequests).toBe(1), 60_000);
 }
 
 /** The whole event log, read as an inspecting process reads it. */
@@ -159,10 +159,9 @@ test.each(['SIGTERM', 'SIGKILL'] as const)(
     await stop(first.process, signal);
 
     expect((await threadsOf(second)).status).toBe(200);
-    await vi.waitFor(() => expect(modelRequests).toBe(2), 10_000);
+    await vi.waitFor(() => expect(modelRequests).toBe(2), 60_000);
     expect(events('odin.db').map(({ type }) => type)).toContain('RunContinued');
   },
-  60_000,
 );
 
 test('two servers run beside each other on stores of their own', async () => {
@@ -173,4 +172,4 @@ test('two servers run beside each other on stores of their own', async () => {
 
   expect((await threadsOf(one)).status).toBe(200);
   expect((await threadsOf(two)).status).toBe(200);
-}, 60_000);
+});

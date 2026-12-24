@@ -5,6 +5,7 @@ import type { IncomingMessage, Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
@@ -1206,6 +1207,83 @@ test('stopping a Run that no server process is running frees its Thread', async 
   const thread = await loadThread('thread-orphan');
   expect(thread.activeRun).toBeNull();
   expect(textsOf(thread)).toEqual([{ role: 'user', text: 'Anyone?' }]);
+});
+
+/**
+ * Makes the store file refuse to append events of the `types`, while `during`
+ * runs, as a disk that fails part way through a stop does.
+ */
+async function refusingEvents<T>(
+  types: ReadonlyArray<'RunStopped' | 'RunFailed'>,
+  during: () => Promise<T>,
+): Promise<T> {
+  const db = new DatabaseSync(join(configDirectory, 'odin.db'));
+  try {
+    for (const type of types) {
+      db.exec(
+        `CREATE TRIGGER reject_${type} BEFORE INSERT ON events WHEN NEW.type = '${type}' BEGIN SELECT RAISE(ABORT, 'reject ${type} append'); END;`,
+      );
+    }
+    return await during();
+  } finally {
+    for (const type of types) {
+      db.exec(`DROP TRIGGER IF EXISTS reject_${type}`);
+    }
+    db.close();
+  }
+}
+
+test('a stop the store refuses fails a Run that no server process is running, and frees its Thread', async () => {
+  await loadThread('thread-refused-warm');
+  await recordRunningTurn({ threadId: 'thread-refused', runId: 'run-refused', text: 'Anyone?' });
+
+  const stop = await refusingEvents(['RunStopped'], () =>
+    postStop({ runId: 'run-refused', threadId: 'thread-refused' }),
+  );
+
+  expect(stop.status).toBe(500);
+  const { error } = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.String }))(
+    await stop.json(),
+  );
+  const recorded = await readStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      return {
+        status: Option.getOrUndefined(yield* store.run('run-refused'))?.status,
+        reason: yield* store.failureReason('run-refused'),
+      };
+    }),
+  );
+  expect(recorded).toEqual({ status: 'failed', reason: error });
+  expect((await loadThread('thread-refused')).activeRun).toBeNull();
+  const next = await postChat({
+    threadId: 'thread-refused',
+    runId: 'run-refused-next',
+    messages: [{ role: 'user', content: 'Are you there now?' }],
+  });
+  await next.text();
+  expect(next.status).toBe(200);
+});
+
+test('a stop the store refuses, with its failure refused too, leaves the Run running', async () => {
+  await loadThread('thread-unrecorded-warm');
+  await recordRunningTurn({
+    threadId: 'thread-unrecorded',
+    runId: 'run-unrecorded',
+    text: 'Anyone?',
+  });
+
+  const stop = await refusingEvents(['RunStopped', 'RunFailed'], () =>
+    postStop({ runId: 'run-unrecorded', threadId: 'thread-unrecorded' }),
+  );
+
+  expect(stop.status).toBe(500);
+  expect(await stop.json()).toMatchObject({
+    error: expect.stringContaining('Failed to execute statement'),
+  });
+  expect((await loadThread('thread-unrecorded')).activeRun?.run).toBe('run-unrecorded');
+  const again = await postStop({ runId: 'run-unrecorded', threadId: 'thread-unrecorded' });
+  expect(again.status).toBe(204);
 });
 
 test.each(['', 'run\r\nsplit'])(

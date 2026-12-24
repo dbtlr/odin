@@ -3,6 +3,7 @@ import { createServer as createHttpServer } from 'node:http';
 import type { IncomingMessage, Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { ThreadStore, runWaitingNotice, threadStoreLayer } from '@odin/core';
 import { Effect, Option, Schema } from 'effect';
@@ -369,6 +370,35 @@ test('Stop ends a waiting Run and retires its Approval, and a late answer is ref
   ]);
   const loaded = await (await fetch(appUrl('/api/chat?threadId=thread-stop'))).json();
   expect(loaded.interrupts).toBeNull();
+});
+
+test('a stop the store refuses leaves a waiting Run waiting for its answer', async () => {
+  const { approvalId } = await park('thread-stop-refused', 'run-stop-refused');
+  const db = new DatabaseSync(join(directory, 'odin.db'));
+  db.exec(
+    "CREATE TRIGGER reject_stop BEFORE INSERT ON events WHEN NEW.type = 'RunStopped' BEGIN SELECT RAISE(ABORT, 'reject stop append'); END;",
+  );
+
+  let stopped: Response;
+  try {
+    stopped = await post('/api/chat/cancel', {
+      runId: 'run-stop-refused',
+      threadId: 'thread-stop-refused',
+    });
+  } finally {
+    db.exec('DROP TRIGGER reject_stop');
+    db.close();
+  }
+
+  expect(stopped.status).toBe(500);
+  expect(await runStatus('run-stop-refused')).toEqual(Option.some('waiting'));
+  const answer = await post('/api/chat/approval', {
+    threadId: 'thread-stop-refused',
+    approvalId,
+    answer: 'declined',
+  });
+  expect(answer.status).toBe(200);
+  await follow((await answer.json()).activeRun.runId);
 });
 
 test('Undo returns only the automatic settling the client saw', async () => {

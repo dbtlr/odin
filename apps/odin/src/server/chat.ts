@@ -863,7 +863,27 @@ export function respondToStop(request: Request): Effect.Effect<Response> {
         .execute({ _tag: 'StopRun', runId, principal: owner })
         .pipe(Effect.as({ tookHold: true, status: 'stopped' } as const));
       const live = liveRuns.get(runId);
-      const stopped = live === undefined ? yield* stopRecorded : yield* live.stop(owner);
+      // A live Run records its own failure when its stop cannot be recorded.
+      // With no process running the Run, that is done here, so that it does not
+      // block its Thread. A waiting Run stays as it is: only Stop ends it.
+      const failUnstopped = (reason: string) =>
+        store
+          .execute({ _tag: 'FailRun', runId, reason })
+          .pipe(
+            Effect.catch((error) =>
+              Effect.sync(() =>
+                console.error(`Could not record that ${runId} failed:`, error.message),
+              ),
+            ),
+          );
+      const stopped =
+        live !== undefined
+          ? yield* live.stop(owner)
+          : yield* stopRecorded.pipe(
+              Effect.tapErrorTag('StoreError', (error) =>
+                run.status === 'running' ? failUnstopped(error.message) : Effect.void,
+              ),
+            );
       // A Run that parked before the stop took hold is stopped while it waits.
       const { tookHold, status } =
         !stopped.tookHold && stopped.status === 'waiting' ? yield* stopRecorded : stopped;

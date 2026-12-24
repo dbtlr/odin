@@ -4,6 +4,7 @@
 // the forms with their refused saves, Access, and a proposal's slip.
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, expect, test, vi } from 'vite-plus/test';
+import type { SchedulesView } from '../src/schedule-api.ts';
 import { catalog, schedule, serve, view } from './schedule-fixture.ts';
 import { ApprovalSlip } from '../src/components/chat/approval.tsx';
 import { openChat } from './chat-fixture.tsx';
@@ -448,6 +449,100 @@ test('a follow-up Approval shows what already ran and when the Agent began waiti
   expect(
     screen.getByText(/The scheduler ran the action.*Mira is waiting for your answer/),
   ).toBeTruthy();
+});
+
+test('a refused Stop on a run’s page shows the server’s sentence until Stop is pressed again, with no unhandled rejection', async () => {
+  const refusal = 'Thread store: Failed to execute statement';
+  const ran = ranWith('cache 82%', { report: 'agent' });
+  const waiting = {
+    ...ran.execution!,
+    state: 'waiting' as const,
+    waitingSince: '2027-01-04T10:00:00.000Z',
+    endedAt: null,
+    deliveredAt: null,
+    outcome: null,
+    report: null,
+  };
+  let run: NonNullable<SchedulesView['execution']> = waiting;
+  let reads = 0;
+  serve(() => {
+    reads += 1;
+    return { ...ran, execution: run, executions: [run] };
+  });
+  const respond = globalThis.fetch;
+  const stops: Array<(response: Response) => void> = [];
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) =>
+    url === '/api/chat/cancel'
+      ? new Promise<Response>((resolve) => {
+          stops.push(resolve);
+        })
+      : respond(url, init),
+  );
+  const unhandled = vi.fn();
+  process.on('unhandledRejection', unhandled);
+  try {
+    const { user } = await openChat({ url: '/chat?schedules=true&schedule=disk&page=history' });
+    await user.click(await screen.findByText(/^Waiting since/));
+    const stop = await screen.findByRole('button', { name: 'Stop this run' });
+    const refuse = () => Response.json({ error: refusal }, { status: 500 });
+
+    await user.click(stop);
+    const before = reads;
+    stops[0]?.(refuse());
+    const note = await screen.findByRole('alert');
+    expect(note.textContent).toContain(refusal);
+    expect(stop.compareDocumentPosition(note)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
+
+    await user.click(stop);
+    expect(screen.queryByRole('alert')).toBeNull();
+    // The server fails a Run whose Stop it could not record, so the refresh finds it ended.
+    run = { ...ran.execution!, outcome: 'failed', failure: refusal, report: null };
+    stops[1]?.(refuse());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop this run' })).toBeNull());
+    expect(screen.getByRole('alert').textContent).toContain(refusal);
+    expect(unhandled).not.toHaveBeenCalled();
+  } finally {
+    process.off('unhandledRejection', unhandled);
+  }
+});
+
+test('Stop this run takes one press: a second sends nothing until the run is shown as ended', async () => {
+  const ran = ranWith('cache 82%', { report: 'agent' });
+  const waiting = {
+    ...ran.execution!,
+    state: 'waiting' as const,
+    waitingSince: '2027-01-04T10:00:00.000Z',
+    endedAt: null,
+    deliveredAt: null,
+    outcome: null,
+    report: null,
+  };
+  let run: NonNullable<SchedulesView['execution']> = waiting;
+  serve(() => ({ ...ran, execution: run, executions: [run] }));
+  const respond = globalThis.fetch;
+  let stops = 0;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url !== '/api/chat/cancel') {
+      return respond(url, init);
+    }
+    stops += 1;
+    return stops === 1
+      ? new Response(null, { status: 204 })
+      : Response.json({ error: 'Run x_1 has already stopped.' }, { status: 409 });
+  });
+  const { user } = await openChat({ url: '/chat?schedules=true&schedule=disk&page=history' });
+  await user.click(await screen.findByText(/^Waiting since/));
+  const stop = await screen.findByRole('button', { name: 'Stop this run' });
+  await user.dblClick(stop);
+  // Answered, but the page has yet to read that the run ended.
+  await user.click(stop);
+  run = { ...ran.execution!, outcome: 'failed', failure: 'You stopped it.', report: null };
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Stop this run' })).toBeNull(), {
+    timeout: 10_000,
+  });
+  expect(stops).toBe(1);
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 test('a run’s Agent report renders as the Thread’s prose', async () => {

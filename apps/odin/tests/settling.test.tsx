@@ -113,7 +113,7 @@ function serve(
     const selected = new URL(url, 'http://odin').searchParams.get('threadId');
     const open = selected ? state.get(selected) : undefined;
     return Response.json({
-      topics: [{ id: 'fleet', name: 'Fleet', revision: 'r' }],
+      topics: [{ id: 'fleet', name: 'Fleet', revision: 'r', members: 2 }],
       threads: [...state.values()].map((row) => ({
         threadId: row.threadId,
         topicId: row.topicId ?? null,

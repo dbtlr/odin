@@ -1656,7 +1656,11 @@ export const makeThreadStore = Effect.gen(function* () {
           return chatViewOf(
             log,
             selected,
-            directory,
+            // Counted from the filings: the list leaves out a Thread that holds nothing yet.
+            directory.map((topic) => ({
+              ...topic,
+              members: filings.filter((row) => row.topicId === topic.id).length,
+            })),
             new Map(filings.map((row) => [row.threadId, filingOf(row)])),
             new Map(given.map((row) => [row.threadId, row.title])),
             ({ executionId, deliveredAt }) => {

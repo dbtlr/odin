@@ -149,8 +149,12 @@ export interface TranscriptEntry extends Exchange {
   readonly replies: ReadonlyArray<string>;
   readonly toolCalls: ReadonlyArray<ToolCallLine>;
 }
+/** A Topic with how many Threads are filed in it, settled ones and ones the list leaves out included. */
+export interface CountedTopic extends Topic {
+  readonly members: number;
+}
 export interface ChatView {
-  readonly topics: ReadonlyArray<Topic>;
+  readonly topics: ReadonlyArray<CountedTopic>;
   readonly threads: ReadonlyArray<ThreadSummary>;
   readonly transcript: ReadonlyArray<TranscriptEntry>;
   /** The selected Thread's delivered reports, in order. */
@@ -270,7 +274,7 @@ export interface WaitingCall {
 export function chatViewOf(
   events: ReadonlyArray<StoredEvent>,
   selected: string | undefined,
-  topics: ReadonlyArray<Topic>,
+  topics: ReadonlyArray<CountedTopic>,
   filings: ReadonlyMap<string, Filing>,
   givenTitles: ReadonlyMap<string, string>,
   records: ReportRecords = ({ deliveredAt }) => ({ ranAt: deliveredAt, rule: null }),

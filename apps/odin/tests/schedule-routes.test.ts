@@ -70,6 +70,14 @@ function appUrl(path: string): URL {
 
 const decodeView = Schema.decodeUnknownSync(SchedulesView);
 const decodeError = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.String }));
+const decodeThreads = Schema.decodeUnknownSync(
+  Schema.Struct({
+    topics: Schema.Array(
+      Schema.Struct({ id: Schema.String, name: Schema.String, members: Schema.Number }),
+    ),
+    threads: Schema.Array(Schema.Unknown),
+  }),
+);
 const errorOf = async (response: Response) => decodeError(await response.json()).error;
 const read = async (query = '') =>
   decodeView(await (await fetch(appUrl(`/api/schedules${query}`))).json());
@@ -79,6 +87,16 @@ const change = (body: unknown) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
+
+// The owner's Threads and Topics, as the chat page reads and files them.
+const file = (body: unknown) =>
+  fetch(appUrl('/api/threads'), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+const threads = async () =>
+  decodeThreads(await (await fetch(appUrl('/api/threads?threadId='))).json());
 
 const disk: ScheduleDraft = {
   name: 'Disk check',
@@ -157,6 +175,25 @@ test('the owner creates, edits, pauses, resumes and deletes a Schedule, one reco
   expect((await read()).schedules).toEqual([]);
   const gone = await change({ action: 'pause', scheduleId: schedule.id });
   expect(gone.status).toBe(409);
+});
+
+test('a Topic counts a new Schedule’s own Thread, which the list leaves out until something happens in it', async () => {
+  expect((await file({ action: 'create', name: 'Fleet' })).status).toBe(200);
+  const [topic] = (await threads()).topics;
+  expect(topic).toMatchObject({ name: 'Fleet', members: 0 });
+  const created = await change({
+    action: 'create',
+    draft: disk,
+    destination: { kind: 'dedicated' },
+  });
+  expect(created.status).toBe(200);
+  const threadId = (await read()).schedules[0].definition.destination;
+  const moved = await file({ action: 'move', threadId, from: null, topicId: topic.id });
+  expect(moved.status).toBe(200);
+
+  expect(await threads()).toMatchObject({ topics: [{ name: 'Fleet', members: 1 }], threads: [] });
+
+  await change({ action: 'delete', scheduleId: (await read()).schedules[0].id });
 });
 
 test('advance approval needs a versioned tool and the version the owner saw', async () => {

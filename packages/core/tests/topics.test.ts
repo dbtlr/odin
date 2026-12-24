@@ -26,11 +26,34 @@ test('an old Thread can be pinned and filed during its Run without changing acti
   expect(old.threads[0]).toMatchObject({ topicId: null, pinned: false });
   await withStore(Effect.flatMap(ThreadStore, (store) => store.executeAll([create, pin, move])));
   const filed = await withStore(read);
-  expect(filed.topics).toEqual([{ id: 'fleet', name: 'Fleet', revision: expect.any(String) }]);
+  expect(filed.topics).toEqual([
+    { id: 'fleet', name: 'Fleet', revision: expect.any(String), members: 1 },
+  ]);
   expect(filed.threads).toEqual([{ ...old.threads[0], topicId: 'fleet', pinned: true }]);
   expect(filed.transcript).toEqual(old.transcript);
   await withStore(Effect.flatMap(ThreadStore, (store) => store.rebuildProjections));
   expect(await withStore(read)).toEqual(filed);
+});
+
+test('a Topic counts every Thread filed in it, with one that holds nothing yet', async () => {
+  await withStore(start);
+  const view = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.executeAll([
+        create,
+        { ...create, topicId: 'empty', name: 'Empty' },
+        move,
+        { _tag: 'OpenThread', threadId: 'unused', agentName: agentId, topicId: 'fleet' },
+      ]);
+      return yield* read;
+    }),
+  );
+  expect(view.threads.map((thread) => thread.threadId)).toEqual(['t1']);
+  expect(view.topics).toMatchObject([
+    { name: 'Empty', members: 0 },
+    { name: 'Fleet', members: 2 },
+  ]);
 });
 
 test('a stale removal cannot unfile a changed membership, and confirmed removal preserves live pins on replay', async () => {

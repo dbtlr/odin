@@ -41,6 +41,7 @@ catalog:
   '@modelcontextprotocol/client': 2.5.0
   '@tanstack/ai-mcp': 1.3.5
   '@modelcontextprotocol/server': 2.5.0
+  '@playwright/test': 1.66.1
 
 overrides:
   vite@*: 'catalog:'

@@ -59,7 +59,8 @@ function chunk(delta: unknown, finish: string | null = null) {
   };
 }
 
-function streamOf(reply: ScriptedReply): Response {
+/** `reply` as the HTTP response of a Chat Completions stream. */
+export function streamOf(reply: ScriptedReply): Response {
   if (reply.status !== undefined) {
     return Response.json(
       { error: { message: 'The model stand-in refused the request.' } },

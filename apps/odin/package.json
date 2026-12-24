@@ -9,7 +9,8 @@
     "build": "vp build",
     "preview": "vp preview",
     "start": "node src/serve.ts",
-    "test": "vp test"
+    "test": "vp test",
+    "test:browser": "playwright test"
   },
   "dependencies": {
     "@fontsource-variable/geist": "catalog:",
@@ -30,6 +31,7 @@
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "catalog:",
+    "@playwright/test": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@testing-library/dom": "catalog:",
     "@testing-library/react": "catalog:",

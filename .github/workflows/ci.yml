@@ -30,3 +30,14 @@ jobs:
       # The build regenerates routeTree.gen.ts. A diff means the committed route tree was stale.
       - name: Check that the build left no changes
         run: git diff --exit-code
+      - name: Install the browser
+        run: pnpm --filter @odin/odin exec playwright install --with-deps --only-shell chromium
+      - name: Test in the browser
+        run: pnpm --filter @odin/odin run test:browser
+      - name: Keep the traces of failed browser tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-traces
+          path: apps/odin/test-results
+          if-no-files-found: ignore

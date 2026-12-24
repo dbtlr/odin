@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "ready": "vp check && vp run -r test && vp run -r build",
+    "test:browser": "pnpm --filter @odin/odin run build && pnpm --filter @odin/odin run test:browser",
     "dev": "vp run @odin/odin#dev",
     "prepare": "vp config"
   },

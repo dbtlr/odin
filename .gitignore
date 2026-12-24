@@ -32,6 +32,9 @@ dist-ssr
 # AI agent worktrees
 .claude/worktrees/
 
+# Browser suite traces
+test-results
+
 # Build output
 .output
 .tanstack

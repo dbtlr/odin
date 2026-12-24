@@ -1,5 +1,6 @@
 import { Option, Schema } from 'effect';
 import { maxApprovalArguments } from './connections/tools.ts';
+import { maxApprovalArgumentCharacters } from './tools.ts';
 import { hasUnseen } from './visible-text.ts';
 
 // What an Approval's request leaves out of its call (docs/thread-store.md,
@@ -15,6 +16,8 @@ const connectionRequest = /^Let (\S+) run (\S+) with /u;
 /** How one of Odin's own tools asks: the arguments that change what a call does, and its question. */
 interface OwnRequest {
   readonly names: ReadonlyArray<string>;
+  /** Set for a request that never holds one of them, whatever the others read. */
+  readonly alwaysLeavesOut?: true;
   /** The part of the request that goes with its arguments, and what the question says there. */
   readonly question?: readonly [part: RegExp, instead: string];
 }
@@ -43,6 +46,7 @@ const ownRequests = new Map<string, OwnRequest>(
     search_memory: { names: ['query'], question: [part(` for ${argument}`), ''] },
     save_memory: {
       names: ['id', 'when', 'text', 'profile'],
+      alwaysLeavesOut: true,
       question: [part(`the shared memory note ${argument}`), 'this shared memory note'],
     },
     update_brief: { names: ['text'], question: [part(` with ${argument}`), ''] },
@@ -76,6 +80,24 @@ const decodeArguments = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.
 const showsWhole = (segments: ReadonlySet<string>, text: string) =>
   segments.has(text) && !hasUnseen(text, 'name');
 
+/** Whether `value` nests more than `levels` deep. It goes no deeper than that itself. */
+const nestsPast = (value: Schema.Json, levels: number): boolean =>
+  typeof value === 'object' &&
+  value !== null &&
+  (levels === 0 || Object.values(value).some((item) => nestsPast(item, levels - 1)));
+
+/**
+ * The text a Connection request writes for `value`, or undefined for one whose
+ * brackets alone are more than it shows. JSON.stringify overflows the stack on
+ * a value nested a few thousand deep.
+ */
+const requestText = (value: Schema.Json) =>
+  typeof value === 'string'
+    ? value
+    : nestsPast(value, maxApprovalArgumentCharacters / 2)
+      ? undefined
+      : JSON.stringify(value);
+
 /**
  * The question the slip asks above the complete arguments, when the request
  * leaves some of them out: the request without its arguments. Undefined for a
@@ -103,18 +125,17 @@ export function leftOut({
     const entries = Object.entries(args);
     const whole =
       entries.length <= maxApprovalArguments &&
-      entries.every(
-        ([name, value]) =>
-          showsWhole(segments, name) &&
-          showsWhole(segments, typeof value === 'string' ? value : JSON.stringify(value)),
-      );
+      entries.every(([name, value]) => {
+        const text = requestText(value);
+        return showsWhole(segments, name) && text !== undefined && showsWhole(segments, text);
+      });
     return whole ? undefined : `Let ${connection[1]} run ${connection[2]}?`;
   }
   const own = ownRequests.get(toolName);
   if (own === undefined) {
     return undefined;
   }
-  const whole = own.names.every((name) => {
+  const holds = (name: string) => {
     const value = args[name];
     if (value === undefined) {
       return true;
@@ -132,7 +153,8 @@ export function leftOut({
       (toolName === 'update_brief' && value === '') ||
       (typeof value === 'string' && showsWhole(segments, value))
     );
-  });
+  };
+  const whole = own.alwaysLeavesOut !== true && own.names.every(holds);
   return whole
     ? undefined
     : own.question === undefined

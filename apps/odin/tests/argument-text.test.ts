@@ -87,6 +87,11 @@ describe('any other value', () => {
     ]);
   });
 
+  test('an empty list under a long name stays on its line', () => {
+    const name = 'recipients_of_the_blind_copy_of_this_message';
+    expect(atRest({ [name]: [] }).lines).toEqual(['{', `"${name}": []`, '}']);
+  });
+
   test('JSON over 8 lines shows its first 8 and counts them all', () => {
     const { lines, label } = atRest(Array.from({ length: 20 }, (_, index) => `address ${index}`));
     expect(lines).toHaveLength(8);
@@ -98,4 +103,34 @@ describe('any other value', () => {
     expect(lines.join('').length).toBeLessThanOrEqual(401);
     expect(label).toMatch(/^Show all 5\d{3} characters, 1 invisible$/);
   });
+
+  test.each([
+    ['list', '[', ']'],
+    ['object', '{"a": ', '}'],
+  ])('a %s nested past 8 levels keeps the rest on one line, whole', (_kind, open, close) => {
+    // Far deeper than JSON.stringify can write, or a call for each level can go.
+    const deep = 100_000;
+    const value = JSON.parse(`${open.repeat(deep)}1${close.repeat(deep)}`);
+    const { whole, cut } = shownValue(value);
+    expect(whole.map(({ indent }) => indent / 2)).toEqual([
+      ...Array.from({ length: 9 }, (_, level) => level),
+      ...Array.from({ length: 8 }, (_, level) => 7 - level),
+    ]);
+    expect(cut?.label).toBe('Show all 17 lines');
+    const written = whole.map(({ parts }) => plain(parts)).join('');
+    // Compared here, because a failed match would print both texts.
+    expect(written === `${open.repeat(deep)}1${close.repeat(deep)}`).toBe(true);
+  });
+
+  // The cut falls inside the emoji, just before it, and just after its first half.
+  test.each([392, 393, 394])(
+    'a cut near a joined emoji after %i characters still counts what it hides',
+    (before) => {
+      const { lines, label } = atRest([
+        `${'a'.repeat(before)}👩‍🚒${'a'.repeat(30)}\u202e${'a'.repeat(10)}`,
+      ]);
+      expect(label).toBe(`Show all ${before + 52} characters, 1 invisible`);
+      expect(lines.join('')).not.toContain('[U+');
+    },
+  );
 });

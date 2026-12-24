@@ -10,16 +10,31 @@ interface Hidden {
   readonly below: boolean;
   /** The arguments not fully in view below. */
   readonly arguments: number;
+  /** Whether the whole slip scrolls too, in a window too short to pin the foot. */
+  readonly foot: boolean;
+  /** Whether the whole slip has scrolled down from its top. */
+  readonly heading: boolean;
 }
-const nothingHidden: Hidden = { above: false, below: false, arguments: 0 };
+const nothingHidden: Hidden = {
+  above: false,
+  below: false,
+  arguments: 0,
+  foot: false,
+  heading: false,
+};
 
 const same = (one: Hidden, other: Hidden) =>
-  one.above === other.above && one.below === other.below && one.arguments === other.arguments;
+  one.above === other.above &&
+  one.below === other.below &&
+  one.arguments === other.arguments &&
+  one.foot === other.foot &&
+  one.heading === other.heading;
 
 /**
  * A slip in a popover or a bottom sheet: `children` scroll, `foot` stays
  * pinned under them, and while something is out of view below, an action over
- * the foot says how much and scrolls to it.
+ * the foot says how much and scrolls to it. In a window too short for that,
+ * `children` and the action keep a least height and the whole slip scrolls.
  */
 export function PinnedSlip({
   children,
@@ -45,6 +60,7 @@ export function PinnedSlip({
     const left = view.scrollHeight - view.scrollTop - view.clientHeight - room;
     const below = left > 1;
     const { bottom } = view.getBoundingClientRect();
+    const slip = view.closest('.slip');
     const values = [...view.querySelectorAll('.slip-arguments > dd')];
     const next = {
       above: view.scrollTop > 0,
@@ -52,6 +68,8 @@ export function PinnedSlip({
       arguments: below
         ? values.filter((value) => value.getBoundingClientRect().bottom > bottom + 1).length
         : 0,
+      foot: slip !== null && slip.scrollHeight > slip.clientHeight,
+      heading: slip !== null && slip.scrollTop > 0,
     };
     setHidden((before) => (same(before, next) ? before : next));
   }, []);
@@ -59,12 +77,17 @@ export function PinnedSlip({
   useLayoutEffect(measure);
   useEffect(() => {
     const observer = new ResizeObserver(measure);
-    for (const element of [area.current, content.current]) {
-      if (element !== null) {
+    for (const element of [area.current, content.current, area.current?.closest('.slip')]) {
+      if (element) {
         observer.observe(element);
       }
     }
-    return () => observer.disconnect();
+    const slip = area.current?.closest('.slip');
+    slip?.addEventListener('scroll', measure);
+    return () => {
+      observer.disconnect();
+      slip?.removeEventListener('scroll', measure);
+    };
   }, [measure]);
 
   // The cue goes at the end. When it held focus, focus stays with the
@@ -86,22 +109,28 @@ export function PinnedSlip({
       .map((name) => name.getBoundingClientRect().top)
       .find((start) => start >= bottom - fade);
     const oneView = view.clientHeight - 2 * fade;
+    // When the whole slip scrolls, the view can be partly out of sight.
+    view.scrollIntoView({ block: 'nearest' });
     view.scrollTop += Math.min(oneView, starts === undefined ? oneView : starts - top - fade);
     measure();
   }
 
   return (
     <>
-      <div
-        ref={area}
-        className="slip-scroll"
-        data-above={hidden.above || undefined}
-        tabIndex={-1}
-        onScroll={measure}
-      >
-        <div ref={content}>{children}</div>
-      </div>
-      <div className="slip-foot" data-below={hidden.below || undefined}>
+      <div className="slip-view">
+        <div
+          ref={area}
+          className="slip-scroll"
+          data-above={hidden.above || undefined}
+          data-foot={hidden.foot || undefined}
+          // Once the slip has scrolled, a drag down here scrolls it back up. The
+          // sheet would take it as a dismissal, which it is only at the top.
+          data-drawer-no-drag={hidden.heading || undefined}
+          tabIndex={-1}
+          onScroll={measure}
+        >
+          <div ref={content}>{children}</div>
+        </div>
         {hidden.below && (
           <div ref={cue} className="slip-below">
             <Button
@@ -129,8 +158,8 @@ export function PinnedSlip({
             </Button>
           </div>
         )}
-        {foot}
       </div>
+      <div className="slip-foot">{foot}</div>
     </>
   );
 }

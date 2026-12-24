@@ -129,6 +129,92 @@ test('the owner answers an Approval from Needs you', async ({ page, press, model
   await expect(page.getByText('Your Thread has its new title.')).toBeVisible();
 });
 
+test('in a very short window, the owner reads every argument and answers', async ({
+  page,
+  press,
+  model,
+  isMobile,
+}) => {
+  const title = 'Ferry timetable for the outer islands on public holidays in winter';
+  const lines = Array.from({ length: 6 }, (_, at) => [`note_${at}`, 'The ferry leaves at nine.']);
+  model.reply(
+    { text: 'The ferry leaves at nine.' },
+    {
+      toolCalls: [
+        {
+          id: 'call-1',
+          name: 'rename_thread',
+          arguments: JSON.stringify({ title, ...Object.fromEntries(lines) }),
+        },
+      ],
+    },
+    { text: 'Your Thread has its new title.' },
+  );
+  await page.goto('/chat');
+  await send(page, press, 'When does the ferry leave?');
+  await expect(page.getByText('The ferry leaves at nine.')).toBeVisible();
+  await renameThread(page, press, 'Ferry trip');
+  await page.keyboard.press('Escape');
+  await send(page, press, 'Find a better title.');
+  await expect(page.getByRole('button', { name: 'Keep the title' })).toBeVisible();
+
+  // A 1280 by 1024 window at 400% zoom.
+  await page.setViewportSize({ width: 320, height: 256 });
+  await showThreads(page, press, true);
+  const open = page.getByRole('button', { name: 'Answer in Ferry trip' });
+  await press(open);
+  const slip = page.getByRole('dialog');
+
+  if (!isMobile) {
+    // At its top, a mouse's drag down on the slip puts the sheet away. Hovering
+    // waits until the sheet has stopped sliding in.
+    await slip.getByText('Needs your approval').hover();
+    await page.mouse.down();
+    await page.mouse.move(160, 250, { steps: 10 });
+    await page.mouse.up();
+    await expect(slip).toBeHidden();
+    await press(open);
+  }
+
+  const more = slip.getByRole('button', { name: /below$/ });
+  const last = slip.getByRole('term').last();
+  await expect(more).toBeInViewport({ ratio: 1 });
+  await expect(last).not.toBeInViewport();
+  // One line at a time brings the last argument into view well within this.
+  for (let presses = 0; presses < 40 && (await more.isVisible()); presses += 1) {
+    await press(more);
+  }
+  await expect(more).toBeHidden();
+  await expect(last).toBeInViewport({ ratio: 1 });
+
+  for (const name of ['Rename it', 'Keep the title']) {
+    const button = slip.getByRole('button', { name });
+    await button.scrollIntoViewIfNeeded();
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
+  if (!isMobile) {
+    // With all of it scrolled, a drag from the grabber still puts the sheet away.
+    const sheet = await slip.boundingBox();
+    if (sheet === null) {
+      throw new Error('The sheet is not shown');
+    }
+    await page.mouse.move(160, sheet.y + 15);
+    await page.mouse.down();
+    await page.mouse.move(160, 250, { steps: 10 });
+    await page.mouse.up();
+    await expect(slip).toBeHidden();
+    await press(open);
+  }
+  // An answer that fails says so where the owner is looking.
+  await page.route('**/api/chat/approval', (route) => route.abort());
+  await press(slip.getByRole('button', { name: 'Rename it' }));
+  // Whole, but for the part of a pixel a phone's scale can cut.
+  await expect(slip.getByRole('alert')).toBeInViewport({ ratio: 0.95 });
+  await page.unroute('**/api/chat/approval');
+  await press(slip.getByRole('button', { name: 'Rename it' }));
+  await expect(slip).toBeHidden();
+});
+
 test('a press on a Needs you label, just above its action, opens the Thread', async ({
   page,
   press,

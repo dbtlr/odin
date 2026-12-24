@@ -1,9 +1,9 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './odin.ts';
 
-// Each control is found by its accessible name and pressed where it is drawn.
-// Playwright refuses a press that another element would receive, so a covered
-// control fails its test.
+// Each control is found by its accessible name. Playwright refuses a press that
+// another element would receive, so a covered button or link that a test presses
+// fails it. Filling a text field makes no such check.
 
 type Press = (target: ReturnType<Page['getByRole']>) => Promise<void>;
 

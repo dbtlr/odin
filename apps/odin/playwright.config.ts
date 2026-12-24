@@ -23,7 +23,7 @@ export default defineConfig({
     // Fails a press on a covered control well before the test's own limit.
     actionTimeout: 15_000,
     trace: 'retain-on-failure',
-    // An installed worker would answer navigations in the tests' place.
+    // An installed worker would answer navigations in the server's place.
     serviceWorkers: 'block',
   },
   projects: [

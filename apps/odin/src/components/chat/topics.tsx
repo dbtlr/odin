@@ -78,8 +78,9 @@ interface MenuProps {
   readonly className?: string;
 }
 
-// A title is one line: each break Unicode makes mandatory, as a paste brings, becomes a space.
-const lineBreaks = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/g;
+// A title or a name is one line without control characters: each line break and
+// other control character, as a paste or a first message brings, becomes a space.
+const lineBreaksAndControls = /\r\n|[\p{Cc}\u2028\u2029]/gu;
 
 type Picker = Extract<Panel, { kind: 'draft' | 'filter' | 'move' }>;
 interface ChoiceProps {
@@ -423,7 +424,7 @@ function Menu({ controls, initial, label, children, disabled, className }: MenuP
                 value={name}
                 readOnly={pending}
                 onValueChange={(value) => {
-                  setName(value.replaceAll(lineBreaks, ' '));
+                  setName(value.replaceAll(lineBreaksAndControls, ' '));
                   setError(undefined);
                 }}
                 onKeyDown={(event) => {
@@ -498,7 +499,7 @@ function Menu({ controls, initial, label, children, disabled, className }: MenuP
                 value={name}
                 disabled={pending}
                 onValueChange={(value) => {
-                  setName(value);
+                  setName(value.replaceAll(lineBreaksAndControls, ' '));
                   setError(undefined);
                 }}
               />

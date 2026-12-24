@@ -431,6 +431,39 @@ test('a pasted line break becomes a space', async () => {
   expect(field.value).toBe('Fleet restart plan');
 });
 
+test('a title that came from a first message with a tab can be edited and saved', async () => {
+  const edits: Array<unknown> = [];
+  vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+    if (init?.method === 'POST') {
+      edits.push(JSON.parse(String(init.body)));
+      return Response.json({});
+    }
+    const view = await snapshot().json();
+    view.threads[0].title = 'Name\tStatus of hosts';
+    return Response.json(view);
+  });
+  const { user, field } = await openRenameThread();
+  await user.type(field, ' today', { initialSelectionStart: field.value.length });
+  await user.click(screen.getByRole('button', { name: 'Save title' }));
+  await waitFor(() =>
+    expect(edits).toEqual([
+      { action: 'renameThread', threadId: 'one', title: 'Name Status of hosts today' },
+    ]),
+  );
+});
+
+test('a control character pasted into a Topic name becomes a space', async () => {
+  serveEdits();
+  const user = await openChat();
+  await user.click(await screen.findByRole('button', { name: 'All Threads' }));
+  await user.click(await screen.findByRole('button', { name: 'Manage Fleet' }));
+  await user.click(await screen.findByRole('button', { name: 'Rename Topic' }));
+  const field = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Topic name' });
+  await user.clear(field);
+  await user.paste('Fleet\tops\u001bplan');
+  expect(field.value).toBe('Fleet ops plan');
+});
+
 test('a refused rename keeps the edit and shows the server’s sentence', async () => {
   const sentence = 'Choose a single-line title of 1 to 80 characters.';
   serveEdits(() => Response.json({ error: sentence }, { status: 409 }));

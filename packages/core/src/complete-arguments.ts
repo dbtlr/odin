@@ -120,7 +120,8 @@ export function leftOut({
       return true;
     }
     if (toolName === 'move_thread' && typeof value === 'string') {
-      // The request names the Topic as it is stored; a call finds it without regard to case.
+      // The request names the Topic as it is stored. A call that wrote the name
+      // otherwise, by more than case, shows its arguments.
       const named = [...segments].some(
         (shown) => shown.toLowerCase() === value.trim().toLowerCase(),
       );

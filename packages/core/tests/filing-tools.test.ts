@@ -1,5 +1,6 @@
 import { Effect, Option, Schema } from 'effect';
 import { expect, test } from 'vite-plus/test';
+import { leftOut } from '../src/complete-arguments.ts';
 import { filingTools } from '../src/filing-tools/index.ts';
 import { approvalArgument } from '../src/tools.ts';
 import type { FilingStore } from '../src/filing-tools/index.ts';
@@ -656,4 +657,169 @@ test('the descriptions of move_thread and rename_thread say that changing the ow
 
   expect(toolNamed(tools, 'move_thread').description).toContain('asks the owner first');
   expect(toolNamed(tools, 'rename_thread').description).toContain('asks the owner first');
+});
+
+// ---- Names that only look different
+
+test('the Agent’s tools refuse lookalike names and control characters, and change nothing', async () => {
+  const sentences = await withStore(
+    Effect.gen(function* () {
+      yield* setup(createFleet);
+      const tools = yield* toolsOf();
+      const before = yield* chat();
+      const sentences = yield* Effect.forEach(
+        [
+          ['create_topic', { name: 'Fle\u200bet' }],
+          ['create_topic', { name: 'Ａｌｌ　Ｔｈｒｅａｄｓ' }],
+          ['create_topic', { name: 'a\u0007b' }],
+          ['rename_thread', { title: 'a\u0007b' }],
+        ] as const,
+        ([tool, args]) => refusal(tools, tool, args),
+      );
+      expect(yield* chat()).toEqual(before);
+      return sentences;
+    }),
+  );
+
+  expect(sentences).toEqual([
+    'That name is in use. Choose another Topic name.',
+    'That name is in use. Choose another Topic name.',
+    'Choose a name without control characters.',
+    'Choose a title without control characters.',
+  ]);
+});
+
+test('the Agent’s tools keep a joined emoji as written', async () => {
+  const name = '👨\u200d👩\u200d👧 Family';
+  const [created, renamed] = await withStore(
+    Effect.gen(function* () {
+      yield* setup();
+      const tools = yield* toolsOf();
+      return [
+        yield* call(tools, 'create_topic', { name }, Created),
+        yield* call(tools, 'rename_thread', { title: name }, Renamed),
+      ] as const;
+    }),
+  );
+
+  expect(created).toEqual({ topic: name });
+  expect(renamed).toEqual({ title: name, renamed: true });
+});
+
+test('the check of rename_thread does not ask about a title with a control character', async () => {
+  const check = await withStore(
+    Effect.gen(function* () {
+      yield* setup(ownerRename('Restart valhalla Saturday'));
+      return yield* checkOf('rename_thread', { title: 'a\u0007b' });
+    }),
+  );
+
+  expect(check?.raised).toBe(false);
+});
+
+const createNamed = (topicId: string, name: string): Command => ({
+  _tag: 'CreateTopic',
+  agentId: agent.name,
+  topicId,
+  name,
+});
+
+test('Move a Thread finds a Topic by a name that create_topic calls taken', async () => {
+  const results = await withStore(
+    Effect.gen(function* () {
+      yield* setup(
+        createNamed('health', '❤\ufe0f Health'),
+        createNamed('cafe', 'Cafe\u0301'),
+        createNamed('ops', 'Ｏｐｓ'),
+      );
+      const tools = yield* toolsOf();
+      return yield* Effect.forEach(['❤ Health', 'Café', 'Ops', 'Ｕｎｆｉｌｅｄ'], (topic) =>
+        Effect.gen(function* () {
+          const taken = yield* refusal(tools, 'create_topic', { name: topic });
+          const moved = yield* call(tools, 'move_thread', { threadId: 't2', topic }, Moved);
+          return [taken, moved.topic, (yield* threadRow('t2'))?.topicId];
+        }),
+      );
+    }),
+  );
+
+  const taken = 'That name is in use. Choose another Topic name.';
+  expect(results).toEqual([
+    [taken, '❤\ufe0f Health', 'health'],
+    [taken, 'Cafe\u0301', 'cafe'],
+    [taken, 'Ｏｐｓ', 'ops'],
+    [taken, 'Unfiled', null],
+  ]);
+});
+
+/** Stores Topics whose names today's rules refuse, as a store from before them can hold. */
+const withStoredNames =
+  (...topics: ReadonlyArray<{ id: string; name: string }>) =>
+  (store: FilingStore): FilingStore => ({
+    ...store,
+    threadFiling: (read) =>
+      Effect.map(
+        store.threadFiling(read),
+        Option.map((filing) => ({
+          ...filing,
+          topics: topics.map((topic) => ({ ...topic, revision: '1' })),
+        })),
+      ),
+  });
+
+test('Move a Thread never guesses between two stored lookalikes, and finds each by its own name', async () => {
+  const requests = await withStore(
+    Effect.gen(function* () {
+      yield* setup();
+      const tools = yield* toolsOf(
+        withStoredNames(
+          { id: 'hidden', name: 'Fle\u200bet' },
+          { id: 'plain', name: 'Fleet' },
+          { id: 'reserved', name: 'Unfiled\u200b' },
+        ),
+      );
+      const move = tools.find(({ name }) => name === 'move_thread')!;
+      const raises = (topic: string) =>
+        Effect.map(move.check(JSON.stringify({ threadId: 't2', topic })), (check) => check?.raised);
+      yield* (yield* ThreadStore).execute(createNamed('plain', 'Fleet'));
+      yield* (yield* ThreadStore).execute(ownerMove('t2', null, 'plain'));
+      return {
+        // Raised for any Topic but the one the owner chose, so it tells which was found.
+        plain: yield* raises('fleet'),
+        hidden: yield* raises('fle\u200bet'),
+        neither: yield* refusal(tools, 'move_thread', { threadId: 't1', topic: 'Ｆｌｅｅｔ' }),
+        reserved: yield* refusal(tools, 'move_thread', { threadId: 't1', topic: 'Ｕｎｆｉｌｅｄ' }),
+      };
+    }),
+  );
+
+  expect(requests).toEqual({
+    plain: false,
+    hidden: true,
+    neither: 'No Topic is named “Ｆｌｅｅｔ”. Create it with create_topic, or use “Unfiled”.',
+    reserved: 'No Topic is named “Ｕｎｆｉｌｅｄ”. Create it with create_topic, or use “Unfiled”.',
+  });
+});
+
+test('a move Approval names the Topic as stored, and shows the arguments when the call wrote it differently', async () => {
+  const england = '🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}';
+  const asked = await withStore(
+    Effect.gen(function* () {
+      yield* setup(createNamed('ops', 'Ops'), createNamed('england', england));
+      const move = toolNamed(yield* toolsOf(), 'move_thread');
+      return yield* Effect.forEach(['ops', 'Ｏｐｓ', england], (topic) => {
+        const argumentsText = JSON.stringify({ threadId: 't1', topic });
+        return Effect.map(move.prepare(argumentsText), ({ approval: { request } }) => [
+          request,
+          leftOut({ toolName: 'move_thread', request, argumentsText }),
+        ]);
+      });
+    }),
+  );
+
+  expect(asked).toEqual([
+    [`Move this Thread to ${isolated('Ops')}?`, undefined],
+    [`Move this Thread to ${isolated('Ops')}?`, 'Move this Thread?'],
+    [`Move this Thread to ${isolated('🏴')}?`, 'Move this Thread?'],
+  ]);
 });

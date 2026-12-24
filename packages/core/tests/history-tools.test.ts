@@ -608,6 +608,31 @@ test('list filters by Topic, and by settled or not', async () => {
   expect(failure(unknown)).toContain('No Topic is named “Nope”');
 });
 
+test('list finds a Topic, and Unfiled, by a name that Topic names compare as the same', async () => {
+  const [health, unfiled] = await withHistory(filed, (tools) =>
+    Effect.gen(function* () {
+      yield* (yield* ThreadStore).executeAll([
+        { _tag: 'CreateTopic', agentId: agent.name, topicId: 'health', name: '❤\ufe0f Health' },
+        {
+          _tag: 'MoveThread',
+          agentId: agent.name,
+          threadId: 't1',
+          from: null,
+          topicId: 'health',
+          source: 'owner',
+        },
+      ]);
+      return [
+        yield* call(tools, 'list_threads', { topic: '❤  health' }, ThreadList),
+        yield* call(tools, 'list_threads', { topic: 'Ｕｎｆｉｌｅｄ' }, ThreadList),
+      ] as const;
+    }),
+  );
+
+  expect(listedIds(health)).toEqual(['t1']);
+  expect(listedIds(unfiled)).toEqual(['t2', 't3']);
+});
+
 test('list shows the Agent’s Threads only, the latest activity first, a page at a time', async () => {
   const many = Array.from({ length: maxThreads + 2 }, (_, i) =>
     turn({ thread: `m${i}`, n: 1, said: `Thread ${i}`, replied: 'Okay.' }),

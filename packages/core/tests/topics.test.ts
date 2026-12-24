@@ -245,3 +245,28 @@ test('removing a Topic leaves a Thread the owner filed there the owner’s, now 
     }),
   );
 });
+
+test('a refused Topic name leaves the Topics and the filing as they were', async () => {
+  await withStore(start);
+  await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.executeAll([create, { ...create, topicId: 'two', name: 'Second' }, move]);
+      const before = yield* read;
+      const revision = before.topics.find((topic) => topic.id === 'two')!.revision;
+      const stored = (yield* store.events).length;
+      for (const name of ['Fle\u200bet', 'ＦＬＥＥＴ', 'Un\u200bfiled', 'a\u0007b']) {
+        for (const command of [
+          { ...create, topicId: 'three', name },
+          { _tag: 'RenameTopic', agentId, topicId: 'two', name, revision } as const,
+        ]) {
+          expect(yield* Effect.flip(store.execute(command))).toMatchObject({
+            rule: 'InvalidTopic',
+          });
+        }
+      }
+      expect((yield* store.events).length).toBe(stored);
+      expect(yield* read).toEqual(before);
+    }),
+  );
+});

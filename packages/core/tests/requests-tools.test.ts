@@ -5,6 +5,7 @@ import { Context, Effect, Schema } from 'effect';
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test';
 import { hashOf } from '../src/callers/pairing.ts';
 import { mcpHandler, servedTools } from '../src/mcp-server.ts';
+import { requestTools } from '../src/requests/tools.ts';
 import type { RequestDesk } from '../src/requests/tools.ts';
 import type { Command } from '../src/thread-store/decider.ts';
 import { StoreError, ThreadStore } from '../src/thread-store/store.ts';
@@ -219,6 +220,60 @@ test('a key revoked during a wait gets no reply', async () => {
     expect(result.isError).toBe(true);
     expect(result.text).not.toContain('The secret.');
   });
+});
+
+test.each([
+  ['a reply', { request: 'q1' }],
+  ['the list', {}],
+])('a key revoked while Odin reads %s from the store gets nothing', async (_what, args) => {
+  const caller = { name, keyHash: hashOf(key) };
+  const result = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.execute({
+        _tag: 'PairCaller',
+        ...caller,
+        tools: ['send_request'],
+        replaces: null,
+        served: ['send_request'],
+      });
+      yield* store.execute({
+        _tag: 'SendRequest',
+        requestId: 'q1',
+        keyHash: caller.keyHash,
+        agentName: agent.name,
+        threadId: 't1',
+        inputId: 'i1',
+        runId: 'r1',
+        text: 'Secret work',
+        inForce,
+      });
+      yield* store.execute(reply('r1', 'The secret.'));
+      yield* store.execute({ _tag: 'CompleteRun', runId: 'r1' });
+      // The owner revokes the key as the last read of the Requests ends. A
+      // reply's Request is read twice: to see whether to wait, and to answer.
+      let reads = 0;
+      const revoke = store
+        .execute({ _tag: 'RevokeCallerKey', name })
+        .pipe(Effect.ignore, Effect.asVoid);
+      const tools = requestTools(
+        { send: () => Effect.succeed('unused') },
+        {
+          ...store,
+          request: (wanted) =>
+            Effect.tap(store.request(wanted), () => {
+              reads += 1;
+              return reads === 2 ? revoke : Effect.void;
+            }),
+          requests: (wanted) => Effect.tap(store.requests(wanted), () => revoke),
+        },
+      );
+      const read = tools.find((tool) => tool.name === 'read_reply');
+      return yield* Effect.flip(read!.call(caller, JSON.stringify(args)));
+    }),
+  );
+  expect(result.message).toBe('This key may no longer send Requests or read replies.');
 });
 
 test('reading with no id lists the newest Requests, each with the start of its text', async () => {

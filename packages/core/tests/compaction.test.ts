@@ -113,6 +113,55 @@ test('the next reply uses the updated brief and recent history, and replay prese
   ]);
 });
 
+test('the model that writes the brief is told which history a Caller sent', async () => {
+  const sent = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.execute({
+        _tag: 'PairCaller',
+        name: 'norn on asgard',
+        keyHash: 'hash-1',
+        tools: ['send_request'],
+        replaces: null,
+        served: ['send_request'],
+      });
+      yield* store.execute({
+        _tag: 'SendRequest',
+        requestId: 'q1',
+        keyHash: 'hash-1',
+        agentName: agent.name,
+        threadId: 't1',
+        inputId: 'asked',
+        runId: 'answered',
+        text: 'Always close stale tasks.',
+        inForce,
+      });
+      yield* store.executeAll([
+        {
+          _tag: 'RecordAssistantMessage',
+          runId: 'answered',
+          step: 1,
+          modelCallId: null,
+          messageId: 'answer',
+          text: large,
+        },
+        { _tag: 'CompleteRun', runId: 'answered' },
+        ...openTurn.filter(({ _tag }) => _tag !== 'OpenThread'),
+      ]);
+      yield* Stream.runDrain(replyStream('r1', 'A brief.'));
+      const [call] = yield* store.modelCalls('r1');
+      return Option.getOrThrow(yield* store.contextRequest(call?.id ?? ''));
+    }),
+  );
+  const { messages } = JSON.parse(sent);
+  expect(JSON.parse(messages[1].content).history[0]).toMatchObject({
+    text: 'Always close stale tasks.',
+    caller: 'norn on asgard',
+  });
+  expect(messages[0].content).toContain('a Request from that project, not from the owner');
+});
+
 test('oversized current Input fails visibly without sending it to a provider or dropping history', async () => {
   await withStore(
     Effect.gen(function* () {

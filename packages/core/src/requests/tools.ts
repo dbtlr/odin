@@ -227,18 +227,21 @@ export function requestTools(desk: RequestDesk, store: RequestStore): ReadonlyAr
           if (id !== undefined) {
             yield* waitForChange(caller, id, waitSeconds);
           }
+          const answer =
+            id === undefined
+              ? {
+                  requests: (yield* store.requests({ caller: caller.name, limit: listed })).map(
+                    (request) => ({
+                      request: request.id,
+                      state: standing(request).state,
+                      text: cutTo(request.text, maxListedCharacters),
+                    }),
+                  ),
+                }
+              : standing(yield* find(caller, id));
+          // Checked after the last read, so a key revoked before it gets nothing.
           yield* checkGrant(caller);
-          if (id !== undefined) {
-            return JSON.stringify(standing(yield* find(caller, id)));
-          }
-          const newest = yield* store.requests({ caller: caller.name, limit: listed });
-          return JSON.stringify({
-            requests: newest.map((request) => ({
-              request: request.id,
-              state: standing(request).state,
-              text: cutTo(request.text, maxListedCharacters),
-            })),
-          });
+          return JSON.stringify(answer);
         }),
     },
   ];

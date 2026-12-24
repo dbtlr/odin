@@ -158,7 +158,7 @@ A store set up from a file with no `policy` section starts with no rules, so the
 
 ### Workspace rules
 
-Odin cannot identify a call’s Workspace yet. It accepts a valid Workspace name at setup and on save, keeps the name through edits and warns about each such rule at every start. Settings explains the effect under the rule, even if its Connection is unavailable. The same behavior applies to rules already in the Thread store.
+Odin cannot identify a call’s Workspace yet. It accepts a valid Workspace name at setup and on save, keeps the name through edits and warns about each such rule at every start. The Policy page explains the effect under the rule's sentence and in its editor, even if its Connection is unavailable. The same behavior applies to rules already in the Thread store.
 
 After deciding the call without Workspace rules, apply the strictest outcome from **all** Workspace rules matching the Principal and tool, regardless of the Workspace name or rule specificity. Change the decision only when that outcome is stricter. The restriction applies everywhere the Principal and tool match.
 

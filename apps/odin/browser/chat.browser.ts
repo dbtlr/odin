@@ -155,9 +155,8 @@ test('a press on a Needs you label, just above its action, opens the Thread', as
   expect(action.width).toBeGreaterThanOrEqual(44);
   expect(action.height).toBeGreaterThanOrEqual(44);
   const x = action.x + 4;
-  // The label ends where the action's hit area starts, at a fraction of a pixel
-  // that the browser rounds, so press a little above that edge.
-  const y = label.y + label.height - 4;
+  // The last row of pixels that the label reaches. The action's hit area starts in it.
+  const y = Math.ceil(label.y + label.height) - 1;
   expect(x, 'the label runs over the action').toBeLessThan(label.x + label.width);
   await (isMobile ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
   await expect(failure).toBeVisible();

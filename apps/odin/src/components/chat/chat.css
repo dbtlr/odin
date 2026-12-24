@@ -187,6 +187,13 @@
 }
 .thread-row {
   position: relative;
+  isolation: isolate;
+}
+/* These lines end where an action's hit area starts, often within one pixel. On
+   top, they take a press there, so it opens the Thread. */
+.thread-row :is(.row-label, .row-source) {
+  position: relative;
+  z-index: 1;
 }
 .thread-row a {
   display: block;
@@ -238,7 +245,7 @@
 }
 .row-action {
   position: absolute;
-  /* Centers the 44px hit area on the state line. */
+  /* Centers the 44px hit area on a one-line state, or on the last 30px of a longer one. */
   bottom: 3px;
   right: var(--side);
   font-size: var(--text-sm);

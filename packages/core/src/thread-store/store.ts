@@ -884,6 +884,10 @@ export const makeThreadStore = Effect.gen(function* () {
           command._tag === 'CompleteRun' || command._tag === 'RecoverRun'
             ? yield* settlingOf(command.runId)
             : emptyDecisionState.settling,
+        judgedOrAskedSinceContinued:
+          command._tag === 'RecoverRun' && Option.isSome(runRecord)
+            ? yield* judgedOrAskedSinceContinued(runRecord.value)
+            : false,
         context:
           command._tag === 'CompactThread' && Option.isSome(runRecord)
             ? yield* compactionContext(runRecord.value.threadId)
@@ -943,6 +947,32 @@ export const makeThreadStore = Effect.gen(function* () {
         onNone: () => emptyDecisionState.settling,
         onSome: (row) => ({ ofRequest: row.ofRequest === 1, ownerWrote: row.ownerWrote === 1 }),
       }),
+    );
+
+  /**
+   * Whether a verdict or an Approval of the Run has a later event than its last
+   * Run continued. The sequences come from the log, so a rebuild agrees.
+   */
+  const judgedOrAskedSinceContinued = (run: RunRecord) =>
+    Effect.map(
+      first(
+        Schema.Struct({ found: Schema.Number }),
+        sql`
+          WITH continued AS (
+            SELECT MAX(sequence) AS sequence FROM events
+            WHERE stream_id = ${`thread:${run.threadId}`} AND type = 'RunContinued'
+              AND json_extract(payload, '$.runId') = ${run.id}
+          )
+          SELECT EXISTS (
+            SELECT 1 FROM tool_calls, continued
+              WHERE run_id = ${run.id} AND judge_sequence > continued.sequence
+            UNION ALL
+            SELECT 1 FROM approvals, continued
+              WHERE run_id = ${run.id} AND approvals.sequence > continued.sequence
+          ) AS found
+        `,
+      ),
+      Option.match({ onNone: () => false, onSome: ({ found }) => found === 1 }),
     );
 
   /** Loads the records a command about a Request is decided against. */
@@ -1149,7 +1179,7 @@ export const makeThreadStore = Effect.gen(function* () {
           sql`UPDATE inputs SET run_id = ${event.runId} WHERE id = ${event.inputId}`,
         ]).pipe(Effect.asVoid);
       case 'RunContinued':
-        // Only a restart counts toward the bound of two attempts per step.
+        // Only a restart counts toward the bound of two attempts that record nothing new.
         return event.cause === 'restart'
           ? sql`
               UPDATE runs SET live_output = ${event.liveOutputId}, continued_at_step = ${event.step}

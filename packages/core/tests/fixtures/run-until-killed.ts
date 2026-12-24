@@ -22,6 +22,17 @@
 //
 // - judging: the Judge's request is out, and its answer never comes.
 // - judged-running: the Judge let send_note run, and it is running.
+//
+// With a reply that calls send_note twice, so the Judge reviews the calls one
+// after the other:
+//
+// - judging-first-of-two: the Judge's request on the first call is out.
+//
+// These two start no Run: they recover what an earlier process left and continue Run r1.
+//
+// - recovered-judging-second: the Judge answered argv[4] (ask or run) on the first
+//   call, and its request on the second is out.
+// - recovered-judging: the Judge's first request of this process is out.
 import { EventType } from '@tanstack/ai';
 import type { StreamChunk } from '@tanstack/ai';
 import { Effect, Option, Stream } from 'effect';
@@ -29,6 +40,8 @@ import { startRun } from '../../src/run.ts';
 import { threadModelMessages } from '../../src/thread-store/model-messages.ts';
 import { answerApproval } from '../../src/thread-store/approvals.ts';
 import { recordRun } from '../../src/thread-store/record-run.ts';
+import { recoverRuns } from '../../src/thread-store/recovery.ts';
+import type { Judge } from '../../src/judge.ts';
 import { ThreadStore, threadStoreLayer } from '../../src/thread-store/store.ts';
 import { defaultPolicy } from '../../src/policy.ts';
 import { toolRegistry } from '../../src/tools.ts';
@@ -45,7 +58,7 @@ import {
   underPolicy,
 } from './test-tools.ts';
 
-const [file, point = 'reply'] = process.argv.slice(2);
+const [file, point = 'reply', firstVerdict = 'ask'] = process.argv.slice(2);
 if (file === undefined) {
   throw new Error('Name the Thread store file.');
 }
@@ -141,28 +154,99 @@ function approvalScenario() {
   }
 }
 
+/** A reply that calls send_note once for each of `notes`. */
+const noteCalls = (...notes: ReadonlyArray<string>) => ({
+  toolCalls: notes.map((note, index) => ({
+    id: `call-${index + 1}`,
+    name: 'send_note',
+    arguments: JSON.stringify({ note }),
+  })),
+});
+
+/** A Judge whose request number `held` gets no whole answer, after `answers`. */
+function heldJudge(held: number, answers: ReadonlyArray<ScriptedReply> = []): Judge {
+  let requests = 0;
+  return standInJudge([...answers, { text: '{"verdict":', hang: true }], {
+    timeoutMs: 60_000,
+    onRequest: () => {
+      requests += 1;
+      if (requests === held) {
+        process.stdout.write('streaming\n');
+      }
+    },
+  }).judge;
+}
+
 /** The Run of a Judge point: send_note, reviewed under the default Policy, and its Judge. */
 function judgeScenario() {
-  const call = { toolCalls: [{ id: 'call-1', name: 'send_note', arguments: '{"note":"hi"}' }] };
   switch (point) {
     case 'judging':
-      return {
-        tools: [sendNote(sent)],
-        replies: [call],
-        judge: standInJudge([{ text: '{"verdict":', hang: true }], {
-          timeoutMs: 60_000,
-          onRequest: () => process.stdout.write('streaming\n'),
-        }).judge,
-      };
+      return { tools: [sendNote(sent)], replies: [noteCalls('hi')], judge: heldJudge(1) };
+    case 'judging-first-of-two':
+      return { tools: [sendNote(sent)], replies: [noteCalls('hi', 'bye')], judge: heldJudge(1) };
     case 'judged-running':
       return {
         tools: [sendNote(() => hang)],
-        replies: [call],
+        replies: [noteCalls('hi')],
         judge: standInJudge([judgeAnswer('run', 'The owner asked for it.')]).judge,
       };
     default:
       return undefined;
   }
+}
+
+/** The Judge of a point that recovers and continues Run r1. */
+function recoveredJudge(): Judge | undefined {
+  switch (point) {
+    case 'recovered-judging-second':
+      return heldJudge(2, [judgeAnswer(firstVerdict, 'The owner asked for it.')]);
+    case 'recovered-judging':
+      return heldJudge(1);
+    default:
+      return undefined;
+  }
+}
+
+/** Records Run r1 through the tool loop under the default Policy, with `judge` reviewing. */
+function judgedLoop({
+  tools,
+  replies,
+  judge,
+  step = 1,
+}: {
+  readonly tools: ReturnType<typeof toolRegistry>;
+  readonly replies: ReadonlyArray<ScriptedReply>;
+  readonly judge: Judge;
+  readonly step?: number;
+}) {
+  const model = scriptedCompletions(replies);
+  return underPolicy(
+    defaultPolicy,
+    recordRun({
+      runId: 'r1',
+      threadId: 't1',
+      step,
+      model: modelSelection,
+      tools,
+      judge,
+      newToolCallId: toolCallIds(),
+      newApprovalId: () => 'approval-1',
+      chunks: (wrapFetch) =>
+        Stream.unwrap(
+          Effect.map(threadModelMessages('t1'), (messages) =>
+            startRun({
+              agent,
+              adapter: model.adapter,
+              messages,
+              threadId: 't1',
+              runId: 'r1',
+              tools,
+              wrapFetch: model.wrapFetch(wrapFetch),
+            }),
+          ),
+        ),
+    }),
+  ).pipe(Stream.runDrain);
 }
 
 /** Records Run r1 through the tool loop from `step`, the model answering `replies`. */
@@ -245,6 +329,24 @@ const approvalProgram = (run: NonNullable<ReturnType<typeof approvalScenario>>) 
 
 const program = Effect.gen(function* () {
   const store = yield* ThreadStore;
+  const recovered = recoveredJudge();
+  if (recovered !== undefined) {
+    const [continued] = yield* recoverRuns({
+      agent,
+      inForce,
+      newLiveOutputId: () => `o-${process.pid}`,
+      ownRuns: new Set(),
+    });
+    if (continued === undefined) {
+      return yield* Effect.die(new Error('Recovery continued no Run.'));
+    }
+    return yield* judgedLoop({
+      tools: toolRegistry([sendNote(sent)]),
+      replies: [],
+      judge: recovered,
+      step: continued.step + 1,
+    });
+  }
   yield* store.execute({ _tag: 'ConfigureAgent', agent });
   yield* store.executeAll(openTurn);
   const asking = approvalScenario();
@@ -253,33 +355,7 @@ const program = Effect.gen(function* () {
   }
   const judging = judgeScenario();
   if (judging !== undefined) {
-    const tools = toolRegistry(judging.tools);
-    const model = scriptedCompletions(judging.replies);
-    return yield* underPolicy(
-      defaultPolicy,
-      recordRun({
-        runId: 'r1',
-        threadId: 't1',
-        model: modelSelection,
-        tools,
-        judge: judging.judge,
-        newToolCallId: toolCallIds(),
-        chunks: (wrapFetch) =>
-          Stream.unwrap(
-            Effect.map(threadModelMessages('t1'), (messages) =>
-              startRun({
-                agent,
-                adapter: model.adapter,
-                messages,
-                threadId: 't1',
-                runId: 'r1',
-                tools,
-                wrapFetch: model.wrapFetch(wrapFetch),
-              }),
-            ),
-          ),
-      }),
-    ).pipe(Stream.runDrain);
+    return yield* judgedLoop({ ...judging, tools: toolRegistry(judging.tools) });
   }
   const run = scenario();
   if (run === undefined) {

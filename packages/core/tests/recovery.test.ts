@@ -19,7 +19,13 @@ import { toolRegistry } from '../src/tools.ts';
 import { agent, inForce, modelSelection, openTurn, owner } from './fixtures.ts';
 import { requestOf, scriptedCompletions } from './fixtures/chat-completions.ts';
 import { judgeAnswer, standInJudge } from './fixtures/stand-in-judge.ts';
-import { asksForNotes, lookupWord, sendNote, underPolicy } from './fixtures/test-tools.ts';
+import {
+  asksForNotes,
+  lookupWord,
+  recordPolicy,
+  sendNote,
+  underPolicy,
+} from './fixtures/test-tools.ts';
 
 const childScript = fileURLToPath(new URL('fixtures/run-until-killed.ts', import.meta.url));
 
@@ -54,9 +60,13 @@ async function killMidRun(
     | 'approved-running'
     | 'approved-result'
     | 'judging'
-    | 'judged-running' = 'reply',
+    | 'judged-running'
+    | 'judging-first-of-two'
+    | 'recovered-judging-second'
+    | 'recovered-judging' = 'reply',
+  firstVerdict: 'ask' | 'run' = 'ask',
 ): Promise<void> {
-  const child = spawn(process.execPath, [childScript, file, point], {
+  const child = spawn(process.execPath, [childScript, file, point, firstVerdict], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stderr = '';
@@ -683,32 +693,34 @@ const recoverAndJudge = Effect.gen(function* () {
   ]);
   const { judge, state } = standInJudge([judgeAnswer('run', 'The owner asked for it.')]);
   const model = scriptedCompletions([{ text: 'Done.' }]);
-  yield* underPolicy(
-    defaultPolicy,
-    recordRun({
-      runId: 'r1',
-      threadId: 't1',
-      step: (continued?.step ?? 0) + 1,
-      model: modelSelection,
-      tools,
-      judge,
-      newToolCallId: () => 'unused',
-      chunks: (wrapFetch) =>
-        Stream.unwrap(
-          Effect.map(threadModelMessages('t1'), (messages) =>
-            startRun({
-              agent,
-              adapter: model.adapter,
-              messages,
-              threadId: 't1',
-              runId: 'r1',
-              tools,
-              wrapFetch: model.wrapFetch(wrapFetch),
-            }),
+  if (continued !== undefined) {
+    yield* underPolicy(
+      defaultPolicy,
+      recordRun({
+        runId: 'r1',
+        threadId: 't1',
+        step: (continued?.step ?? 0) + 1,
+        model: modelSelection,
+        tools,
+        judge,
+        newToolCallId: () => 'unused',
+        chunks: (wrapFetch) =>
+          Stream.unwrap(
+            Effect.map(threadModelMessages('t1'), (messages) =>
+              startRun({
+                agent,
+                adapter: model.adapter,
+                messages,
+                threadId: 't1',
+                runId: 'r1',
+                tools,
+                wrapFetch: model.wrapFetch(wrapFetch),
+              }),
+            ),
           ),
-        ),
-    }),
-  ).pipe(Stream.runDrain);
+      }),
+    ).pipe(Stream.runDrain);
+  }
   return {
     ran,
     judgeRequests: state.requests,
@@ -755,4 +767,121 @@ test('a reviewed call the Judge let run is not judged again after a restart, and
     content: toolCallCutOff.restart,
   });
   expect(result.r1).toEqual(Option.some('completed'));
+});
+
+// Two calls of one reply are judged one after the other, and an ask takes no
+// step. A verdict and an Approval recorded since the Run last continued are
+// progress all the same.
+
+test('a second restart, after the continued Run asked about one call, continues the Run again and leaves the Approval waiting', async () => {
+  await killMidRun('judging-first-of-two');
+  await killMidRun('recovered-judging-second');
+
+  // Recovery decides the same from projections rebuilt from the log.
+  const result = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.rebuildProjections;
+      return yield* recoverAndJudge;
+    }),
+  );
+  const after = await withStore(
+    Effect.gen(function* () {
+      const answered = yield* answerApproval({
+        approvalId: 'approval-1',
+        answer: 'approved',
+        principal: owner,
+        inForce,
+        newLiveOutputId: () => 'o4',
+      });
+      return Option.isSome(answered);
+    }),
+  );
+
+  expect(result.log.filter(({ _tag }) => _tag === 'RunFailed')).toEqual([]);
+  expect(result.log.filter(({ _tag }) => _tag === 'RunContinued')).toHaveLength(2);
+  // Only the second call is judged again, and only it runs.
+  expect(result.judgeRequests).toBe(1);
+  expect(result.ran).toEqual(['send_note bye']);
+  expect(result.log.filter(({ _tag }) => _tag === 'ApprovalRequested')).toHaveLength(1);
+  expect(result.r1).toEqual(Option.some('waiting'));
+  // The answer is taken, and continues the Run.
+  expect(after).toBe(true);
+}, 60_000);
+
+test('a Run that records nothing between two restarts still fails as cut off twice', async () => {
+  await killMidRun('judging-first-of-two');
+  await killMidRun('recovered-judging-second');
+  // This continuation is cut off in the Judge call it began with, so it records nothing.
+  await killMidRun('recovered-judging');
+
+  const result = await withStore(recoverAndJudge);
+
+  expect(result.judgeRequests).toBe(0);
+  expect(result.ran).toEqual([]);
+  expect(result.log.at(-1)).toMatchObject({ _tag: 'RunFailed', reason: cutOffTwiceReason });
+  expect(result.r1).toEqual(Option.some('failed'));
+}, 60_000);
+
+test('a second restart after the continued Run let one call run continues the Run, and does not run that call again', async () => {
+  await killMidRun('judging-first-of-two');
+  await killMidRun('recovered-judging-second', 'run');
+
+  const result = await withStore(recoverAndJudge);
+
+  expect(result.judgeRequests).toBe(1);
+  expect(result.ran).toEqual(['send_note bye']);
+  expect(result.log.filter(({ _tag }) => _tag === 'ToolCallStarted')).toHaveLength(2);
+  expect(result.r1).toEqual(Option.some('completed'));
+}, 60_000);
+
+test('an Approval the Policy asked for in a continued Run is progress, with no verdict', async () => {
+  const continued = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* store.execute({ _tag: 'ConfigureAgent', agent });
+      yield* store.executeAll(openTurn);
+      yield* recordPolicy(asksForNotes);
+      yield* store.execute({
+        _tag: 'RecordAssistantMessage',
+        runId: 'r1',
+        messageId: 'm1',
+        text: '',
+        step: 1,
+        modelCallId: null,
+        toolCalls: [{ id: 'odin-call-1', name: 'send_note', arguments: '{"note":"hi"}' }],
+      });
+      yield* recover('o2');
+      yield* store.executeAll([
+        {
+          _tag: 'DecideToolCall',
+          runId: 'r1',
+          toolCallId: 'odin-call-1',
+          toolClass: 'consequential',
+          principal: owner,
+          tableId: asksForNotes.id,
+          outcome: 'ask',
+          rule: { source: 'file', rule: 0 },
+          raisedForUnreadableRule: false,
+          ownerChoice: null,
+          advanceApproval: null,
+        },
+        {
+          _tag: 'RequestApproval',
+          runId: 'r1',
+          toolCallId: 'odin-call-1',
+          approvalId: 'approval-1',
+          text: { request: 'Send it?', approve: 'Send it', deny: 'Don’t send it' },
+          why: {
+            source: 'policy',
+            rule: { source: 'file', rule: 0 },
+            raisedForUnreadableRule: false,
+          },
+        },
+      ]);
+      return yield* recover('o3');
+    }),
+  );
+
+  expect(continued.map(({ run }) => run.id)).toEqual(['r1']);
 });

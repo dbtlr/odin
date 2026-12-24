@@ -69,6 +69,19 @@ function ToolCall({ call }: { readonly call: ToolCallLine }) {
   }
 }
 
+/** One Compaction a Run committed: when, and the working brief it wrote. */
+function CompactionEntry({ at, summary }: { readonly at: string; readonly summary: string }) {
+  return (
+    <li>
+      Summarized earlier messages at {clock(at)}
+      <div className="working-brief">
+        <strong>Working brief</strong>
+        <p>{summary}</p>
+      </div>
+    </li>
+  );
+}
+
 function Details({
   entry,
   identity,
@@ -97,6 +110,13 @@ function Details({
         ) : (
           <p>{entry.reason}</p>
         )}
+        {entry.compactions && (
+          <ol>
+            {entry.compactions.map(({ at, summary }, index) => (
+              <CompactionEntry key={`brief-${index}`} at={at} summary={summary} />
+            ))}
+          </ol>
+        )}
       </>
     );
   }
@@ -105,13 +125,7 @@ function Details({
     timeline.splice(
       afterTools + index,
       0,
-      <li key={`brief-${index}`}>
-        Summarized earlier messages at {clock(at)}
-        <div className="working-brief">
-          <strong>Working brief</strong>
-          <p>{summary}</p>
-        </div>
-      </li>,
+      <CompactionEntry key={`brief-${index}`} at={at} summary={summary} />,
     );
   });
   return (

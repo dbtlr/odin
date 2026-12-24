@@ -238,3 +238,54 @@ test('a working brief is only visible in the reply details, at the time it was w
   expect(screen.getByText('Working brief')).toBeTruthy();
   expect(document.querySelector('em')).toBeNull();
 });
+
+const unfinished = [
+  { status: 'failed', reason: 'The model was unavailable.', why: 'The model was unavailable.' },
+  { status: 'cut-off', reason: undefined, why: /Send your message again to get the reply/ },
+] as const;
+
+test.each(unfinished)(
+  'a $status reply shows the working brief its Run committed, between the reason and Send again',
+  ({ status, reason, why }) => {
+    const summary = 'Check <em>Monday</em>.\nKeep Friday free.';
+    const at = '2026-12-12T11:00:05Z';
+    render(
+      <Reply
+        identity={identity}
+        entry={{
+          ...entry,
+          status,
+          ...(reason && { reason }),
+          replies: [],
+          compactions: [{ at, summary, afterTools: 0 }],
+        }}
+        again={vi.fn()}
+      />,
+    );
+    const line = screen.getByRole('listitem');
+    expect(line.textContent).toBe(
+      `Summarized earlier messages at ${clockOf(at)}Working brief${summary}`,
+    );
+    expect(document.querySelector('em')).toBeNull();
+    const follows = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(screen.getByText(why).compareDocumentPosition(line) & follows).toBeTruthy();
+    const again = screen.getByRole('button', { name: 'Send again' });
+    expect(line.compareDocumentPosition(again) & follows).toBeTruthy();
+  },
+);
+
+test.each(unfinished)(
+  'a $status reply whose Run committed no working brief shows none',
+  ({ status, reason, why }) => {
+    render(
+      <Reply
+        identity={identity}
+        entry={{ ...entry, status, ...(reason && { reason }), replies: [] }}
+        again={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(why)).toBeTruthy();
+    expect(screen.queryByText(/Summarized earlier messages/)).toBeNull();
+    expect(screen.queryByRole('list')).toBeNull();
+  },
+);

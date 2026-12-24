@@ -187,6 +187,13 @@
 }
 .thread-row {
   position: relative;
+  isolation: isolate;
+}
+/* These lines end where an action's hit area starts, often within one pixel. On
+   top, they take a press there, so it opens the Thread. */
+.thread-row :is(.row-label, .row-source) {
+  position: relative;
+  z-index: 1;
 }
 .thread-row a {
   display: block;
@@ -212,11 +219,14 @@
   gap: 7px;
   min-height: 20px;
 }
+/* The state line of a row with an action. The action's hit area is taller than
+   the line, so the line stands clear of the one above (DESIGN.md, "Row actions"). */
 .row-status[data-action='true'] {
+  margin-top: 7px;
+  min-height: 30px;
   padding-right: 104px;
 }
-/* Who asked, over the state of a row that needs the owner. The state line and
-   its action then sit clear of the name (DESIGN.md, "Row actions"). */
+/* Who asked, over the state of a row that needs the owner. */
 .row-source {
   display: flex;
   align-items: center;
@@ -233,16 +243,10 @@
 .row-source > bdi {
   min-width: 0;
 }
-.row-source + .row-status {
-  margin-top: 7px;
-  min-height: 30px;
-}
-.thread-row:has(.row-source) .row-action {
-  bottom: 3px;
-}
 .row-action {
   position: absolute;
-  bottom: 0;
+  /* Centers the 44px hit area on a one-line state, or on the last 30px of a longer one. */
+  bottom: 3px;
   right: var(--side);
   font-size: var(--text-sm);
   font-weight: 600;
@@ -485,6 +489,15 @@
   font: var(--text-base) / 1.5 var(--font-ui);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* The briefs a failed or cut-off Run committed, under its reason. */
+.failure .details ol {
+  margin-top: 12px;
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.failure li:last-child .working-brief {
+  margin-bottom: 0;
 }
 /* An identifier chip on a fold's line or in an opened fold's body: a slip
    fold's tool name, and each tool's name in a reply's details. */

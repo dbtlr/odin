@@ -215,6 +215,30 @@
 .row-status[data-action='true'] {
   padding-right: 104px;
 }
+/* Who asked, over the state of a row that needs the owner. The state line and
+   its action then sit clear of the name (DESIGN.md, "Row actions"). */
+.row-source {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 20px;
+  margin-top: 3px;
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.row-source > svg {
+  flex: none;
+}
+.row-source > bdi {
+  min-width: 0;
+}
+.row-source + .row-status {
+  margin-top: 7px;
+  min-height: 30px;
+}
+.thread-row:has(.row-source) .row-action {
+  bottom: 3px;
+}
 .row-action {
   position: absolute;
   bottom: 0;
@@ -477,8 +501,16 @@
   font-size: var(--text-base);
   text-align: left;
 }
-.retry {
+.retry,
+.again-note {
   margin-top: 14px;
+}
+.again-note {
+  font-size: var(--text-sm);
+  color: var(--color-ink-muted);
+}
+.again-note + .retry {
+  margin-top: 8px;
 }
 .retry svg {
   width: 17px;

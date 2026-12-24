@@ -410,44 +410,60 @@
   color: var(--color-ink-muted);
 }
 
-/* A report in a Thread: the Schedule's fold, then the report. */
-.report-entry .input-fold {
+/* The fold of a report or a Request, which stands where the owner's message would. */
+.input-fold {
   align-self: flex-start;
   max-width: 100%;
 }
-.report-entry .fold {
+.input-fold .fold {
   min-height: 44px;
   max-width: 100%;
 }
-.report-entry .fold .kind {
+.input-fold .fold .kind {
   display: inline-flex;
   color: var(--color-ink-muted);
 }
-.report-entry .fold-sentence {
+.input-fold .fold-sentence {
   display: flex;
   gap: 0.28em;
   min-width: 0;
   white-space: nowrap;
 }
-.report-entry .fold-source {
+.input-fold .fold-source {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.report-entry .fold-source,
-.report-entry .fold-when {
+.input-fold .fold-source,
+.input-fold .fold-when {
   font-size: var(--text-base);
 }
-.report-entry .fold-when {
+.input-fold .fold-when {
   flex: none;
   white-space: pre;
 }
-.report-entry .source-line {
+.input-fold .source-line {
   font-size: var(--text-sm);
   color: var(--color-ink-muted);
 }
-.report-entry .source-line + .source-line {
+.input-fold .source-line + .source-line {
   margin-top: 4px;
 }
+.request-fold .details {
+  padding: 22px 24px;
+}
+.request-text {
+  white-space: pre-wrap;
+}
+.request-text + .source-line {
+  margin-top: 10px;
+}
+@media (width < 1024px) {
+  .request-fold .details {
+    padding: 18px;
+  }
+}
+
+/* A report's own text, under its fold. */
 .direct-report {
   white-space: pre-wrap;
   font-size: var(--text-base);

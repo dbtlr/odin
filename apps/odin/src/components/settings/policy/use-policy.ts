@@ -52,7 +52,7 @@ export type PolicySave =
     };
 
 /** Where a rule was made from: the owner's chat, or one Schedule's private execution history. */
-export type RuleFor = 'owner' | { readonly schedule: string };
+export type RuleFor = 'owner' | { readonly schedule: string } | { readonly caller: string };
 
 const valueOf = ({ rule: _, ...value }: ReadableEntry): RuleValue => value;
 

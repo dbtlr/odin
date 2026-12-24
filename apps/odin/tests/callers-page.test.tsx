@@ -240,6 +240,82 @@ test('Select all ticks every tool, and becomes Clear all', async () => {
   expect(ticked()).toEqual([]);
 });
 
+const serving = ['send_request', 'search_history', 'read_thread'];
+const requestsBox = () => box(/^Let it send Requests/);
+
+test('Requests alone pair a Caller, and Select all and Clear all leave them alone', async () => {
+  const posted = serve(
+    accepting(
+      view({ waiting: [request()], tools: serving }),
+      view({ callers: [caller({ tools: ['send_request'] })], tools: serving }),
+    ),
+  );
+  const { user } = await openChat({ url: approval });
+  const requests = await requestsBox();
+  expect(requests.getAttribute('aria-checked')).toBe('false');
+  expect(screen.getByText('To approve, let it send Requests or choose a tool.')).toBeTruthy();
+  expect(requests.closest('.check-row')?.textContent).toContain(
+    'odin answers with everything it can read',
+  );
+  await user.click(await button('Select all'));
+  expect(requests.getAttribute('aria-checked')).toBe('false');
+  await user.click(requests);
+  await user.click(await button('Clear all'));
+  expect((await requestsBox()).getAttribute('aria-checked')).toBe('true');
+  await user.click(await button('Approve'));
+  expect(posted).toMatchObject([{ action: 'approve', tools: ['send_request'] }]);
+});
+
+test.each([
+  [['send_request'], 'Requests, paired 12 Dec'],
+  [['send_request', 'read_brief'], 'Requests and 1 tool, paired 12 Dec'],
+  [['search_history', 'read_brief'], '2 tools, paired 12 Dec'],
+])('a Caller granted %j is listed as “%s”', async (tools, said) => {
+  serve({ view: view({ callers: [caller({ tools })], tools: serving }) });
+  await openChat({ url: list });
+  const paired = await screen.findByRole('region', { name: 'Paired' });
+  expect(within(paired).getByRole('link').textContent).toContain(name + said);
+});
+
+test('a Caller’s page saves a change of Requests, and says what to tick when nothing is', async () => {
+  const posted = serve({
+    view: view({ callers: [caller({ tools: ['send_request'] })], tools: serving }),
+  });
+  const { user } = await openChat({ url: callerPage });
+  await user.click(await requestsBox());
+  expect((await button('Save')).disabled).toBe(true);
+  expect(screen.getByText('To save, let it send Requests or choose a tool.')).toBeTruthy();
+  await user.click(await box(/^Read a Thread/));
+  await user.click(await button('Save'));
+  expect(posted).toEqual([{ action: 'tools', name, revision: 1, tools: ['read_thread'] }]);
+});
+
+test.each([
+  ['not granted, the section is absent', ['read_thread'], false],
+  ['granted, the section stays and says so', ['send_request'], true],
+])('when Odin does not serve Requests and they are %s', async (_what, tools, shown) => {
+  serve({ view: view({ callers: [caller({ tools })], tools: ['read_thread'] }) });
+  await openChat({ url: callerPage });
+  await box(/^Read a Thread/);
+  const section = screen.queryByRole('region', { name: 'Requests' });
+  expect(section !== null).toBe(shown);
+  if (section !== null) {
+    expect(section.textContent).toContain('Odin doesn’t serve this now.');
+  }
+});
+
+test('a revoked Caller’s Requests stay, disabled, and no tools section shows when none is served', async () => {
+  const revoked = caller({ status: 'revoked', revokedAt: requestedAt, tools: ['send_request'] });
+  serve({ view: view({ callers: [revoked], tools: ['send_request'] }) });
+  await openChat({ url: callerPage });
+  const requests = await requestsBox();
+  expect(requests.getAttribute('aria-checked')).toBe('true');
+  expect(
+    requests.getAttribute('aria-disabled') ?? requests.getAttribute('disabled'),
+  ).not.toBeNull();
+  expect(screen.queryByText('Tools it may use')).toBeNull();
+});
+
 test('a refused approval keeps the page and its ticks, with the server’s sentence', async () => {
   serve({
     view: view({ waiting: [request()] }),

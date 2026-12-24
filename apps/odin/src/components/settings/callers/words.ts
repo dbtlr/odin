@@ -1,3 +1,4 @@
+import { sendRequestName } from '@odin/core/requests/names';
 import { clock } from '../../chat/status.tsx';
 
 // The Callers section's words (apps/odin/DESIGN.md, "Callers"): each tool Odin
@@ -94,4 +95,10 @@ export function dayWords(iso: string, now = new Date()): string {
 /** The day and time of `iso` inside a sentence: "today at 15:52". */
 export const momentWords = (iso: string): string => `${dayWords(iso)} at ${clock(iso)}`;
 
-export const toolCount = (count: number): string => (count === 1 ? '1 tool' : `${count} tools`);
+/** What a Caller may do, for its row: "Requests and 3 tools", "Requests" or "3 tools". */
+export function grantWords(granted: ReadonlyArray<string>): string {
+  const requests = granted.includes(sendRequestName);
+  const count = granted.length - Number(requests);
+  const tools = count === 1 ? '1 tool' : `${count} tools`;
+  return requests ? (count === 0 ? 'Requests' : `Requests and ${tools}`) : tools;
+}

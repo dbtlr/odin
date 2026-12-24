@@ -4,9 +4,17 @@ import {
   mcpHandler,
   scheduleHistoryTool,
   scheduleTools,
+  sendRequestName,
   servedTools,
 } from '@odin/core';
-import type { ConnectionPool, MemoryProvider, OdinConfig, Pairing, ThreadStore } from '@odin/core';
+import type {
+  ConnectionPool,
+  MemoryProvider,
+  OdinConfig,
+  Pairing,
+  RequestDesk,
+  ThreadStore,
+} from '@odin/core';
 import { scheduleCatalog } from './schedules.ts';
 import { serverVersion } from './server-version.ts';
 
@@ -15,7 +23,7 @@ export interface McpServer {
   /** Answers one HTTP request of an MCP client. */
   readonly answer: ReturnType<typeof mcpHandler>;
   readonly pairing: Pairing;
-  /** The names of the tools Odin serves, which a Caller can be granted. */
+  /** The names of the tools Odin serves, which a Caller can be granted, `send_request` among them. */
   readonly served: ReadonlyArray<string>;
 }
 
@@ -31,14 +39,17 @@ export function openMcpServer({
   agentName,
   memory,
   connections,
+  requests,
 }: {
   readonly config: OdinConfig;
   readonly store: typeof ThreadStore.Service;
   readonly agentName: string;
   readonly memory: MemoryProvider<never>;
   readonly connections: ConnectionPool;
+  /** Records and starts the Requests of Callers, when the file names `send_request`. */
+  readonly requests: RequestDesk;
 }): McpServer | undefined {
-  const { tools, warnings } = servedTools(config, [
+  const section = servedTools(config, [
     ...historyTools({ store, agentName }),
     scheduleHistoryTool(store, { kind: 'owner', agentName }),
     // Of these only list_schedules can be served, and it uses neither the
@@ -52,15 +63,21 @@ export function openMcpServer({
     }),
     ...memory.tools,
   ]);
-  for (const warning of warnings) {
+  const { tools } = section;
+  for (const warning of section.warnings) {
     console.error(warning);
   }
-  if (tools.length === 0) {
+  const served = [...(section.requests ? [sendRequestName] : []), ...tools.map(({ name }) => name)];
+  if (served.length === 0) {
     return undefined;
   }
-  const served = tools.map(({ name }) => name);
   return {
-    answer: mcpHandler({ tools, store, version: serverVersion }),
+    answer: mcpHandler({
+      tools,
+      store,
+      version: serverVersion,
+      ...(section.requests && { requests }),
+    }),
     pairing: makePairing({ store, served }),
     served,
   };

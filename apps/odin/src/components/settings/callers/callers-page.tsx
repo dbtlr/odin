@@ -9,13 +9,14 @@ import { ActionPopup } from '../../action-popup.tsx';
 import { Notice } from '../../chat/composer.tsx';
 import { clock } from '../../chat/status.tsx';
 import { TopicIcon } from '../../chat/topic-icon.tsx';
+import { sendRequestName } from '@odin/core/requests/names';
 import { explanation } from '../../chat/use-threads.ts';
 import { Check } from '../../check-row.tsx';
 import { ToolName } from '../../schedules/tool-name.tsx';
 import { Alert, Back, CallerLamp, Progress } from '../glyphs.tsx';
 import { Note } from '../note.tsx';
 import type { CallersState } from './use-callers.ts';
-import { dayWords, momentWords, toolCount, toolGroups } from './words.ts';
+import { dayWords, grantWords, momentWords, toolGroups } from './words.ts';
 
 // The Callers section in Settings (apps/odin/DESIGN.md, "Callers"): the list,
 // a page for each waiting request, and a page for each Caller.
@@ -31,6 +32,8 @@ interface PageProps {
   readonly place: CallersPlace;
   readonly phone: boolean;
   readonly thread?: string;
+  /** The Agent's name. */
+  readonly name: string;
   /** Opens another page of the section. */
   readonly go: (place: CallersPlace) => void;
 }
@@ -63,37 +66,86 @@ function BackToCallers({ thread }: { readonly thread?: string }) {
   );
 }
 
-/** The tools a Caller may be granted, in groups, each a checkbox row as on a Schedule's Access. */
-function ToolChoices({
-  served,
-  granted,
-  ticked,
-  change,
-}: {
+const notServed = 'Odin doesn’t serve this now.';
+
+interface ChoicesProps {
   readonly served: ReadonlyArray<string>;
   /** The tools the Caller has now, which stay listed when Odin no longer serves them. */
   readonly granted: ReadonlyArray<string>;
   readonly ticked: ReadonlyArray<string>;
   /** Takes the new ticks. Without it the rows are read only. */
   readonly change?: (tools: ReadonlyArray<string>) => void;
-}) {
-  const names = [...new Set([...served, ...granted])];
+  /** The Agent's name. */
+  readonly agent: string;
+}
+
+/**
+ * Whether a Caller may send Requests: a section of its own, because it opens
+ * up more than any one tool. Absent when Odin does not serve them and the
+ * Caller was not granted them.
+ */
+function RequestsChoice({ served, granted, ticked, change, agent }: ChoicesProps) {
+  const serves = served.includes(sendRequestName);
+  if (!serves && !granted.includes(sendRequestName)) {
+    return null;
+  }
+  return (
+    <section className="caller-requests" aria-labelledby="caller-requests-heading">
+      <h2 id="caller-requests-heading">Requests</h2>
+      <p className="hint-line">A Request asks {agent} to do some work and send back a reply.</p>
+      <Check
+        label="Let it send Requests"
+        hint={
+          serves
+            ? `${agent} answers with everything it can read: every Thread, memory, the briefs and your Connections. It asks you before it changes anything, unless a Policy rule says otherwise.`
+            : notServed
+        }
+        checked={ticked.includes(sendRequestName)}
+        disabled={!change}
+        onChange={(checked) =>
+          change?.(
+            checked
+              ? [...ticked, sendRequestName]
+              : ticked.filter((name) => name !== sendRequestName),
+          )
+        }
+      />
+    </section>
+  );
+}
+
+/**
+ * The tools a Caller may be granted, in groups, each a checkbox row as on a
+ * Schedule's Access. Select all and Clear all leave Requests alone.
+ */
+function ToolChoices({ served, granted, ticked, change, agent }: ChoicesProps) {
+  const names = [...new Set([...served, ...granted])].filter((name) => name !== sendRequestName);
+  if (names.length === 0) {
+    return null;
+  }
   const all = names.every((name) => ticked.includes(name));
+  const requests = ticked.filter((name) => name === sendRequestName);
   return (
     <div className="caller-tools" role="group" aria-labelledby="caller-tools-heading">
       <div className="caller-tools-head">
         <h2 id="caller-tools-heading">Tools it may use</h2>
-        {change && names.length > 0 && (
-          <Button className="text-action" onClick={() => change(all ? [] : names)}>
+        {change && (
+          <Button
+            className="text-action"
+            onClick={() => change(all ? requests : [...requests, ...names])}
+          >
             {all ? 'Clear all' : 'Select all'}
           </Button>
         )}
       </div>
+      <p className="hint-line caller-tools-hint">
+        What the project can read directly, without asking {agent}.
+      </p>
       {toolGroups(names).map(({ title, tools }) => (
         <section key={title} aria-label={title}>
           <h3>{title}</h3>
           {tools.map(({ name, label, hint }) => {
-            const said = served.includes(name) ? hint : 'Odin doesn’t serve this now.';
+            const said = served.includes(name) ? hint : notServed;
             return (
               <Check
                 key={name}
@@ -113,6 +165,23 @@ function ToolChoices({
   );
 }
 
+/** What to tick before Approve or Save can be pressed. `doing` is what the button does. */
+function NothingTicked({
+  served,
+  doing,
+}: {
+  readonly served: ReadonlyArray<string>;
+  readonly doing: 'approve' | 'save';
+}) {
+  return (
+    <span className="blocked">
+      {served.includes(sendRequestName)
+        ? `To ${doing}, let it send Requests or choose a tool.`
+        : `Choose at least one tool to ${doing}.`}
+    </span>
+  );
+}
+
 function Pending({ children }: { readonly children: ReactNode }) {
   return (
     <div className="save-bar">
@@ -129,8 +198,9 @@ function ApprovalPage({
   view,
   state,
   thread,
+  name: agent,
   go,
-}: Pick<PageProps, 'state' | 'thread' | 'go'> & {
+}: Pick<PageProps, 'state' | 'thread' | 'name' | 'go'> & {
   readonly request: PairingRequest;
   readonly view: CallersView;
 }) {
@@ -168,7 +238,7 @@ function ApprovalPage({
             {replaces.status === 'paired'
               ? 'Approving replaces its key, so the key it uses now stops working.'
               : 'Approving gives it a new key.'}{' '}
-            The tools it has are ticked.
+            What it may do now is ticked.
           </span>
         </p>
       )}
@@ -184,12 +254,16 @@ function ApprovalPage({
           </FieldDescription>
           {problem && <Note kind="alert">{problem}</Note>}
         </Field>
-        <ToolChoices
-          served={view.tools}
-          granted={replaces?.tools ?? []}
-          ticked={tools}
-          change={(next) => state.editApproval(request, { tools: next })}
-        />
+        {[RequestsChoice, ToolChoices].map((Choice) => (
+          <Choice
+            key={Choice.name}
+            served={view.tools}
+            granted={replaces?.tools ?? []}
+            ticked={tools}
+            agent={agent}
+            change={(next) => state.editApproval(request, { tools: next })}
+          />
+        ))}
       </fieldset>
       {save?.kind === 'refused' && <Note kind="alert">{save.error}</Note>}
       {pending ? (
@@ -207,9 +281,7 @@ function ApprovalPage({
           <Button className="outline-action" onClick={() => void decline()}>
             Decline
           </Button>
-          {tools.length === 0 && (
-            <span className="blocked">Choose at least one tool to approve.</span>
-          )}
+          {tools.length === 0 && <NothingTicked served={view.tools} doing="approve" />}
         </div>
       )}
     </>
@@ -281,7 +353,8 @@ function CallerPage({
   state,
   phone,
   thread,
-}: Pick<PageProps, 'state' | 'phone' | 'thread'> & {
+  name: agent,
+}: Pick<PageProps, 'state' | 'phone' | 'thread' | 'name'> & {
   readonly caller: CallerView;
   readonly view: CallersView;
 }) {
@@ -318,14 +391,18 @@ function CallerPage({
         </Note>
       )}
       <fieldset className="fields caller-fields" disabled={pending}>
-        <ToolChoices
-          served={view.tools}
-          granted={caller.tools}
-          ticked={tools}
-          {...(!revoked && {
-            change: (next: ReadonlyArray<string>) => state.editTools(caller, next),
-          })}
-        />
+        {[RequestsChoice, ToolChoices].map((Choice) => (
+          <Choice
+            key={Choice.name}
+            served={view.tools}
+            granted={caller.tools}
+            ticked={tools}
+            agent={agent}
+            {...(!revoked && {
+              change: (next: ReadonlyArray<string>) => state.editTools(caller, next),
+            })}
+          />
+        ))}
       </fieldset>
       {stale ? (
         <Note kind="alert">
@@ -354,9 +431,7 @@ function CallerPage({
             <Button className="text-action" onClick={() => state.discardTools(name)}>
               Discard
             </Button>
-            {tools.length === 0 && !stale && (
-              <span className="blocked">Choose at least one tool to save.</span>
-            )}
+            {tools.length === 0 && !stale && <NothingTicked served={view.tools} doing="save" />}
           </div>
         )
       )}
@@ -406,7 +481,7 @@ function CallerRows({
             <bdi className="caller-name">{name}</bdi>
             <small>
               {revokedAt === null
-                ? `${toolCount(tools.length)}, paired ${dayWords(pairedAt)}`
+                ? `${grantWords(tools)}, paired ${dayWords(pairedAt)}`
                 : `Revoked ${dayWords(revokedAt)}`}
             </small>
           </span>
@@ -487,7 +562,7 @@ function LoadError({ state: { loadError, refresh } }: Pick<PageProps, 'state'>) 
 }
 
 /** The Callers section, at the page `place` names. */
-export function CallersPage({ state, place, phone, thread, go }: PageProps) {
+export function CallersPage({ state, place, phone, thread, name, go }: PageProps) {
   const { view } = state;
   const request = view?.waiting.find(({ id }) => id === place.pairing);
   const caller = view?.callers.find(({ name }) => name === place.caller);
@@ -496,9 +571,9 @@ export function CallersPage({ state, place, phone, thread, go }: PageProps) {
     <div className="reading">
       <div className="column settings-page callers-page">
         {view && request ? (
-          <ApprovalPage key={request.id} {...{ request, view, state, thread, go }} />
+          <ApprovalPage key={request.id} {...{ request, view, state, thread, name, go }} />
         ) : view && caller ? (
-          <CallerPage key={caller.name} {...{ caller, view, state, phone, thread }} />
+          <CallerPage key={caller.name} {...{ caller, view, state, phone, thread, name }} />
         ) : named ? (
           <>
             <BackToCallers thread={thread} />
@@ -527,7 +602,8 @@ export function CallersPage({ state, place, phone, thread, go }: PageProps) {
             )}
             <Title>Callers</Title>
             <p className="section-line">
-              Projects outside Odin that may read what Odin keeps. Each has its own key.
+              Projects outside Odin that may read what Odin keeps or ask it for work. Each has its
+              own key.
             </p>
             {!view && <LoadError state={state} />}
             {view && <CallerList view={view} thread={thread} go={go} />}

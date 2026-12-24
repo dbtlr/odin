@@ -10,6 +10,7 @@ import { ApprovalEntry } from './approval.tsx';
 import type { AskedFor } from './approval.tsx';
 import type { AnswerApproval } from './approval.tsx';
 import { Chevron } from './chevron.tsx';
+import { TopicIcon } from './topic-icon.tsx';
 import { activeState, clock, duration, Glyph } from './status.tsx';
 
 interface ReplyProps {
@@ -88,7 +89,10 @@ function Details({
               First restart at {clock(entry.restartedAt ?? entry.startedAt)}. Second restart at{' '}
               {end}.
             </p>
-            <p>{identity.name} won’t try a third time. Send your message again to get the reply.</p>
+            <p>
+              {identity.name} won’t try a third time.{' '}
+              {entry.caller === undefined ? 'Send your message' : 'Run it'} again to get the reply.
+            </p>
           </>
         ) : (
           <p>{entry.reason}</p>
@@ -173,16 +177,26 @@ function said(
 
 export function Reply({ entry, identity, again, pending, liveText, answer, asked }: ReplyProps) {
   const active = liveText ? 'replying' : activeState(entry);
+  const { caller } = entry;
   const retry = again && (
-    <Button
-      className="outline-action retry"
-      disabled={pending}
-      data-agent-confirm="Send the message again"
-      onClick={again}
-    >
-      <SendArrow />
-      Send again
-    </Button>
+    <>
+      {caller !== undefined && (
+        <p className="again-note">
+          Run again starts it as <bdi>{caller}</bdi>, not as you.
+        </p>
+      )}
+      <Button
+        className="outline-action retry"
+        disabled={pending}
+        data-agent-confirm={
+          caller === undefined ? 'Send the message again' : 'Run the Request again'
+        }
+        onClick={again}
+      >
+        {caller === undefined ? <SendArrow /> : <TopicIcon name="incoming" />}
+        {caller === undefined ? 'Send again' : 'Run again'}
+      </Button>
+    </>
   );
   if (entry.status === 'failed' || entry.status === 'cut-off') {
     const ended = entry.status;

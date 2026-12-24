@@ -311,7 +311,7 @@ test('the newest Requests come first, and a Request counts as the Caller’s las
       yield* setUp;
       const called = Effect.map(store.callers, ([found]) => found?.lastCalledAt);
       const before = yield* called;
-      const [sent] = yield* execute(send('q1'));
+      const sent = (yield* execute(send('q1'))).find(({ event }) => event._tag === 'InputReceived');
       yield* execute(fail('r-q1'));
       yield* execute(again('i-q1'));
       const after = yield* called;

@@ -105,18 +105,27 @@
   margin-top: 18px;
 }
 
-/* The tools, in groups of checkbox rows (schedules.css). */
+/* Requests, then the tools in groups: checkbox rows (schedules.css). */
+.caller-requests,
 .caller-tools {
   max-width: 408px;
 }
+.caller-requests .hint-line,
+.caller-tools-hint {
+  margin-top: 4px;
+  text-wrap: balance;
+}
+.caller-tools-hint {
+  margin-bottom: 18px;
+}
+/* The line is as tall as its text; Select all keeps its 44px target around it. */
 .caller-tools-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 44px;
 }
 .caller-tools-head .text-action {
-  margin-right: -12px;
+  margin: -12px -12px -12px 0;
   font-size: var(--text-sm);
 }
 .caller-tools section + section {
@@ -127,7 +136,7 @@
   font-weight: 500;
   color: var(--color-ink-muted);
 }
-.caller-tools [data-slot='field-description'] {
+:is(.caller-requests, .caller-tools) [data-slot='field-description'] {
   text-wrap: pretty;
 }
 .caller-key {

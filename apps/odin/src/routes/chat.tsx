@@ -16,13 +16,16 @@ import { Button } from '@ui-sdk/react/button';
 import { Composer, Notice } from '../components/chat/composer.tsx';
 import { ThreadList } from '../components/chat/list.tsx';
 import { activeState, needsOwner, rowEntry, Status } from '../components/chat/status.tsx';
+import { askedFor } from '../components/chat/approval.tsx';
 import { ReportEntry } from '../components/chat/report.tsx';
+import { RequestFold } from '../components/chat/request.tsx';
 import { TopicIcon } from '../components/chat/topic-icon.tsx';
 import { Reply } from '../components/chat/transcript.tsx';
 import {
   answerApproval,
   chatId,
   startMessage,
+  runRequestAgain,
   stopReply,
   editFiling,
   useThreads,
@@ -69,9 +72,11 @@ const ChatSearch = Schema.Struct({
   // The page open in Callers: a waiting pairing request by its id, or a Caller by its name.
   pairing: Schema.optional(Schema.NonEmptyString),
   caller: Schema.optional(Schema.NonEmptyString),
-  // A new Policy rule a fold's link asks for: its tool, and the Schedule whose run asked (the owner's otherwise).
+  // A new Policy rule a fold's link asks for: its tool, and the Schedule or the
+  // Caller whose Run asked (the owner's otherwise).
   draftTool: Schema.optional(Schema.NonEmptyString),
   draftSchedule: Schema.optional(Schema.NonEmptyString),
+  draftCaller: Schema.optional(Schema.NonEmptyString),
   settled: Schema.optional(Schema.Literal(true)),
   // Schedules (DESIGN.md, "Schedules"): the list, and the page open beside it.
   schedules: Schema.optional(Schema.Literal(true)),
@@ -128,6 +133,7 @@ function Chat() {
     settled: settledSearch,
     schedules: schedulesSearch,
     draftTool,
+    draftCaller,
     draftSchedule,
     pairing: pairingSearch,
     caller: callerSearch,
@@ -462,6 +468,9 @@ function Chat() {
         if (selected && latest) {
           await stopReply(selected, latest.runId);
         }
+      } else if (row?.latest?.caller !== undefined) {
+        // A Request runs again as its Caller's, never as the owner's message.
+        await runRequestAgain(row.threadId, row.latest.inputId);
       } else {
         const target = id || chatId();
         if (!id && unavailable) {
@@ -865,7 +874,11 @@ function Chat() {
                   : {
                       tool: draftTool,
                       principal:
-                        draftSchedule === undefined ? 'owner' : { schedule: draftSchedule },
+                        draftCaller !== undefined
+                          ? { caller: draftCaller }
+                          : draftSchedule === undefined
+                            ? 'owner'
+                            : { schedule: draftSchedule },
                     }
               }
               onRequestOpened={() =>
@@ -882,6 +895,7 @@ function Chat() {
               place={{ pairing: pairingSearch, caller: callerSearch }}
               phone={phone}
               thread={selected}
+              name={identity?.name ?? 'the Agent'}
               go={goCallers}
             />
           )}
@@ -950,11 +964,19 @@ function Chat() {
                     {view?.transcript.map((entry) => (
                       <Fragment key={entry.inputId}>
                         <div className="exchange">
-                          <OwnerMessage entry={entry} />
+                          {entry.caller === undefined ? (
+                            <OwnerMessage entry={entry} />
+                          ) : (
+                            <RequestFold
+                              entry={entry}
+                              caller={entry.caller}
+                              newest={entry === latest}
+                            />
+                          )}
                           <Reply
                             identity={identity}
                             entry={entry}
-                            asked="owner"
+                            asked={askedFor(entry)}
                             liveText={entry === latest ? live.text : undefined}
                             pending={busy.has(key)}
                             again={

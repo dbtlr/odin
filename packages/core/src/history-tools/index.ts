@@ -1,5 +1,6 @@
 import { Effect, Option, Schema } from 'effect';
 import { approvalArgument, defineTool, ToolError } from '../tools.ts';
+import { wordsOf } from '../thread-store/history-search.ts';
 import type { ThreadStore } from '../thread-store/store.ts';
 import {
   limitOf,
@@ -7,6 +8,7 @@ import {
   maxEntryCharacters,
   maxPassageCharacters,
   maxPassages,
+  maxQueryWords,
   maxThreads,
   maxTitleCharacters,
   shownText,
@@ -59,11 +61,21 @@ function searchHistory(store: HistoryStore, agentName: string) {
       'Use it to find something said in another Thread, then read that Thread for more.',
     toolClass: 'read',
     input: Schema.Struct({
-      query: Schema.String.annotate({ description: 'The words to look for.' }),
+      query: Schema.String.annotate({
+        description: `The words to look for, at most ${maxQueryWords}.`,
+      }),
       limit: limitFrom(maxPassages),
       skip: skipFrom,
     }),
     run: ({ query, limit, skip }) => {
+      const count = wordsOf(query).length;
+      if (count > maxQueryWords) {
+        return Effect.fail(
+          new ToolError({
+            message: `This query has ${count} words, and search_history takes at most ${maxQueryWords}. Search for fewer words.`,
+          }),
+        );
+      }
       const page = limitOf(limit, maxPassages);
       const from = skipOf(skip);
       return store.searchHistory({ agentName, query, limit: page, skip: from }).pipe(

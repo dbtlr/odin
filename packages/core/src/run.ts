@@ -60,5 +60,7 @@ export function startRun({
     // One model turn: chat() never calls the model again on a tool result it
     // produced itself, such as its error for a tool it was not offered.
     agentLoopStrategy: maxIterations(1),
+    // TanStack's own logger prints the provider's error text.
+    debug: false,
   });
 }

@@ -156,7 +156,7 @@ function writeBrief(
           : [],
       ),
     );
-    return { error, reduced, messages: [replacement, ...retained] };
+    return { id, error, reduced, messages: [replacement, ...retained] };
   });
 }
 
@@ -242,7 +242,8 @@ export function prepareReply(check: Check) {
         total,
       });
       if (pass.error !== null) {
-        console.error(`Compaction failed for Run ${runId}: ${pass.error}`);
+        // The error can be the provider's own text, which stays out of the server log.
+        console.error(`Compaction failed for Run ${runId}. Model call ${pass.id} records why.`);
         return failed(pass.error);
       }
       if (next === wanted || pass.reduced < model.window * triggerShare) {

@@ -12,6 +12,7 @@ import {
   shownText,
 } from '../src/history-tools/index.ts';
 import type { Command } from '../src/thread-store/decider.ts';
+import { matchExpression } from '../src/thread-store/history-search.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { defaultPolicy } from '../src/policy.ts';
 import { compactThread } from './fixtures/compaction.ts';
@@ -155,6 +156,25 @@ test('search takes plain words: a query made of syntax characters searches for i
   );
 
   expect(results.map(({ passages }) => passages.length)).toEqual([2, 0, 2, 2, 2, 2, 0, 0]);
+});
+
+test('search takes 200 words, and refuses more with a reason that names the limit', async () => {
+  const [most, tooMany] = await withHistory(ferry, (tools) =>
+    Effect.all([
+      call(tools, 'search_history', { query: `${words(199, 'boat')} ferry` }, Passages),
+      Effect.exit(call(tools, 'search_history', { query: words(201, 'ferry') }, Passages)),
+    ]),
+  );
+
+  expect(most.passages).toHaveLength(2);
+  expect(failure(tooMany)).toContain(
+    'This query has 201 words, and search_history takes at most 200. Search for fewer words.',
+  );
+});
+
+test('search sends each word once, however often and in whatever case a query repeats it', () => {
+  // The time a search takes follows its terms, so a repeated word would hold up the server.
+  expect(matchExpression(`Ferry ${words(198, 'the')} ferry`)).toBe('"ferry" OR "the"');
 });
 
 test('search caps the passages it returns and pages the rest', async () => {

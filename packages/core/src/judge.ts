@@ -175,6 +175,8 @@ export function judgeChat({
     stream: true,
     agentLoopStrategy: maxIterations(1),
     wrapFetch,
+    // TanStack's own logger prints the provider's error text.
+    debug: false,
   });
 }
 

@@ -1,6 +1,8 @@
 // What the history tools return is text the model reads, so it stays small
 // and says where it came from.
 
+/** The most words a search takes. The time a search takes grows much faster than its words, and the whole server waits for it. */
+export const maxQueryWords = 200;
 /** The most passages a search returns in one page. */
 export const maxPassages = 10;
 /** The most characters of one passage a search shows. */

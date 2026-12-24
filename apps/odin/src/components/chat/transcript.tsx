@@ -112,7 +112,7 @@ function Details({
           <p>{entry.reason}</p>
         )}
         {entry.compactions && (
-          <ol>
+          <ol role="list">
             {entry.compactions.map(({ at, summary }, index) => (
               <CompactionEntry key={`brief-${index}`} at={at} summary={summary} />
             ))}

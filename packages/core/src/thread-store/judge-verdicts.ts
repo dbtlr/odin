@@ -6,13 +6,29 @@ import { JudgeFailure, JudgeVerdict, Principal, ToolClass } from './events.ts';
 // The Judge's latest verdicts, which the Policy page lists (docs/thread-store.md,
 // "Editing the Policy"), read from the tool calls' projection.
 
-/** The Principal as a Policy rule names it: the owner, or one Schedule. */
-export type RulePrincipal = 'owner' | { readonly schedule: string };
+/** The Principal as a Policy rule names it: the owner, one Schedule, or one Caller. */
+export type RulePrincipal = 'owner' | { readonly schedule: string } | { readonly caller: string };
+
+/** `principal` as a Policy rule names it. */
+function rulePrincipalOf(principal: Principal): RulePrincipal {
+  switch (principal.kind) {
+    case 'owner':
+      return 'owner';
+    case 'schedule':
+      return { schedule: principal.scheduleId };
+    case 'caller':
+      return { caller: principal.name };
+    default: {
+      const _exhaustive: never = principal;
+      return _exhaustive;
+    }
+  }
+}
 
 /**
  * One Judge verdict: when it was recorded, the call it judged, why Odin
  * could not read the Judge when it could not, the Principal, and where the
- * call was made: the owner's Thread, or a Schedule's private execution
+ * call was made: a Thread, or a Schedule's private execution
  * history.
  */
 export type JudgeVerdictEntry = {
@@ -40,8 +56,7 @@ const VerdictRow = Schema.Struct({
 
 function entryOf(row: typeof VerdictRow.Type): JudgeVerdictEntry {
   const { principal, threadId, scheduleId, ...verdict } = row;
-  const named: RulePrincipal =
-    principal.kind === 'owner' ? 'owner' : { schedule: principal.scheduleId };
+  const named = rulePrincipalOf(principal);
   // A Schedule's execution is a Thread of its own, named by the execution's id.
   return scheduleId === null
     ? { ...verdict, principal: named, threadId }

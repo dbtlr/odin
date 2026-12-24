@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ConfigError,
+  RequestsUnavailable,
   StoreError,
   ThreadStore,
   answerApproval,
@@ -15,6 +16,7 @@ import {
   makeRunStop,
   recordRun,
   recoverRuns,
+  requestGuidance,
   setUpPolicy,
   startRun,
   storeFilePath,
@@ -26,6 +28,7 @@ import {
 import type {
   AgentConfig,
   Approval,
+  Command,
   ConnectionPool,
   ContinuedRun,
   DrivenExecutions,
@@ -34,6 +37,7 @@ import type {
   MemoryProvider,
   OdinConfig,
   OdinTool,
+  RequestDesk,
   RunInForce,
   RunStop,
 } from '@odin/core';
@@ -45,6 +49,7 @@ import {
   toServerSentEventsResponse,
 } from '@tanstack/ai';
 import {
+  Cause,
   Context,
   Data,
   Effect,
@@ -275,6 +280,7 @@ function openAndRecover(config: OdinConfig, file: string) {
         agentName: saved.id,
         memory,
         connections: connectionsFor(config),
+        requests: requestDesk(config, storeContext),
       });
       const continued = yield* recoverRuns({
         agent,
@@ -414,18 +420,185 @@ function startContinuation({
       storeContext,
       connections,
     }).pipe(Effect.onError(() => forgetLiveRun(retry.id, stop)));
-    // Reading the response is what pulls the Run, as a client would. Its first
-    // chunk is in the live output once the first read returns.
-    const reader = response.body?.getReader();
-    if (reader !== undefined) {
-      yield* Effect.promise(() => reader.read());
-      void drain(reader);
-    }
+    yield* pullRun(response);
   }).pipe(
     Effect.provideContext(storeContext),
     Effect.catch((error) =>
       Effect.sync(() => console.error(`Could not continue the Run ${retry.id}:`, error)),
     ),
+  );
+}
+
+/**
+ * Runs a Run that has no client: reading its response is what pulls it, as a
+ * client would. Its first chunk is in the live output once this returns.
+ */
+function pullRun(response: Response): Effect.Effect<void> {
+  return Effect.promise(async () => {
+    const reader = response.body?.getReader();
+    if (reader !== undefined) {
+      await reader.read();
+      void drain(reader);
+    }
+  });
+}
+
+/**
+ * Records a Request with the command `commandOf` makes, or one run again, and
+ * starts its Run with no client attached (docs/thread-store.md, "Requests").
+ * Nothing is recorded when the Agent cannot run. What it returns starts the
+ * Run and ends once its live output has begun. A Run that cannot start is
+ * recorded as failed, because nobody is there to see it stay running.
+ */
+function recordRequest(
+  config: OdinConfig,
+  storeContext: Context.Context<ThreadStore>,
+  commandOf: (request: {
+    readonly agentName: string;
+    readonly runId: string;
+    readonly inForce: RunInForce;
+  }) => Extract<Command, { _tag: 'SendRequest' | 'RunRequestAgain' }>,
+  runId: string,
+) {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    const saved = yield* readSettings(store);
+    const { provider } = saved.model;
+    const agent = runtimeAgent(config, saved);
+    if (!agent) {
+      return yield* new ConfigError({ message: missingProvider(provider) });
+    }
+    const adapter = yield* textAdapterFor({ model: agent.model, env: process.env });
+    const stop = yield* makeRunStop;
+    yield* store.execute({ _tag: 'ConfigureAgent', agent });
+    // Before the Run is recorded, for the reasons a chat message's is.
+    ownRuns.add(runId);
+    if (!liveRuns.has(runId)) {
+      liveRuns.set(runId, stop);
+    }
+    const recorded = yield* store
+      .execute(commandOf({ agentName: agent.name, runId, inForce: inForceOf(saved) }))
+      .pipe(Effect.onError(() => forgetLiveRun(runId, stop)));
+    const threadId = recorded.flatMap(({ event }) =>
+      event._tag === 'RunStarted' ? [event.threadId] : [],
+    )[0];
+    if (threadId === undefined) {
+      return yield* new StoreError({ message: `The Request's Run ${runId} was not recorded.` });
+    }
+    return streamRun({
+      agent,
+      adapter,
+      config,
+      judge: judgeOf(config, agent, provider),
+      provider,
+      threadId,
+      runId,
+      stop,
+      storeContext,
+      connections: connectionsFor(config),
+    }).pipe(
+      Effect.flatMap(pullRun),
+      Effect.catchCause((cause) =>
+        Effect.gen(function* () {
+          console.error(`Could not start the Run ${runId} of a Request:`, Cause.pretty(cause));
+          yield* forgetLiveRun(runId, stop);
+          yield* store.execute({
+            _tag: 'FailRun',
+            runId,
+            reason: 'Odin could not start this reply. The Odin server’s log says why.',
+          });
+        }),
+      ),
+      Effect.catch((error) =>
+        Effect.sync(() => console.error(`Could not record that ${runId} failed:`, error.message)),
+      ),
+    );
+  }).pipe(Effect.provideContext(storeContext));
+}
+
+/** Records and starts the Requests that Callers send. */
+function requestDesk(config: OdinConfig, storeContext: Context.Context<ThreadStore>): RequestDesk {
+  return {
+    send: ({ keyHash, text, continues }) =>
+      Effect.gen(function* () {
+        const requestId = randomUUID();
+        const start = yield* recordRequest(
+          config,
+          storeContext,
+          (request) => ({
+            _tag: 'SendRequest',
+            requestId,
+            keyHash,
+            threadId: randomUUID(),
+            inputId: randomUUID(),
+            text,
+            ...(continues !== undefined && { continues }),
+            ...request,
+          }),
+          randomUUID(),
+        );
+        // The Caller has its id now, and the Run goes on without it.
+        void Effect.runPromise(start);
+        return requestId;
+      }).pipe(
+        Effect.catchTag('ConfigError', ({ message }) =>
+          Effect.fail(new RequestsUnavailable({ message })),
+        ),
+        // A Caller that disconnects cannot leave a recorded Run that never starts.
+        Effect.uninterruptible,
+      ),
+  };
+}
+
+const AgainRequest = Schema.Struct({
+  threadId: Schema.String,
+  inputId: Schema.String,
+  runId: Schema.String,
+});
+const decodeAgainRequest = Schema.decodeUnknownEffect(Schema.fromJsonString(AgainRequest));
+
+/**
+ * Answers the owner's Run again on a Request (docs/thread-store.md, "Request
+ * commands"): sends it once more under its Caller, and answers once the new
+ * Run's first chunk is in its live output.
+ */
+export function respondToRunAgain(request: Request): Effect.Effect<Response> {
+  return Effect.gen(function* () {
+    const malformed = new BadChatRequest({
+      message: 'Run again is JSON that names the threadId, the inputId and a new runId, as text.',
+    });
+    const body = yield* Effect.tryPromise({ try: () => request.text(), catch: () => malformed });
+    const { threadId, inputId, runId } = yield* decodeAgainRequest(body).pipe(
+      Effect.mapError(() => malformed),
+    );
+    yield* checkRunId(runId);
+    const config = yield* loadConfig;
+    const storeContext = yield* threadStoreFor(config);
+    const start = yield* recordRequest(
+      config,
+      storeContext,
+      ({ inForce }) => ({
+        _tag: 'RunRequestAgain',
+        threadId,
+        inputId,
+        newInputId: randomUUID(),
+        runId,
+        inForce,
+      }),
+      runId,
+    );
+    yield* start;
+    return Response.json({ activeRun: { runId, run: runId } });
+  }).pipe(
+    Effect.uninterruptible,
+    Effect.catchTags({
+      BadChatRequest: (error) =>
+        Effect.succeed(Response.json({ error: error.message }, { status: 400 })),
+      CommandRejected: (error) =>
+        Effect.succeed(Response.json({ error: error.message }, { status: 409 })),
+      ConfigError: (error) => serverError(error.message),
+      StoreError: (error) => serverError(error.message),
+    }),
   );
 }
 
@@ -504,9 +677,16 @@ function streamRun({
       ),
     );
     const recalled = memory ? yield* memory.recall : '';
-    const replyAgent = recalled
-      ? { ...agent, instructions: agent.instructions + '\n\n' + recalled }
-      : agent;
+    const principal = yield* Context.get(storeContext, ThreadStore).runPrincipal(runId);
+    const ofRequest = Option.exists(principal, ({ kind }) => kind === 'caller');
+    const replyAgent = {
+      ...agent,
+      instructions: [
+        agent.instructions,
+        ...(ofRequest ? [requestGuidance] : []),
+        ...(recalled ? [recalled] : []),
+      ].join('\n\n'),
+    };
     const run = recordRun({
       runId,
       threadId,

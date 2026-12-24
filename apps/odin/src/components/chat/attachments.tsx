@@ -36,11 +36,14 @@ export function FileGlyph() {
   );
 }
 
-// The visible cut keeps the extension; the whole name stays in the text for
-// screen readers and copying.
-export function MiddleCut({ name }: { readonly name: string }) {
+// The visible cut keeps the extension, or the last `tail` characters when one
+// is given; the whole name stays in the text for screen readers and copying.
+export function MiddleCut({ name, tail }: { readonly name: string; readonly tail?: number }) {
   const dot = name.lastIndexOf('.');
-  const split = dot > 0 && name.length - dot <= 8 ? dot : Math.max(name.length - 4, 0);
+  const split =
+    tail === undefined && dot > 0 && name.length - dot <= 8
+      ? dot
+      : Math.max(name.length - (tail ?? 4), 0);
   return (
     <span className="middle-cut">
       <span>{name.slice(0, split)}</span>

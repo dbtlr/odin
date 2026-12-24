@@ -49,6 +49,9 @@ export {
   type GatheredTools,
 } from './connections/pool.ts';
 export { mcpHandler, servableTools, servedTools } from './mcp-server.ts';
+export { requestGuidance } from './requests/guidance.ts';
+export { sendRequestName } from './requests/names.ts';
+export { RequestsUnavailable, type RequestDesk } from './requests/tools.ts';
 // Callers: pairing, and what the store holds of each.
 export {
   makePairing,

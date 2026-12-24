@@ -2,12 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
 import type { CallToolResult, StandardSchemaWithJSON } from '@modelcontextprotocol/server';
 import { convertSchemaToJsonSchema } from '@tanstack/ai';
+import type { SchemaInput } from '@tanstack/ai';
 import { Cause, Clock, Effect, Option, Result, Schema } from 'effect';
 import type { OdinConfig } from './agent-config.ts';
 import type { CallerRecord } from './callers/decide.ts';
 import { hashOf } from './callers/pairing.ts';
 import { decidePolicy } from './policy.ts';
 import type { PolicyDecision, PolicyRuleRef } from './policy.ts';
+import { sendRequestName } from './requests/names.ts';
+import { requestTools } from './requests/tools.ts';
+import type { RequestDesk, RequestTool } from './requests/tools.ts';
 import { StoreError } from './thread-store/store.ts';
 import type { ThreadStore } from './thread-store/store.ts';
 import type { CommandRejected } from './thread-store/decider.ts';
@@ -46,6 +50,8 @@ const canServe = (tool: OdinTool) =>
 /** The tools Callers can be granted, and what to warn of in the section that names them. */
 export interface ServedTools {
   readonly tools: ReadonlyArray<OdinTool>;
+  /** Whether Callers can be granted Requests, which the section names as `send_request`. */
+  readonly requests: boolean;
   readonly warnings: ReadonlyArray<string>;
 }
 
@@ -64,12 +70,13 @@ export function servedTools(
   available: ReadonlyArray<OdinTool>,
 ): ServedTools {
   if (config.mcp === undefined) {
-    return { tools: [], warnings: [] };
+    return { tools: [], requests: false, warnings: [] };
   }
   const section = decodeSection(config.mcp);
   if (Result.isFailure(section)) {
     return {
       tools: [],
+      requests: false,
       warnings: [
         `The mcp section cannot be read, so Odin serves no tools to Callers until it is fixed:\n${section.failure.message}`,
       ],
@@ -77,7 +84,9 @@ export function servedTools(
   }
   const tools: Array<OdinTool> = [];
   const warnings: Array<string> = [];
-  for (const name of new Set(section.success.tools)) {
+  const names = new Set(section.success.tools);
+  const requests = names.delete(sendRequestName);
+  for (const name of names) {
     const tool = available.find((each) => each.name === name && canServe(each));
     if (tool === undefined) {
       warnings.push(
@@ -87,7 +96,7 @@ export function servedTools(
       tools.push(tool);
     }
   }
-  return { tools, warnings };
+  return { tools, requests, warnings };
 }
 
 const textResult = (text: string): CallToolResult => ({ content: [{ type: 'text', text }] });
@@ -157,7 +166,7 @@ function runTool({ name, tool, argumentsText }: DirectCall) {
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)
         : Effect.sync(() => {
-            console.error(`Odin could not run ${tool.name} for ${name}:`, cause);
+            console.error(`Odin could not run ${tool.name} for ${name}:`, Cause.pretty(cause));
             return { outcome: 'failed' as const, content: couldNotRun(tool) };
           }),
     ),
@@ -196,7 +205,10 @@ function answerCall(call: DirectCall, store: CallStore) {
       Cause.hasInterruptsOnly(cause)
         ? Effect.failCause(cause)
         : Effect.sync(() => {
-            console.error(`Odin could not answer ${name}’s call to ${tool.name}:`, cause);
+            console.error(
+              `Odin could not answer ${name}’s call to ${tool.name}:`,
+              Cause.pretty(cause),
+            );
             return errorResult(couldNotRun(tool));
           }),
     ),
@@ -210,8 +222,8 @@ const isJsonObject = Schema.is(Schema.JsonObject);
  * model is offered. Whether the arguments fit is left to the tool itself, so a
  * client and the Agent are told the same.
  */
-function clientInput(tool: OdinTool): StandardSchemaWithJSON<Schema.JsonObject> {
-  const converted = convertSchemaToJsonSchema(tool.inputSchema);
+function clientInput(inputSchema: SchemaInput): StandardSchemaWithJSON<Schema.JsonObject> {
+  const converted = convertSchemaToJsonSchema(inputSchema);
   // An input with no fields converts to a schema with no type, and MCP requires an object.
   const listed =
     converted?.type === 'object' ? { ...converted } : { type: 'object', properties: {} };
@@ -230,11 +242,14 @@ function clientInput(tool: OdinTool): StandardSchemaWithJSON<Schema.JsonObject> 
 }
 
 /** What answering a direct call reads and records. */
-type CallStore = Pick<typeof ThreadStore.Service, 'policyTable' | 'execute' | 'callerByKey'>;
+type CallStore = Pick<
+  typeof ThreadStore.Service,
+  'policyTable' | 'execute' | 'callerByKey' | 'request' | 'requests' | 'subscribe'
+>;
 
 // The descriptions are written for the Agent, whose “you” a client would take for itself.
 const instructions =
-  'These tools read what the Agent hosted by this Odin server keeps. In their descriptions, “you” and “your” mean that Agent, not the client that calls them, and “the owner” is the person the Agent works for.';
+  'These tools read what the Agent hosted by this Odin server keeps, and send it Requests. “The owner” is the person the Agent works for. In the descriptions of send_request and read_reply, “you” is the client that calls them. In every other description, “you” and “your” mean that Agent.';
 
 const bearer = /^Bearer +(\S+)$/i;
 
@@ -267,22 +282,60 @@ const noCaller = () =>
   );
 
 /**
+ * Answers one call of a tool for Requests. A refusal tells the Caller why. Any
+ * other failure is logged, and the Caller is told only that Odin could not.
+ */
+function answerRequestCall(
+  tool: RequestTool,
+  caller: { readonly name: string; readonly keyHash: string },
+  argumentsText: string,
+) {
+  return tool.call(caller, argumentsText).pipe(
+    Effect.map(textResult),
+    Effect.catchTags({
+      RequestRefused: ({ message }) => Effect.succeed(errorResult(message)),
+      CommandRejected: ({ message }) => Effect.succeed(errorResult(message)),
+    }),
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.failCause(cause)
+        : Effect.sync(() => {
+            console.error(
+              `Odin could not answer ${caller.name}’s call to ${tool.name}:`,
+              Cause.pretty(cause),
+            );
+            return errorResult(
+              `Odin could not run ${tool.name}. The owner can see why in the Odin server’s log.`,
+            );
+          }),
+    ),
+  );
+}
+
+/**
  * Serves `tools` over Streamable HTTP to paired Callers, each of which lists
- * and calls only those it was granted. Each request is answered on its own,
+ * and calls only those it was granted. With `requests`, a Caller granted
+ * Requests also gets the two tools for them. Each request is answered on its own,
  * so a client keeps no session here.
  */
 export function mcpHandler({
   tools,
+  requests,
   store,
   version,
 }: {
   readonly tools: ReadonlyArray<OdinTool>;
+  readonly requests?: RequestDesk;
   readonly store: CallStore;
   readonly version: string;
 }): (request: Request) => Effect.Effect<Response, StoreError> {
   const registered = tools.map((tool) => ({
     tool,
-    inputSchema: clientInput(tool),
+    inputSchema: clientInput(tool.inputSchema),
+  }));
+  const forRequests = (requests === undefined ? [] : requestTools(requests, store)).map((tool) => ({
+    tool,
+    inputSchema: clientInput(tool.inputSchema),
   }));
   // The library passes authInfo from the request to this factory: the
   // Caller's name, the hash of its key, never the key, and its grants.
@@ -302,6 +355,19 @@ export function mcpHandler({
             { signal: mcpReq.signal },
           ),
       );
+    }
+    if (authInfo?.scopes.includes(sendRequestName)) {
+      const caller = { name: authInfo.clientId, keyHash: authInfo.token };
+      for (const { tool, inputSchema } of forRequests) {
+        server.registerTool(
+          tool.name,
+          { description: tool.description, inputSchema },
+          (args, { mcpReq }) =>
+            Effect.runPromise(answerRequestCall(tool, caller, JSON.stringify(args)), {
+              signal: mcpReq.signal,
+            }),
+        );
+      }
     }
     return server;
   });

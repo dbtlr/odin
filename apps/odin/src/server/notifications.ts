@@ -138,18 +138,25 @@ export function executionLink(
 /** The notice for one Approval: the Agent by name, the Thread's title and the request sentence. */
 export function approvalNotice({
   agentName,
+  caller,
   threadTitle,
   request,
   link,
 }: {
   readonly agentName: string;
+  /** The Caller whose Request led to the call, named first: the title can be its own words. */
+  readonly caller?: string;
   readonly threadTitle: string;
   readonly request: string;
   readonly link: string | undefined;
 }): ApprovalNotice {
   const notice = {
     title: `${agentName} needs your approval`,
-    body: `${approvalArgument(threadTitle)}\n${request}`,
+    body: [
+      ...(caller === undefined ? [] : [`${approvalArgument(caller)} asked for this.`]),
+      approvalArgument(threadTitle),
+      request,
+    ].join('\n'),
   };
   return link === undefined ? notice : { ...notice, link };
 }
@@ -170,7 +177,12 @@ export function notifyApprovals({
 }): Effect.Effect<void, never, Scope.Scope> {
   return Effect.gen(function* () {
     const committed = yield* store.subscribe;
-    const notify = (event: { threadId: string; approvalId: string; request: string }) =>
+    const notify = (event: {
+      threadId: string;
+      runId: string;
+      approvalId: string;
+      request: string;
+    }) =>
       Effect.gen(function* () {
         const thread = Option.getOrUndefined(yield* store.thread(event.threadId));
         const filing =
@@ -188,9 +200,11 @@ export function notifyApprovals({
             ? Option.getOrUndefined(yield* store.execution(event.threadId))
             : undefined;
         const saved = yield* readSettings(store);
+        const principal = Option.getOrUndefined(yield* store.runPrincipal(event.runId));
         yield* channel.send(
           approvalNotice({
             agentName: saved.identity.name,
+            ...(principal?.kind === 'caller' && { caller: principal.name }),
             threadTitle: execution?.scope.definition.name ?? filing?.title ?? '',
             request: event.request,
             link:
@@ -224,6 +238,7 @@ export function notifyApprovals({
           event._tag === 'ApprovalRequested'
             ? notify({
                 threadId: event.threadId,
+                runId: event.runId,
                 approvalId: event.approvalId,
                 request: event.text.request,
               })

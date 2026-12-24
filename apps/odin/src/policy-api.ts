@@ -80,9 +80,16 @@ export const PolicySave = Schema.Struct({
   rules: Schema.Array(Schema.Json),
 });
 
+/** Whose call a Judge read, as a Policy rule names it. */
+const JudgedPrincipal = Schema.Union([
+  Schema.Literal('owner'),
+  Schema.Struct({ schedule: Schema.String }),
+  Schema.Struct({ caller: Schema.String }),
+]);
+
 /**
- * One Judge verdict. A verdict in the owner's chat names its Thread and the
- * Thread's title; one in a Schedule's private execution history names the
+ * One Judge verdict. A verdict in the owner's chat or a Caller's Request names
+ * its Thread and the Thread's title; one in a Schedule's private execution history names the
  * Schedule, its name, the execution and when that execution was due.
  */
 export const Verdict = Schema.Union([
@@ -93,7 +100,7 @@ export const Verdict = Schema.Union([
     verdict: Schema.Literals(['run', 'ask']),
     reason: Schema.String,
     failure: Schema.NullOr(Schema.String),
-    principal: Schema.Union([Schema.Literal('owner'), Schema.Struct({ schedule: Schema.String })]),
+    principal: JudgedPrincipal,
     threadId: Schema.String,
     threadTitle: Schema.String,
   }),
@@ -104,7 +111,7 @@ export const Verdict = Schema.Union([
     verdict: Schema.Literals(['run', 'ask']),
     reason: Schema.String,
     failure: Schema.NullOr(Schema.String),
-    principal: Schema.Union([Schema.Literal('owner'), Schema.Struct({ schedule: Schema.String })]),
+    principal: JudgedPrincipal,
     scheduleId: Schema.String,
     executionId: Schema.String,
     scheduleName: Schema.String,

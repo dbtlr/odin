@@ -214,7 +214,7 @@ test('with no section nothing is served and nothing warns', async () => {
   const served = await withStore(
     Effect.map(ThreadStore, (store) => servedTools({}, serverTools(store))),
   );
-  expect(served).toEqual({ tools: [], warnings: [] });
+  expect(served).toEqual({ tools: [], requests: false, warnings: [] });
 });
 
 test('a client cannot call a tool that is not served', async () => {

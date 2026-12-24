@@ -20,6 +20,8 @@ const paths = {
   resume: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM10.5 8.5l5 3.5-5 3.5z',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7.5V12l3 2',
   lock: 'M6 11h12v10H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3',
+  // A Caller's Request (DESIGN.md, "Inputs from a Schedule, a Caller or a Trigger").
+  incoming: 'M19 5 6 18M6 9.5V18h8.5',
   diamond: 'M12 3.2 20.8 12 12 20.8 3.2 12Z',
 };
 export function TopicIcon({ name }: { readonly name: keyof typeof paths }) {

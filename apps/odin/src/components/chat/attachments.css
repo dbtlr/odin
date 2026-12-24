@@ -2,7 +2,8 @@
 .middle-cut {
   display: flex;
   min-width: 0;
-  white-space: nowrap;
+  /* A space on either side of the cut stays. */
+  white-space: pre;
 }
 .middle-cut > span:first-child {
   overflow: hidden;

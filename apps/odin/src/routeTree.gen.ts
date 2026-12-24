@@ -26,6 +26,7 @@ import { Route as ApiAttachmentsIdRouteImport } from './routes/api/attachments.$
 import { Route as ApiChatApprovalRouteImport } from './routes/api/chat.approval'
 import { Route as ApiChatCancelRouteImport } from './routes/api/chat.cancel'
 import { Route as ApiPolicyVerdictsRouteImport } from './routes/api/policy.verdicts'
+import { Route as ApiRequestsAgainRouteImport } from './routes/api/requests.again'
 import { Route as McpPairKeyRouteImport } from './routes/mcp.pair.key'
 
 const IndexRoute = IndexRouteImport.update({
@@ -113,6 +114,11 @@ const ApiPolicyVerdictsRoute = ApiPolicyVerdictsRouteImport.update({
   path: '/verdicts',
   getParentRoute: () => ApiPolicyRoute,
 } as any)
+const ApiRequestsAgainRoute = ApiRequestsAgainRouteImport.update({
+  id: '/api/requests/again',
+  path: '/api/requests/again',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const McpPairKeyRoute = McpPairKeyRouteImport.update({
   id: '/key',
   path: '/key',
@@ -137,6 +143,7 @@ export interface FileRoutesByFullPath {
   '/api/chat/approval': typeof ApiChatApprovalRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
   '/api/policy/verdicts': typeof ApiPolicyVerdictsRoute
+  '/api/requests/again': typeof ApiRequestsAgainRoute
   '/mcp/pair/key': typeof McpPairKeyRoute
 }
 export interface FileRoutesByTo {
@@ -157,6 +164,7 @@ export interface FileRoutesByTo {
   '/api/chat/approval': typeof ApiChatApprovalRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
   '/api/policy/verdicts': typeof ApiPolicyVerdictsRoute
+  '/api/requests/again': typeof ApiRequestsAgainRoute
   '/mcp/pair/key': typeof McpPairKeyRoute
 }
 export interface FileRoutesById {
@@ -178,6 +186,7 @@ export interface FileRoutesById {
   '/api/chat/approval': typeof ApiChatApprovalRoute
   '/api/chat/cancel': typeof ApiChatCancelRoute
   '/api/policy/verdicts': typeof ApiPolicyVerdictsRoute
+  '/api/requests/again': typeof ApiRequestsAgainRoute
   '/mcp/pair/key': typeof McpPairKeyRoute
 }
 export interface FileRouteTypes {
@@ -200,6 +209,7 @@ export interface FileRouteTypes {
     | '/api/chat/approval'
     | '/api/chat/cancel'
     | '/api/policy/verdicts'
+    | '/api/requests/again'
     | '/mcp/pair/key'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -220,6 +230,7 @@ export interface FileRouteTypes {
     | '/api/chat/approval'
     | '/api/chat/cancel'
     | '/api/policy/verdicts'
+    | '/api/requests/again'
     | '/mcp/pair/key'
   id:
     | '__root__'
@@ -240,6 +251,7 @@ export interface FileRouteTypes {
     | '/api/chat/approval'
     | '/api/chat/cancel'
     | '/api/policy/verdicts'
+    | '/api/requests/again'
     | '/mcp/pair/key'
   fileRoutesById: FileRoutesById
 }
@@ -257,6 +269,7 @@ export interface RootRouteChildren {
   ApiAgentModelsRoute: typeof ApiAgentModelsRoute
   ApiAgentSettingsRoute: typeof ApiAgentSettingsRoute
   ApiAttachmentsIdRoute: typeof ApiAttachmentsIdRoute
+  ApiRequestsAgainRoute: typeof ApiRequestsAgainRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -380,6 +393,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPolicyVerdictsRouteImport
       parentRoute: typeof ApiPolicyRoute
     }
+    '/api/requests/again': {
+      id: '/api/requests/again'
+      path: '/api/requests/again'
+      fullPath: '/api/requests/again'
+      preLoaderRoute: typeof ApiRequestsAgainRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/mcp/pair/key': {
       id: '/mcp/pair/key'
       path: '/key'
@@ -450,6 +470,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAgentModelsRoute: ApiAgentModelsRoute,
   ApiAgentSettingsRoute: ApiAgentSettingsRoute,
   ApiAttachmentsIdRoute: ApiAttachmentsIdRoute,
+  ApiRequestsAgainRoute: ApiRequestsAgainRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

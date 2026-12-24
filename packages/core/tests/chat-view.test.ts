@@ -78,6 +78,38 @@ test('a Run that continued after a restart is timed from when it continued', () 
   });
 });
 
+test('a Request says when it was asked, not when a restart continued it', () => {
+  const asked = '2026-12-12T11:00:00.000Z';
+  const continued = '2026-12-12T11:30:00.000Z';
+  const view = chatViewOf(
+    [
+      at(1, asked, { _tag: 'ThreadOpened', threadId: 't1', agentName: 'Odin' }),
+      at(2, asked, {
+        _tag: 'InputReceived',
+        threadId: 't1',
+        inputId: 'i1',
+        principal: { kind: 'caller', name: 'norn on asgard' },
+        input: { kind: 'request', requestId: 'q1', text: 'What is a norn?', attachments: [] },
+      }),
+      at(3, asked, { _tag: 'RunStarted', threadId: 't1', runId: 'r1', inputId: 'i1', inForce }),
+      at(4, continued, {
+        _tag: 'RunContinued',
+        threadId: 't1',
+        runId: 'r1',
+        step: 0,
+        liveOutputId: 'o2',
+        inForce,
+        cause: 'restart',
+      }),
+    ],
+    't1',
+    [],
+    new Map(),
+    new Map(),
+  );
+  expect(view.transcript[0]).toMatchObject({ askedAt: asked, startedAt: continued });
+});
+
 test('a call the Policy refused is listed as not run, and its decision is not a reply or an end', () => {
   const view = chatViewOf(
     [

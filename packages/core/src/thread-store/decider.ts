@@ -2,6 +2,8 @@ import { Data, Result } from 'effect';
 import type { AttachmentRef } from '../attachments.ts';
 import { decideCaller } from '../callers/decide.ts';
 import type { CallerCommand, CallerState } from '../callers/decide.ts';
+import { decideRequest, emptyRequestState } from '../requests/decide.ts';
+import type { RequestCommand, RequestState } from '../requests/decide.ts';
 import { decideSchedule } from '../schedules/decide.ts';
 import type { ScheduleCommand, ScheduleState } from '../schedules/decide.ts';
 import { sameApproval } from '../schedules/model.ts';
@@ -24,6 +26,7 @@ import type {
   PolicyRuleRef,
   PolicyTable,
   Principal,
+  RenamePrincipal,
   RenameSource,
   RequestedToolCall,
   RunInForce,
@@ -196,6 +199,13 @@ export interface DecisionState {
   readonly scheduling: ScheduleState;
   /** The records a command about a Caller names. Empty for every other command. */
   readonly calling: CallerState;
+  /** The records a command about a Request names. Empty for every other command. */
+  readonly requesting: RequestState;
+  /**
+   * For a command that can complete a Run, whether the Run is a Request's, and
+   * whether the owner has written in its Thread.
+   */
+  readonly settling: { readonly ofRequest: boolean; readonly ownerWrote: boolean };
 }
 
 export const emptyDecisionState: DecisionState = {
@@ -222,6 +232,8 @@ export const emptyDecisionState: DecisionState = {
     executionRunInProgress: false,
   },
   calling: { caller: null, call: null, policyTable: null },
+  requesting: emptyRequestState,
+  settling: { ofRequest: false, ownerWrote: false },
 };
 
 export type Command =
@@ -264,8 +276,8 @@ export type Command =
       readonly _tag: 'RenameThread';
       readonly agentId: string;
       readonly threadId: string;
-      /** The owner: the owner's own rename, or the Agent's in the owner's chat. */
-      readonly principal: OwnerPrincipal;
+      /** The owner for the owner's own rename, or the Principal of the Run for the Agent's. */
+      readonly principal: RenamePrincipal;
       readonly title: string;
       /** The owner's own rename, or the Agent's `rename_thread`. */
       readonly source: RenameSource;
@@ -296,7 +308,8 @@ export type Command =
       readonly _tag: 'ReceiveInput';
       readonly threadId: string;
       readonly inputId: string;
-      readonly principal: Principal;
+      /** A Caller's Input comes with Send Request. */
+      readonly principal: Exclude<Principal, { readonly kind: 'caller' }>;
       /** The owner's chat message, or a Schedule's firing in its private history. */
       readonly input: { readonly kind: 'chat' | 'firing'; readonly text: string };
       /** In the order the owner added them. None when omitted. */
@@ -434,7 +447,8 @@ export type Command =
       readonly inForce: RunInForce;
     }
   | ScheduleCommand
-  | CallerCommand;
+  | CallerCommand
+  | RequestCommand;
 
 /** Why Recover Run fails a Run that restarts cut off twice at the same step (docs/thread-store.md, Recovery at boot). */
 export const cutOffTwiceReason =
@@ -544,7 +558,11 @@ export type RejectionRule =
   | 'DirectCallExists'
   | 'DirectCallNotFound'
   | 'DirectCallNotAllowed'
-  | 'DirectCallEnded';
+  | 'DirectCallEnded'
+  | 'InvalidRequest'
+  | 'TooManyRequests'
+  | 'RequestNotFound'
+  | 'RequestNotAgain';
 
 /** A command the store refused. `message` says which rule it broke. */
 export class CommandRejected extends Data.TaggedError('CommandRejected')<{
@@ -607,6 +625,12 @@ export function decide(state: DecisionState, command: Command): Decision {
     case 'EndDirectCall':
       return Result.mapError(
         decideCaller(state.calling, command),
+        (rejection) => new CommandRejected(rejection),
+      );
+    case 'SendRequest':
+    case 'RunRequestAgain':
+      return Result.mapError(
+        decideRequest(state.requesting, command),
         (rejection) => new CommandRejected(rejection),
       );
     case 'RemoveTopic': {
@@ -1373,11 +1397,19 @@ function coversWholeRuns(
   return !messages.slice(cut).some(({ runId }) => runId !== null && covered.has(runId));
 }
 
+/**
+ * Completes a Run, and settles its Thread when nothing keeps it on the list:
+ * for a Request's Run, unless the owner wrote in the Thread, and for any other
+ * when the owner answered one of its Approvals. A pinned Thread stays.
+ */
 function completeRun(run: RunRecord, state: DecisionState) {
   const { threadId, id: runId } = run;
   const completed = { _tag: 'RunCompleted', threadId, runId } as const;
-  const answered = state.toolCalls.some((call) => call.approval?.state.kind === 'answered');
-  return answered && !state.filing.pinned
+  const { ofRequest, ownerWrote } = state.settling;
+  const settles = ofRequest
+    ? !ownerWrote
+    : state.toolCalls.some((call) => call.approval?.state.kind === 'answered');
+  return settles && !state.filing.pinned
     ? accept(completed, { _tag: 'ThreadSettled', threadId, runId })
     : accept(completed);
 }

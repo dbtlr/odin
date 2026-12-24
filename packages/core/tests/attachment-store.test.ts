@@ -101,6 +101,7 @@ test('an Input with new attachments stores their bytes and names them in its mes
       attachments: refs,
       toolCalls: [],
       toolCallId: null,
+      caller: null,
       report: null,
     },
   ]);
@@ -136,6 +137,7 @@ test('an Input reuses content the store holds, from any Thread, by its id', asyn
     attachments: [{ ...newImage.ref, name: 'renamed.png' }],
     toolCalls: [],
     toolCallId: null,
+    caller: null,
     report: null,
   });
 });
@@ -242,6 +244,7 @@ test('an Input with no attachments has a message with none', async () => {
       attachments: [],
       toolCalls: [],
       toolCallId: null,
+      caller: null,
       report: null,
     },
   ]);

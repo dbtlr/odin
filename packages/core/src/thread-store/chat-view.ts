@@ -18,7 +18,11 @@ export interface ExchangeAttachment extends AttachmentRef {
 
 export interface Exchange {
   readonly inputId: string;
-  /** The owner's message, empty when it has only attachments. */
+  /** The Caller that sent it, for a Request. Absent for the owner's message. */
+  readonly caller?: string;
+  /** When a Caller's Request arrived. A restart moves `startedAt` and leaves this. */
+  readonly askedAt?: string;
+  /** The Input's text, empty when it has only attachments. */
   readonly text: string;
   readonly attachments: ReadonlyArray<ExchangeAttachment>;
   readonly runId: string;
@@ -273,7 +277,7 @@ export function chatViewOf(
   waitingCalls: ReadonlyArray<WaitingCall> = [],
 ): ChatView {
   const titles = new Map<string, ReturnType<typeof titleOf>>();
-  const inputs = new Map<string, Pick<Exchange, 'text' | 'attachments'>>();
+  const inputs = new Map<string, Pick<Exchange, 'text' | 'attachments' | 'caller' | 'askedAt'>>();
   const exchanges = new Map<string, Exchange>();
   const byRun = new Map<string, string>();
   const compactions = new Map<string, Array<CompactionLine>>();
@@ -367,6 +371,10 @@ export function chatViewOf(
         titles.set(threadId, titleOf(event.input));
       }
       inputs.set(event.inputId, {
+        ...(event.principal.kind === 'caller' && {
+          caller: event.principal.name,
+          askedAt: recordedAt,
+        }),
         text: event.input.text,
         attachments: event.input.attachments.map((ref) => ({ ...ref, url: attachmentUrl(ref.id) })),
       });

@@ -275,6 +275,30 @@ const storedSamples: ReadonlyArray<{
       '{"_tag":"InputReceived","threadId":"x1","inputId":"x1-firing","principal":{"kind":"schedule","scheduleId":"disk-check"},"input":{"kind":"firing","text":"Check the disks.","attachments":[]}}',
   },
   {
+    type: 'InputReceived',
+    version: 4,
+    payload:
+      '{"_tag":"InputReceived","threadId":"t2","inputId":"i7","principal":{"kind":"caller","name":"norn on asgard"},"input":{"kind":"request","requestId":"q1","text":"Which tasks are blocked?","attachments":[]}}',
+  },
+  {
+    type: 'ThreadRenamed',
+    version: 3,
+    payload:
+      '{"_tag":"ThreadRenamed","threadId":"t2","principal":{"kind":"caller","name":"norn on asgard"},"title":"Blocked tasks","source":"agent"}',
+  },
+  {
+    type: 'ToolCallDecided',
+    version: 5,
+    payload:
+      '{"_tag":"ToolCallDecided","threadId":"t2","runId":"r7","toolCallId":"call-7","toolClass":"read","principal":{"kind":"caller","name":"norn on asgard"},"outcome":"allow","rule":{"source":"default","row":"any-read"},"tableId":"p1","raisedForUnreadableRule":false,"ownerChoice":null,"advanceApproval":null}',
+  },
+  {
+    type: 'ToolCallStarted',
+    version: 3,
+    payload:
+      '{"_tag":"ToolCallStarted","threadId":"t2","runId":"r7","step":2,"toolCallId":"call-7","name":"list_threads","toolClass":"read","principal":{"kind":"caller","name":"norn on asgard"},"arguments":"{}"}',
+  },
+  {
     type: 'ScheduleCreated',
     version: 1,
     payload:
@@ -467,7 +491,7 @@ test.each(storedSamples)('decodes stored $type version $version', ({ decoded, ..
   expect(event).toEqual(decoded ?? JSON.parse(sample.payload));
 });
 
-test('a new Input is written at version 3 with its attachments', () => {
+test('a new Input is written at version 4 with its attachments', () => {
   const event = {
     _tag: 'InputReceived',
     threadId: 't1',
@@ -481,7 +505,7 @@ test('a new Input is written at version 3 with its attachments', () => {
   } as const;
   const stored = encodeEventPayload(event);
 
-  expect(stored.version).toBe(3);
+  expect(stored.version).toBe(4);
   expect(Effect.runSync(decodeStoredEvent({ sequence: 1, ...stored }))).toEqual(event);
 });
 
@@ -513,7 +537,7 @@ test('an Approval requested at version 1 cannot have asked for the owner’s cho
   expect(Exit.isFailure(exit)).toBe(true);
 });
 
-test('a move and a rename are written at version 2 with their source', () => {
+test('a move and a rename are written with their source', () => {
   const moved = { _tag: 'ThreadMoved', threadId: 't1', topicId: null, source: 'agent' } as const;
   const renamed = {
     _tag: 'ThreadRenamed',
@@ -523,9 +547,12 @@ test('a move and a rename are written at version 2 with their source', () => {
     source: 'owner',
   } as const;
 
-  for (const event of [moved, renamed]) {
+  for (const [event, version] of [
+    [moved, 2],
+    [renamed, 3],
+  ] as const) {
     const stored = encodeEventPayload(event);
-    expect(stored.version).toBe(2);
+    expect(stored.version).toBe(version);
     expect(Effect.runSync(decodeStoredEvent({ sequence: 1, ...stored }))).toEqual(event);
   }
 });

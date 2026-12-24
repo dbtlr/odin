@@ -455,4 +455,16 @@ export const threadStoreMigrations = Migrator.fromRecord({
     )`;
     yield* sql`CREATE INDEX IF NOT EXISTS direct_calls_by_caller ON direct_calls (caller, sequence)`;
   }),
+
+  // Requests (docs/thread-store.md, "Requests"). The table starts empty: no
+  // earlier event holds one. `sent_at` is when the Caller sent it, which Run
+  // again leaves alone.
+  '0020_requests': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE IF NOT EXISTS requests (
+      id TEXT PRIMARY KEY, caller TEXT NOT NULL, thread_id TEXT NOT NULL,
+      input_id TEXT NOT NULL, sequence INTEGER NOT NULL, sent_at TEXT NOT NULL
+    )`;
+    yield* sql`CREATE INDEX IF NOT EXISTS requests_by_caller ON requests (caller, sequence)`;
+  }),
 });

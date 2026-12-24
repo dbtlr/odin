@@ -52,6 +52,7 @@ const expectedTurn = {
       attachments: [],
       toolCalls: [],
       toolCallId: null,
+      caller: null,
       report: null,
     },
     {
@@ -61,6 +62,7 @@ const expectedTurn = {
       attachments: [],
       toolCalls: [],
       toolCallId: null,
+      caller: null,
       report: null,
     },
   ],
@@ -128,6 +130,7 @@ test('a rejected command in a batch records none of the batch', async () => {
       attachments: [],
       toolCalls: [],
       toolCallId: null,
+      caller: null,
       report: null,
     },
   ]);
@@ -269,6 +272,7 @@ test("a Thread's messages carry the sequence number of the event that recorded e
       attachments: [],
       toolCalls: [],
       toolCallId: null,
+      caller: null,
       report: null,
     },
     {
@@ -278,6 +282,7 @@ test("a Thread's messages carry the sequence number of the event that recorded e
       attachments: [],
       toolCalls: [],
       toolCallId: null,
+      caller: null,
       report: null,
     },
   ]);

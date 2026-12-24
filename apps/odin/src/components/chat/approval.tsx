@@ -1,4 +1,10 @@
-import type { ApprovalAnswer, ApprovalReason, ExchangeApproval, ThreadSummary } from '@odin/core';
+import type {
+  ApprovalAnswer,
+  ApprovalReason,
+  Exchange,
+  ExchangeApproval,
+  ThreadSummary,
+} from '@odin/core';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@ui-sdk/react/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible';
@@ -131,6 +137,8 @@ interface SlipProps {
   readonly approval: ExchangeApproval;
   /** The Agent's name, for the detail line. */
   readonly name: string;
+  /** Who was behind the Run, which the detail names when it was a Caller. */
+  readonly asked?: AskedFor;
   readonly onAnswer: (answer: ApprovalAnswer) => Promise<void>;
   /**
    * Wraps the heading line, so a popover or a sheet can make it its title.
@@ -144,7 +152,7 @@ interface SlipProps {
  * named for each action. Every piece of its text came from a tool or a model,
  * so all of it is set as plain text.
  */
-export function ApprovalSlip({ approval, name, onAnswer, heading }: SlipProps) {
+export function ApprovalSlip({ approval, name, asked: by, onAnswer, heading }: SlipProps) {
   const id = useId();
   const [pending, setPending] = useState(false);
   const [refusal, setRefusal] = useState<string>();
@@ -174,7 +182,7 @@ export function ApprovalSlip({ approval, name, onAnswer, heading }: SlipProps) {
         {question(approval).request}
       </p>
       <p className="slip-detail" id={`${id}-detail`}>
-        {question(approval).detail ?? whyItAsked(approval.why, name)}
+        <Detail approval={approval} name={name} asked={by} />
       </p>
       {approval.proposal && <ProposalFacts proposal={approval.proposal} name={name} />}
       {approval.arguments !== undefined && <CompleteArguments argumentsText={approval.arguments} />}
@@ -220,8 +228,33 @@ export function ApprovalSlip({ approval, name, onAnswer, heading }: SlipProps) {
   );
 }
 
-/** Who was behind the Run that asked: the owner in chat, or one Schedule's execution. */
-export type AskedFor = 'owner' | { readonly schedule: string };
+/** Who was behind the Run that asked: the owner in chat, one Schedule's execution, or a Caller. */
+export type AskedFor = 'owner' | { readonly schedule: string } | { readonly caller: string };
+
+/**
+ * The detail under what an Approval asks: for a Caller's Request who asked,
+ * first, then why the call waits.
+ */
+function Detail({
+  approval,
+  name,
+  asked,
+}: {
+  readonly approval: ExchangeApproval;
+  readonly name: string;
+  readonly asked?: AskedFor;
+}) {
+  return (
+    <>
+      {typeof asked === 'object' && 'caller' in asked && (
+        <>
+          <bdi>{asked.caller}</bdi> asked for this.{' '}
+        </>
+      )}
+      {question(approval).detail ?? whyItAsked(approval.why, name)}
+    </>
+  );
+}
 
 const Forward = () => (
   <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" className="forward">
@@ -235,6 +268,10 @@ const Forward = () => (
     />
   </svg>
 );
+
+/** Who was behind a Thread's exchange: the Caller of a Request, or the owner. */
+export const askedFor = (entry: Pick<Exchange, 'caller'> | undefined): AskedFor =>
+  entry?.caller === undefined ? 'owner' : { caller: entry.caller };
 
 /**
  * Opens the Policy page with a new rule for the tool this Approval asked
@@ -259,7 +296,8 @@ function MakeRuleLink({
         thread: previous.thread,
         settings: 'policy',
         draftTool: approval.toolName,
-        draftSchedule: asked === 'owner' ? undefined : asked.schedule,
+        draftSchedule: asked !== 'owner' && 'schedule' in asked ? asked.schedule : undefined,
+        draftCaller: asked !== 'owner' && 'caller' in asked ? asked.caller : undefined,
       })}
     >
       Make a rule for this tool
@@ -292,7 +330,9 @@ export function ApprovalFold({
       </CollapsibleTrigger>
       <CollapsiblePanel className="details">
         <p className="slip-request">{question(approval).request}</p>
-        <p className="fold-detail">{question(approval).detail ?? whyItAsked(approval.why, name)}</p>
+        <p className="fold-detail">
+          <Detail approval={approval} name={name} asked={asked} />
+        </p>
         {approval.arguments !== undefined && (
           <CompleteArguments argumentsText={approval.arguments} />
         )}
@@ -338,6 +378,7 @@ export function ApprovalEntry({
     <ApprovalSlip
       approval={approval}
       name={name}
+      asked={asked}
       onAnswer={async (given) => {
         await answer?.(approval.id, given);
         answered.current = true;
@@ -386,6 +427,7 @@ export function AnswerAction({
       <ApprovalSlip
         approval={showing}
         name={name}
+        asked={askedFor(row.latest)}
         heading={title}
         onAnswer={async (given) => {
           await answer(row, showing.id, given);

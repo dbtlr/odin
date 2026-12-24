@@ -262,10 +262,10 @@ function renameThread({
             message: 'This Run has no Principal, so it cannot rename its Thread.',
           });
         }
-        // Filing belongs to the owner's chat; a Schedule never files Threads.
-        if (principal.value.kind !== 'owner') {
+        // Filing belongs to a Thread's own Run; a Schedule never files Threads.
+        if (principal.value.kind === 'schedule') {
           return yield* new ToolError({
-            message: 'Only a Run in the owner’s chat can rename its Thread.',
+            message: 'Only a Run in a Thread can rename it.',
           });
         }
         const events = yield* store.execute({

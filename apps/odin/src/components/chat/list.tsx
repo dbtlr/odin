@@ -159,6 +159,10 @@ export function ThreadList({
                 const action = !settled && needsOwner(latest);
                 // A report is posted by a Schedule: its row says so, before the time.
                 const reported = row.report !== undefined || latest === undefined;
+                // The Caller whose Request is the latest Input. A row that needs the
+                // owner names it, so they see who asked before they act.
+                const caller = reported || settled ? undefined : latest.caller;
+                const source = action ? caller : undefined;
                 const error = settled ? undefined : errors.get(threadId);
                 return (
                   <div
@@ -183,6 +187,11 @@ export function ThreadList({
                             <TopicIcon name="calendar" />
                           </span>
                         )}
+                        {caller !== undefined && source === undefined && (
+                          <span className="row-kind" role="img" aria-label="from a Caller">
+                            <TopicIcon name="incoming" />
+                          </span>
+                        )}
                         {row.pinned && !settled && title !== 'Pinned' && (
                           <span className="active-pin" aria-label="Pinned">
                             <TopicIcon name="pin" />
@@ -194,6 +203,16 @@ export function ThreadList({
                           <time dateTime={row.activityAt}>{activity(row.activityAt)}</time>
                         )}
                       </span>
+                      {source !== undefined && (
+                        <span className="row-source">
+                          <span className="row-kind" role="img" aria-label="from a Caller">
+                            <TopicIcon name="incoming" />
+                          </span>
+                          <bdi>
+                            <MiddleCut name={source} tail={10} />
+                          </bdi>
+                        </span>
+                      )}
                       {(!error || !action) && (
                         <span className="row-status" data-action={action}>
                           <Glyph entry={latest ?? { status: 'completed' }} />
@@ -219,12 +238,18 @@ export function ThreadList({
                     {action && latest?.status !== 'waiting' && (
                       <Button
                         className="row-action"
-                        aria-label={'Send again in ' + row.title}
-                        data-agent-confirm="Send the message again"
+                        aria-label={
+                          source === undefined
+                            ? 'Send again in ' + row.title
+                            : `Run again as ${source} in ${row.title}`
+                        }
+                        data-agent-confirm={
+                          source === undefined ? 'Send the message again' : 'Run the Request again'
+                        }
                         disabled={busy.has(threadId)}
                         onClick={() => retry(row)}
                       >
-                        <span>Send again</span>
+                        <span>{source === undefined ? 'Send again' : 'Run again'}</span>
                       </Button>
                     )}
                   </div>

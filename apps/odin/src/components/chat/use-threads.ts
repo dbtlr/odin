@@ -47,6 +47,8 @@ const approval = Schema.Struct({
 });
 const exchange = {
   inputId: Schema.String,
+  caller: Schema.optionalKey(Schema.String),
+  askedAt: Schema.optionalKey(Schema.String),
   text: Schema.String,
   attachments: Schema.Array(attachment),
   runId: Schema.String,
@@ -234,6 +236,19 @@ export async function answerApproval(
     }),
   );
   return decodeAnswered(await response.json()).activeRun;
+}
+/**
+ * Runs a Caller's Request again, under its Caller (docs/thread-store.md,
+ * "Requests"). `inputId` is the Input the page shows as the Thread's latest.
+ */
+export async function runRequestAgain(threadId: string, inputId: string) {
+  await checked(
+    await fetch('/api/requests/again', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ threadId, inputId, runId: crypto.randomUUID() }),
+    }),
+  );
 }
 export function explanation(error: unknown) {
   return error instanceof Error ? error.message : 'Could not reach the server. Try again.';

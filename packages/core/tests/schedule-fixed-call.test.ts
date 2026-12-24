@@ -90,7 +90,7 @@ test('an unreadable rule forces a live ask even when the default already asked',
   const table = readPolicy({ rules: [{ toolClass: 'nonsense', outcome: 'allow' }] });
   expect(policyInForce(table).table.unreadable).toHaveLength(1);
   expect(decide(table)).toMatchObject({ outcome: 'ask', advanceApproval: null });
-  // A read still runs: an unreadable rule never asks about a read.
+  // A read still runs: an unreadable rule never asks about a Schedule’s read.
   expect(decide(table, { tool: prune('read') })).toMatchObject({ outcome: 'allow' });
 });
 

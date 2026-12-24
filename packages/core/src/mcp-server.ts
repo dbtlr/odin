@@ -186,11 +186,16 @@ function answerCall(call: DirectCall, store: CallStore) {
   const { name, tool } = call;
   return Effect.gen(function* () {
     const callId = randomUUID();
-    const { outcome, rule } = yield* decideCall(call, callId, store);
-    console.error(`${name} called ${tool.name}: ${outcome}, by ${ruleText(rule)}.`);
+    const { outcome, rule, raisedForUnreadableRule } = yield* decideCall(call, callId, store);
+    const raised = raisedForUnreadableRule
+      ? ', raised because a rule in the Policy cannot be read'
+      : '';
+    console.error(`${name} called ${tool.name}: ${outcome}, by ${ruleText(rule)}${raised}.`);
     if (outcome !== 'allow') {
       return errorResult(
-        `Odin did not run ${tool.name}: its Policy answers ${outcome}, and a direct call runs only on allow.`,
+        raisedForUnreadableRule
+          ? `Odin did not run ${tool.name}: a rule in its Policy cannot be read, so the Policy answers ${outcome}, and a direct call runs only on allow. The owner must fix or remove that rule.`
+          : `Odin did not run ${tool.name}: its Policy answers ${outcome}, and a direct call runs only on allow.`,
       );
     }
     const startedAt = yield* Clock.currentTimeMillis;

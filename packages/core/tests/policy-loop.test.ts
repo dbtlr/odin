@@ -352,6 +352,31 @@ test('while a rule cannot be read, a call the rules allow asks the owner, and th
   expect(events.at(-1)).toMatchObject({ _tag: 'RunWaiting' });
 });
 
+test('the owner’s read runs unasked while a rule cannot be read, and after the rule is removed', async () => {
+  const { tool, ran } = countedTool('lookup_note', 'read');
+  const broken = configuredPolicyOf({ rules: [{ toolClass: 'destructive', outcome: 'deny' }] });
+
+  const events = await withStore(
+    Effect.gen(function* () {
+      for (const [n, policy] of [broken, configuredPolicyOf({ rules: [] })].entries()) {
+        yield* turn({
+          runId: `r${n}`,
+          inputId: `i${n}`,
+          responses: [{ toolCalls: [call('call-1', 'lookup_note')] }, { text: 'Found.' }],
+          tools: toolRegistry([tool]),
+          policy,
+          newToolCallId: () => `odin-call-${n}`,
+        });
+      }
+      return yield* log;
+    }),
+  );
+
+  expect(ran).toEqual(['hi', 'hi']);
+  const allowed = { outcome: 'allow', raisedForUnreadableRule: false };
+  expect(events.filter(({ _tag }) => _tag === 'ToolCallDecided')).toMatchObject([allowed, allowed]);
+});
+
 /** Every row of the Policy's projections. */
 const policyRows = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

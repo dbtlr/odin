@@ -365,7 +365,7 @@ test('a rule the server can’t read has its own block until it is removed or re
   );
   expect(block.textContent).toContain('{"toolClass":"destructive","outcome":"deny"}');
   expect(block.textContent).toContain(
-    'Until you fix it, calls that would run or go to the Judge ask you first, except reads. Denied calls stay denied.',
+    'Until you fix it, calls that would run or go to the Judge ask you first, except reads in your chats and Schedules. Direct calls are refused. Denied calls stay denied.',
   );
   expect((await indexRow()).textContent).toContain('1 rule can’t be read');
 

@@ -231,7 +231,8 @@
   display: flex;
   flex-direction: column;
 }
-.outcome {
+/* Scoped: the Thread list's outcome glyph has the same class. */
+.outcomes .outcome {
   display: flex;
   align-items: flex-start;
   gap: 12px;

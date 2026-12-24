@@ -448,6 +448,10 @@
 .input-fold .source-line + .source-line {
   margin-top: 4px;
 }
+/* The opened body fills the column; the pill stays as wide as its sentence. */
+.request-fold {
+  align-self: stretch;
+}
 .request-fold .details {
   padding: 22px 24px;
 }

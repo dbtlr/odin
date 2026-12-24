@@ -161,13 +161,23 @@ test('a client lists the named tools as the Agent sees them, and calls one', asy
     expect(tools[0]?.description).toContain('Search what was said in all your Threads');
     expect(tools[0]?.inputSchema).toMatchObject({
       type: 'object',
-      properties: { query: { type: 'string', description: 'The words to look for.' } },
+      properties: { query: { type: 'string', description: 'The words to look for, at most 200.' } },
       required: ['query'],
     });
     expect(client.getInstructions()).toContain('“you” and “your” mean that Agent');
     const result = await search(client);
     expect(result.isError).not.toBe(true);
     expect(JSON.stringify(result.content)).toContain('Where is the red boat?');
+  });
+});
+
+test('a Caller whose query is too long is told the limit', async () => {
+  await withClient(['search_history'], [], async (client) => {
+    const query = Array.from({ length: 201 }, () => 'boat').join(' ');
+    expect(await client.callTool({ name: 'search_history', arguments: { query } })).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining('takes at most 200') }],
+    });
   });
 });
 

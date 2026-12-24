@@ -157,6 +157,20 @@ test('search takes plain words: a query made of syntax characters searches for i
   expect(results.map(({ passages }) => passages.length)).toEqual([2, 0, 2, 2, 2, 2, 0, 0]);
 });
 
+test('search takes 200 words, and refuses more with a reason that names the limit', async () => {
+  const [most, tooMany] = await withHistory(ferry, (tools) =>
+    Effect.all([
+      call(tools, 'search_history', { query: `${words(199, 'boat')} ferry` }, Passages),
+      Effect.exit(call(tools, 'search_history', { query: words(201, 'ferry') }, Passages)),
+    ]),
+  );
+
+  expect(most.passages).toHaveLength(2);
+  expect(failure(tooMany)).toContain(
+    'This query has 201 words, and search_history takes at most 200. Search for fewer words.',
+  );
+});
+
 test('search caps the passages it returns and pages the rest', async () => {
   const many = Array.from({ length: maxPassages + 3 }, (_, i) =>
     turn({ thread: `m${i}`, n: 1, said: `Ferry note ${i}.`, replied: `Noted ${i}.` }),

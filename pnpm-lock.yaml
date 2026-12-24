@@ -137,6 +137,9 @@ importers:
       '@fontsource-variable/newsreader':
         specifier: 'catalog:'
         version: 5.3.1
+      '@modelcontextprotocol/client':
+        specifier: 'catalog:'
+        version: 2.5.0
       '@odin/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -174,9 +177,6 @@ importers:
         specifier: 'catalog:'
         version: 1.0.8
     devDependencies:
-      '@modelcontextprotocol/client':
-        specifier: 'catalog:'
-        version: 2.5.0
       '@playwright/test':
         specifier: 'catalog:'
         version: 1.66.1

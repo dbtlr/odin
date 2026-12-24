@@ -16,6 +16,7 @@
     "@fontsource-variable/geist": "catalog:",
     "@fontsource-variable/geist-mono": "catalog:",
     "@fontsource-variable/newsreader": "catalog:",
+    "@modelcontextprotocol/client": "catalog:",
     "@odin/core": "workspace:*",
     "@tanstack/ai": "catalog:",
     "@tanstack/ai-react": "catalog:",
@@ -30,7 +31,6 @@
     "srvx": "catalog:"
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "catalog:",
     "@playwright/test": "catalog:",
     "@tailwindcss/vite": "catalog:",
     "@testing-library/dom": "catalog:",

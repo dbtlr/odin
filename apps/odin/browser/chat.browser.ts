@@ -1,0 +1,130 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from './odin.ts';
+
+// Each control is found by its accessible name and pressed where it is drawn.
+// Playwright refuses a press that another element would receive, so a covered
+// control fails its test.
+
+type Press = (target: ReturnType<Page['getByRole']>) => Promise<void>;
+
+async function send(page: Page, press: Press, text: string) {
+  await page.getByRole('textbox', { name: /^Message Odin/ }).fill(text);
+  await press(page.getByRole('button', { name: 'Send', exact: true }));
+}
+
+/** Leaves the open Thread for the Thread list, which a desktop shows beside it. */
+async function showThreads(page: Page, press: Press, isMobile: boolean) {
+  await press(
+    isMobile
+      ? page.getByRole('button', { name: /^Threads/ })
+      : page.getByRole('button', { name: 'New Thread' }),
+  );
+}
+
+async function renameThread(page: Page, press: Press, title: string) {
+  await press(page.getByRole('button', { name: 'Thread menu' }));
+  await press(page.getByRole('button', { name: 'Rename Thread' }));
+  const field = page.getByRole('textbox', { name: 'Thread title' });
+  await expect(field).toBeFocused();
+  await field.fill(title);
+  await press(page.getByRole('button', { name: 'Save title' }));
+  await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible();
+}
+
+test('the owner sends a message and reads the reply', async ({ page, press, model }) => {
+  model.reply({ text: 'The ferry leaves at nine.' });
+  await page.goto('/chat');
+  await send(page, press, 'When does the ferry leave?');
+
+  await expect(page.getByText('The ferry leaves at nine.')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('textbox', { name: /^Message Odin/ })).toBeInViewport({ ratio: 1 });
+});
+
+test('the owner settles a Thread, undoes it, and returns it with a new message', async ({
+  page,
+  press,
+  model,
+  isMobile,
+}) => {
+  model.reply({ text: 'The ferry leaves at nine.' }, { text: 'The last one is at six.' });
+  await page.goto('/chat');
+  await send(page, press, 'Ferry times');
+  await expect(page.getByText('The ferry leaves at nine.')).toBeVisible();
+
+  const threads = page.getByRole('navigation', { name: 'Threads' });
+  const settle = async () => {
+    await press(page.getByRole('button', { name: 'Thread menu' }));
+    await press(page.getByRole('button', { name: 'Settle Thread' }));
+    await expect(page.getByText('Ferry times settled.')).toBeVisible();
+    await expect(threads.getByRole('link', { name: /Ferry times/ })).toBeHidden();
+  };
+  await settle();
+  await press(page.getByRole('button', { name: 'Undo' }));
+  await expect(threads.getByRole('link', { name: /Ferry times/ })).toBeVisible();
+
+  // On a phone, settling went back to the list.
+  if (isMobile) {
+    await press(threads.getByRole('link', { name: /Ferry times/ }));
+  }
+  await settle();
+  await press(page.getByRole('link', { name: /^Settled/ }));
+  const settled = page.getByRole('navigation', { name: 'Settled' });
+  await press(settled.getByRole('link', { name: /Ferry times/ }));
+  await send(page, press, 'And the last one back?');
+  await expect(page.getByText('The last one is at six.')).toBeVisible();
+
+  await page.goto('/chat');
+  await expect(threads.getByRole('link', { name: /Ferry times/ })).toBeVisible();
+});
+
+test('the owner renames a Thread from its menu', async ({ page, press, model, isMobile }) => {
+  model.reply({ text: 'The ferry leaves at nine.' });
+  await page.goto('/chat');
+  await send(page, press, 'When does the ferry leave?');
+  await expect(page.getByText('The ferry leaves at nine.')).toBeVisible();
+
+  await renameThread(page, press, 'Ferry trip');
+  // Saving goes back to the menu's first panel, so the menu is still open.
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Rename Thread' })).toBeHidden();
+  await showThreads(page, press, isMobile);
+  await expect(
+    page.getByRole('navigation', { name: 'Threads' }).getByRole('link', { name: /Ferry trip/ }),
+  ).toBeVisible();
+});
+
+test('the owner answers an Approval from Needs you', async ({ page, press, model, isMobile }) => {
+  // The Agent asks before it changes a title the owner gave.
+  model.reply(
+    { text: 'The ferry leaves at nine.' },
+    {
+      toolCalls: [{ id: 'call-1', name: 'rename_thread', arguments: '{"title":"Island weekend"}' }],
+    },
+    { text: 'Your Thread has its new title.' },
+  );
+  await page.goto('/chat');
+  await send(page, press, 'When does the ferry leave?');
+  await expect(page.getByText('The ferry leaves at nine.')).toBeVisible();
+  await renameThread(page, press, 'Ferry trip');
+  await page.keyboard.press('Escape');
+  await send(page, press, 'Find a better title.');
+  await expect(page.getByRole('button', { name: 'Keep the title' })).toBeVisible();
+
+  await showThreads(page, press, isMobile);
+  await press(page.getByRole('button', { name: 'Answer in Ferry trip' }));
+  const slip = page.getByRole('dialog');
+  // Odin isolates a title the Agent chose with invisible marks, so match around them.
+  await expect(slip.getByText(/^Rename this Thread to .*Island weekend/)).toBeInViewport({
+    ratio: 1,
+  });
+  await press(slip.getByRole('button', { name: 'Rename it' }));
+  await expect(slip).toBeHidden();
+
+  // A Thread settles itself once a Run with an answered Approval completes.
+  await expect(page.getByText('Island weekend settled.')).toBeVisible();
+  await press(page.getByRole('link', { name: /^Settled/ }));
+  await press(
+    page.getByRole('navigation', { name: 'Settled' }).getByRole('link', { name: /Island weekend/ }),
+  );
+  await expect(page.getByText('Your Thread has its new title.')).toBeVisible();
+});

@@ -128,3 +128,37 @@ test('the owner answers an Approval from Needs you', async ({ page, press, model
   );
   await expect(page.getByText('Your Thread has its new title.')).toBeVisible();
 });
+
+test('a press on a Needs you label, just above its action, opens the Thread', async ({
+  page,
+  press,
+  model,
+  isMobile,
+}) => {
+  // The one scripted reply fails. Send again would make a Model call with no
+  // reply left, which fails the test.
+  model.reply({ status: 400 });
+  await page.goto('/chat');
+  const text = 'When does the ferry to the outer islands leave on a public holiday in winter?';
+  await send(page, press, text);
+  const failure = page.getByRole('button', { name: /^Reply failed/ });
+  await expect(failure).toBeVisible();
+  await showThreads(page, press, isMobile);
+  await expect(failure).toBeHidden();
+
+  const threads = page.getByRole('navigation', { name: 'Threads' });
+  const label = await threads.getByText(text).boundingBox();
+  const action = await threads.getByRole('button', { name: /^Send again in/ }).boundingBox();
+  if (label === null || action === null) {
+    throw new Error('The Needs you row is not laid out');
+  }
+  expect(action.width).toBeGreaterThanOrEqual(44);
+  expect(action.height).toBeGreaterThanOrEqual(44);
+  const x = action.x + 4;
+  // The label ends where the action's hit area starts, at a fraction of a pixel
+  // that the browser rounds, so press a little above that edge.
+  const y = label.y + label.height - 4;
+  expect(x, 'the label runs over the action').toBeLessThan(label.x + label.width);
+  await (isMobile ? page.touchscreen.tap(x, y) : page.mouse.click(x, y));
+  await expect(failure).toBeVisible();
+});

@@ -2,6 +2,7 @@ import { Effect, Option } from 'effect';
 import { expect, test } from 'vite-plus/test';
 import { defaultPolicy } from '../src/policy.ts';
 import type { Command } from '../src/thread-store/decider.ts';
+import { recoverRuns } from '../src/thread-store/recovery.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
 import { agent, inForce, modelSelection, openTurn, owner, tempStoreRunner } from './fixtures.ts';
 import { compactionCall, compactThread } from './fixtures/compaction.ts';
@@ -70,6 +71,52 @@ test('Compaction commits its Model call and the new Context together and replays
     }),
   );
 });
+
+/** Ends Run r2 without a reply: by a failure, or by two restarts. */
+const endings = {
+  failed: Effect.flatMap(ThreadStore, (store) =>
+    store.execute({ _tag: 'FailRun', runId: 'r2', reason: 'The model was unavailable.' }),
+  ),
+  'cut-off': Effect.forEach(['o2', 'o3'], (id) =>
+    recoverRuns({ agent, inForce, newLiveOutputId: () => id, ownRuns: new Set() }),
+  ),
+};
+
+test.each(['failed', 'cut-off'] as const)(
+  'the chat view of a %s Run carries the brief it committed, and never an attempt that was interrupted',
+  async (status) => {
+    await withStore(
+      Effect.gen(function* () {
+        const store = yield* start;
+        yield* store.endModelCall(end, [compact]);
+        // A second attempt that the Run's end interrupts before it commits.
+        yield* store.startModelCall({ ...call, id: 'c2' });
+        yield* endings[status];
+        const read = Effect.map(store.chatView(agent.name, 't1'), (view) => view.transcript.at(-1));
+        const committed = { at: expect.any(String), summary: compact.summary, afterTools: 0 };
+        const shown = yield* read;
+        expect(shown).toMatchObject({ runId: 'r2', status, compactions: [committed] });
+        yield* store.rebuildProjections;
+        expect(yield* read).toEqual(shown);
+      }),
+    );
+  },
+);
+
+test.each(['failed', 'cut-off'] as const)(
+  'the chat view of a %s Run whose only Compaction was interrupted carries no brief',
+  async (status) => {
+    await withStore(
+      Effect.gen(function* () {
+        const store = yield* start;
+        yield* endings[status];
+        const shown = (yield* store.chatView(agent.name, 't1')).transcript.at(-1);
+        expect(shown).toMatchObject({ runId: 'r2', status });
+        expect(shown).not.toHaveProperty('compactions');
+      }),
+    );
+  },
+);
 
 test('a Compaction must advance to the very next Input after its covered messages', async () => {
   await withStore(

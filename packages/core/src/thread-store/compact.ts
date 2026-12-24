@@ -6,7 +6,7 @@ import { briefRequestTokens } from '../compaction.ts';
 import type { Compaction } from '../compaction.ts';
 import type { AttachmentRef } from '../attachments.ts';
 import { nothingHeard } from '../model-answer.ts';
-import { estimateTokens, messageTokens } from '../model-window.ts';
+import { estimateTokens, messageTokens, requestShare } from '../model-window.ts';
 import type { ToolRegistry } from '../tools.ts';
 import { briefMessage, replyContext } from './model-messages.ts';
 import { ThreadStore } from './store.ts';
@@ -17,8 +17,9 @@ const triggerShare = 0.75;
 /** Room to leave in a window for the brief. */
 const briefRoom = (window: number) => Math.min(2048, window * 0.04);
 
-/** Indexes come from stored Inputs. A reopened image can add a user-role
- * message to a request without starting another Run. */
+/** `starts` are the messages a cut can come before: each stored Input with
+ * history to cover before it. A reopened image can add a user-role message to
+ * a request without starting another Run. */
 export function planCompaction(
   messages: ReadonlyArray<ModelMessage>,
   starts: ReadonlyArray<number>,
@@ -27,13 +28,13 @@ export function planCompaction(
 ) {
   const sizes = messages.map(messageTokens);
   const total = fixed + sizes.reduce((sum, size) => sum + size, 0);
-  if (total < window * triggerShare || starts.length < 2) {
+  if (total < window * triggerShare || starts.length === 0) {
     return { total, keepFrom: 0 };
   }
   // Reserve space for the new brief before filling the remainder from the end.
   let remaining = window * 0.375 - fixed - briefRoom(window);
   let keepFrom = messages.length;
-  for (let i = starts.length - 1; i > 0; i--) {
+  for (let i = starts.length - 1; i >= 0; i--) {
     const start = starts[i];
     for (let j = start; j < keepFrom; j++) {
       remaining -= sizes[j];
@@ -73,8 +74,7 @@ const writerTooSmall = ({ provider, model, writerWindow }: Compaction) =>
   `The brief writer’s context window (${writerWindow} tokens for ${provider} / ${model}) is too small to take the next earlier Run. Set compaction.model to a model with a larger window, or correct its entry in compaction.windows.`;
 
 /** One Model call that writes a brief of `input`, committed with `covered`
- * when the brief is usable. The last pass must also make the Context smaller:
- * an earlier one can cover less than its brief takes and still lead there. */
+ * when the brief is usable and makes the Context smaller. */
 function writeBrief(
   check: Check,
   input: string,
@@ -84,12 +84,11 @@ function writeBrief(
     readonly refs: ReadonlyArray<AttachmentRef>;
     readonly retained: ReadonlyArray<ModelMessage>;
     readonly total: number;
-    readonly last: boolean;
   },
 ) {
   return Effect.gen(function* () {
     const { threadId, runId, model, fixed } = check;
-    const { through, next, refs, retained, total, last } = covered;
+    const { through, next, refs, retained, total } = covered;
     const store = yield* ThreadStore;
     const id = randomUUID();
     const startedAt = yield* Clock.currentTimeMillis;
@@ -139,8 +138,7 @@ function writeBrief(
     const reduced =
       fixed + messageTokens(replacement) + retained.reduce((n, m) => n + messageTokens(m), 0);
     const error =
-      heard.error ??
-      (last && reduced >= total ? 'The working brief did not reduce the Context.' : null);
+      heard.error ?? (reduced >= total ? 'The working brief did not reduce the Context.' : null);
     yield* Effect.uninterruptible(
       store.endModelCall(
         {
@@ -176,7 +174,10 @@ export function prepareReply(check: Check) {
     for (;;) {
       const { history, summary, messages } = yield* replyContext(threadId);
       const offset = summary === null ? 0 : 1;
-      const starts = history.flatMap((row, i) => (row.role === 'user' ? [i + offset] : []));
+      // Reports can come before the first Input, and are then a prefix of their own.
+      const starts = history.flatMap((row, i) =>
+        row.role === 'user' && i > 0 ? [i + offset] : [],
+      );
       const plan = planCompaction(messages, starts, fixed, model.window);
       const { total } = plan;
       const unchanged = (reason: string) => (total < model.window ? messages : reason);
@@ -201,15 +202,25 @@ export function prepareReply(check: Check) {
       }
       const keepFrom = history.findIndex((row) => row.sequence === wanted) + offset;
       // The longest prefix of whole Runs whose request the writer can hold.
-      // Reports before the first Run are a prefix of their own.
+      // One that covers less than a brief takes would not shrink the Context.
+      // The shortest left may fill the window, since there is no other to try.
+      const covers = (start: number) =>
+        messages.slice(offset, start).reduce((sum, message) => sum + messageTokens(message), 0);
+      const wantedCuts = starts.filter((start) => start <= keepFrom);
+      const cuts = wantedCuts.slice(
+        wantedCuts.findIndex(
+          (start) => start === keepFrom || covers(start) > briefRoom(model.writerWindow),
+        ),
+      );
       let cut = 0;
       let input = '';
-      for (const start of starts.filter((start) => start > offset && start <= keepFrom).reverse()) {
+      for (const start of cuts.toReversed()) {
         input = JSON.stringify({
           previousBrief: summary,
           history: history.slice(0, start - offset),
         });
-        if (briefRequestTokens(input) + briefRoom(model.writerWindow) <= model.writerWindow) {
+        const limit = start === cuts[0] ? model.writerWindow : model.writerWindow * requestShare;
+        if (briefRequestTokens(input) <= limit) {
           cut = start - offset;
           break;
         }
@@ -229,7 +240,6 @@ export function prepareReply(check: Check) {
         refs,
         retained: messages.slice(cut + offset),
         total,
-        last: next === wanted,
       });
       if (pass.error !== null) {
         console.error(`Compaction failed for Run ${runId}: ${pass.error}`);

@@ -467,4 +467,16 @@ export const threadStoreMigrations = Migrator.fromRecord({
     )`;
     yield* sql`CREATE INDEX IF NOT EXISTS requests_by_caller ON requests (caller, sequence)`;
   }),
+
+  // One row per Model call of a consolidation. Attempts from before batches
+  // have none: their request and answer stay on their memory_consolidations row.
+  '0021_consolidation_batches': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE IF NOT EXISTS memory_consolidation_batches (
+      agent TEXT NOT NULL, day TEXT NOT NULL, batch INTEGER NOT NULL,
+      request TEXT NOT NULL, answer TEXT, usage TEXT, started_at TEXT NOT NULL,
+      ended_at TEXT, outcome TEXT,
+      PRIMARY KEY(agent, day, batch)
+    )`;
+  }),
 });

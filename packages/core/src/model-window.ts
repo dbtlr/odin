@@ -4,10 +4,16 @@ import { configuredProviders, ProviderModel } from './agent-config.ts';
 import type { OdinConfig } from './agent-config.ts';
 
 // How much a model can hold, and how much of that a text takes. The windows
-// come from the `compaction` section of the config.
+// come from the `compaction` section of the config, for Compaction and for
+// memory consolidation.
 
 /** A provider-independent estimate. */
 export const estimateTokens = (text: string) => Math.ceil(Buffer.byteLength(text) / 4);
+
+/** The share of the window that a request made of several parts may fill. The
+ * rest is room for the answer and for text that takes more tokens than the
+ * estimate gives it. */
+export const requestShare = 0.75;
 
 /** Images consume visual tokens rather than the tokens of their base64
  * encoding. Allow for framing on every message. */
@@ -89,7 +95,7 @@ export function modelWindow(
   if (entry === undefined) {
     warnOnce(
       config,
-      `No window configured for ${provider} / ${model}. Compaction assumes ${capacity} tokens. Check compaction.windows.`,
+      `No window configured for ${provider} / ${model}. Odin assumes ${capacity} tokens. Check compaction.windows.`,
     );
   }
   return capacity;

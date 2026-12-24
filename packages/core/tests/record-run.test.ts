@@ -17,7 +17,9 @@ const unusedStore = {
   consolidations: {
     start: () => Effect.die('unused'),
     read: () => Effect.die('unused'),
-    request: () => Effect.die('unused'),
+    startBatch: () => Effect.die('unused'),
+    finishBatch: () => Effect.die('unused'),
+    batches: () => Effect.die('unused'),
     finish: () => Effect.die('unused'),
   },
   agent: () => Effect.die('unused'),

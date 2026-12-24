@@ -23,12 +23,13 @@ const decodeRequest = Schema.decodeUnknownSync(
 /**
  * An endpoint that holds `window` tokens and refuses a request whose messages
  * are larger. It decodes the body first, so the body's own escapes cost nothing.
+ * Text of a `density` above 1 takes more tokens than Odin estimates.
  */
-function sized(window: number, refused: Array<number>): FetchWrapper {
+function sized(window: number, refused: Array<number>, density = 1): FetchWrapper {
   return (next) => async (input, init) => {
     const { messages } = decodeRequest(String(init?.body));
     const text = messages.map(({ content }) => content).join('');
-    const size = Math.ceil(Buffer.byteLength(text) / 4);
+    const size = Math.ceil((Buffer.byteLength(text) / 4) * density);
     if (size > window) {
       refused.push(size);
       return Response.json({ error: { message: 'Context too long.' } }, { status: 400 });
@@ -42,10 +43,11 @@ interface Endpoints {
   /** A separately configured writer's window. */
   readonly writerWindow?: number;
   readonly briefs: ReadonlyArray<ScriptedReply>;
+  readonly density?: number;
 }
 
 /** Runs r1 against size-limited endpoints and reports what was sent and kept. */
-function runSized({ window, writerWindow, briefs }: Endpoints) {
+function runSized({ window, writerWindow, briefs, density }: Endpoints) {
   return Effect.gen(function* () {
     const store = yield* ThreadStore;
     const refused: Array<number> = [];
@@ -78,7 +80,7 @@ function runSized({ window, writerWindow, briefs }: Endpoints) {
             compaction.summarize(
               input,
               summaryModel.wrapFetch((next) =>
-                record(sized(writerWindow ?? window, refused)(next)),
+                record(sized(writerWindow ?? window, refused, density)(next)),
               ),
               hearing,
             ),
@@ -90,7 +92,9 @@ function runSized({ window, writerWindow, briefs }: Endpoints) {
             threadId: 't1',
             runId: 'r1',
             messages,
-            wrapFetch: replyModel.wrapFetch((next) => record(sized(window, refused)(next))),
+            wrapFetch: replyModel.wrapFetch((next) =>
+              record(sized(window, refused, density)(next)),
+            ),
           }),
       }),
     );
@@ -235,17 +239,67 @@ test('a Run too large for the writer ends the passes after the ones that fit', a
   expect(result.chunks.at(-1)).toMatchObject({ message: expect.stringMatching(tooSmall) });
 });
 
-test('a short Run before one too large for the writer still fails with the reason that names the writer', async () => {
-  const brief = 'The owner greeted the Agent, which offered help. Nothing is decided yet.';
+const longBrief = 'The owner greeted the Agent, which offered help. Nothing is decided yet.';
+
+test('a short Run before one too large for the writer is not sent alone, and the reason names the writer', async () => {
   const result = await withStore(
-    threadOf('Hi!', reply(2, 36_000)).pipe(
-      Effect.andThen(runSized({ window: 8000, briefs: [{ text: brief }] })),
-    ),
+    threadOf('Hi!', reply(2, 36_000)).pipe(Effect.andThen(runSized({ window: 8000, briefs: [] }))),
   );
-  expect(result.calls.map((c) => [c.purpose, c.outcome])).toEqual([['compaction', 'finished']]);
-  expect(result.brief).toBe(brief);
+  expect(result.calls).toEqual([]);
   expect(result.run.status).toBe('failed');
   expect(result.chunks.at(-1)).toMatchObject({ message: expect.stringMatching(tooSmall) });
+});
+
+test('an early brief longer than what it covers does not cost a Thread that still fits its reply', async () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const result = await withStore(
+    threadOf(reply(1, 1500), reply(2, 29_500)).pipe(
+      Effect.andThen(
+        runSized({ window: 8000, writerWindow: 5000, briefs: [{ text: longBrief.repeat(30) }] }),
+      ),
+    ),
+  ).finally(() => error.mockRestore());
+  expect(result.calls.map((c) => [c.purpose, c.outcome])).toEqual([
+    ['compaction', 'failed'],
+    ['reply', 'finished'],
+  ]);
+  expect(result.brief).toBeNull();
+  expect(result.run.status).toBe('completed');
+});
+
+test('a short Run is covered together with a large next one that still fits the writer', async () => {
+  const result = await withStore(
+    threadOf('Hi!', `Fact 2. ${'x'.repeat(27_000)}`).pipe(
+      Effect.andThen(runSized({ window: 8000, briefs: [{ text: longBrief }] })),
+    ),
+  );
+  expect(result.refused).toEqual([]);
+  expect(result.calls.map((c) => [c.purpose, c.outcome])).toEqual([
+    ['compaction', 'finished'],
+    ['reply', 'finished'],
+  ]);
+  expect(result.requests[0]).toContain('Hi!');
+  expect(facts(result.requests[0])).toEqual([2]);
+});
+
+test('the only Run left to cover may fill the whole window of the writer', async () => {
+  const result = await withStore(
+    threadOf(reply(1, 31_000)).pipe(
+      Effect.andThen(runSized({ window: 8000, briefs: [{ text: 'Brief one.' }] })),
+    ),
+  );
+  const [request] = result.requests;
+  const sent = Buffer.byteLength(
+    decodeRequest(request)
+      .messages.map(({ content }) => content)
+      .join(''),
+  );
+  expect(sent / 4).toBeGreaterThan(8000 * 0.96);
+  expect(result.refused).toEqual([]);
+  expect(result.calls.map((c) => [c.purpose, c.outcome])).toEqual([
+    ['compaction', 'finished'],
+    ['reply', 'finished'],
+  ]);
 });
 
 test('a Run full of quotes that fits the writer once its body is decoded is briefed', async () => {
@@ -262,47 +316,60 @@ test('a Run full of quotes that fits the writer once its body is decoded is brie
   expect(facts(result.requests[0])).toEqual([1]);
 });
 
-test('reports before the first Run are a prefix of their own', async () => {
+/** Thread t1 with three delivered reports and no Input yet. */
+const threadOfReports = Effect.gen(function* () {
+  const store = yield* ThreadStore;
+  yield* store.executeAll([
+    { _tag: 'ConfigureAgent', agent },
+    ...openTurn.filter(({ _tag }) => _tag === 'OpenThread'),
+    {
+      _tag: 'CreateSchedule',
+      scheduleId: 's1',
+      agentName: agent.name,
+      definition: { ...diskCheck, destination: 't1' },
+      active: true,
+      at: '2027-01-04T06:00:00.000Z',
+    },
+  ]);
+  for (const n of [1, 2, 3]) {
+    const { revision } = Option.getOrThrow(yield* store.schedule('s1'));
+    const executionId = `x${n}`;
+    yield* store.execute({
+      _tag: 'StartExecution',
+      revision,
+      scheduleId: 's1',
+      executionId,
+      dueAt: new Date(Date.UTC(2027, 0, 4, 6) + n * 5_400_000).toISOString(),
+      skipped: [],
+      catchUp: false,
+    });
+    yield* store.execute({
+      _tag: 'EndExecution',
+      executionId,
+      outcome: 'reported',
+      report: { text: reply(n, 5000), author: 'agent' },
+    });
+    yield* store.execute({ _tag: 'DeliverReport', executionId });
+  }
+});
+
+test.each([
+  ['before the first Run', turn({ thread: 't1', n: 2, said: 'Dig into this', replied: reply(4) })],
+  ['with no Run before the current one', []],
+])('reports %s are a prefix of their own', async (_name, earlier) => {
   const result = await withStore(
     Effect.gen(function* () {
+      yield* threadOfReports;
       const store = yield* ThreadStore;
       yield* store.executeAll([
-        { _tag: 'ConfigureAgent', agent },
-        ...openTurn.filter(({ _tag }) => _tag === 'OpenThread'),
-        {
-          _tag: 'CreateSchedule',
-          scheduleId: 's1',
-          agentName: agent.name,
-          definition: { ...diskCheck, destination: 't1' },
-          active: true,
-          at: '2027-01-04T06:00:00.000Z',
-        },
-      ]);
-      for (const n of [1, 2, 3]) {
-        const { revision } = Option.getOrThrow(yield* store.schedule('s1'));
-        const executionId = `x${n}`;
-        yield* store.execute({
-          _tag: 'StartExecution',
-          revision,
-          scheduleId: 's1',
-          executionId,
-          dueAt: new Date(Date.UTC(2027, 0, 4, 6) + n * 5_400_000).toISOString(),
-          skipped: [],
-          catchUp: false,
-        });
-        yield* store.execute({
-          _tag: 'EndExecution',
-          executionId,
-          outcome: 'reported',
-          report: { text: reply(n, 5000), author: 'agent' },
-        });
-        yield* store.execute({ _tag: 'DeliverReport', executionId });
-      }
-      yield* store.executeAll([
-        ...turn({ thread: 't1', n: 2, said: 'Dig into this', replied: reply(4) }),
+        ...earlier,
         ...openTurn.filter(({ _tag }) => _tag !== 'OpenThread'),
       ]);
-      return yield* runSized({ window: 8000, briefs: [{ text: 'All disks are fine.' }] });
+      return yield* runSized({
+        window: earlier.length > 0 ? 8000 : 4500,
+        writerWindow: 8000,
+        briefs: [{ text: 'All disks are fine.' }],
+      });
     }),
   );
   expect(result.refused).toEqual([]);
@@ -311,7 +378,24 @@ test('reports before the first Run are a prefix of their own', async () => {
     ['reply', 'finished'],
   ]);
   expect(facts(result.requests[0])).toEqual([1, 2, 3]);
-  expect(result.context[0]).toBe('Dig into this');
+  expect(result.context[0]).toBe(earlier.length > 0 ? 'Dig into this' : 'Hello?');
+});
+
+test('Runs whose text takes more tokens than estimated still fit the writer', async () => {
+  const result = await withStore(
+    threadOf(...Array.from({ length: 12 }, (_, i) => reply(i + 1, 3000))).pipe(
+      Effect.andThen(
+        runSized({
+          window: 8000,
+          density: 1.2,
+          briefs: Array.from({ length: 5 }, () => ({ text: 'Brief.' })),
+        }),
+      ),
+    ),
+  );
+  expect(result.refused).toEqual([]);
+  expect(result.run.status).toBe('completed');
+  expect(result.brief).toBe('Brief.');
 });
 
 test('a reply that still fits its window goes on when the writer cannot take any Run', async () => {

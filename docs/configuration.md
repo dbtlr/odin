@@ -191,7 +191,7 @@ Each tool call is decided under the table stored when it is decided, so a save a
 
 Omit `memory` for [Markdown memory](memory.md) beside the Thread store, including on upgrade. Set `"memory": false` to disable the provider, its tools and daily consolidation. The Agent still loads and can edit its [two local briefs](memory.md#agent-briefs). Changes take effect on restart. The server needs write access beside the database. Include its sibling `.memory` directory in private backups.
 
-With Markdown, on days when memory has changed, the background model receives saved notes and the profile for consolidation. By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
+With Markdown, on days when memory has changed, the background model receives saved notes and the profile for consolidation. Notes that outgrow the model's window are sent in [several batches](memory.md#daily-consolidation). The window comes from [`compaction.windows` and `compaction.fallbackWindow`](#compaction). By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
 
 ```json
 {
@@ -234,7 +234,7 @@ Odin automatically [compacts a long Thread](thread-store.md#compaction). The opt
 }
 ```
 
-Use the exact provider name and model id. Set each window to the total context capacity in tokens for that endpoint. The catalog supplies no limits. Two windows matter: that of the Agent’s current model, which decides when to compact and how much to keep, and that of the model that writes the brief, which decides how much history one call takes. They are the same entry when `model` is omitted. An unknown window of either uses `fallbackWindow` (128,000 by default) with a server warning. At that default, the estimated trigger is 96,000 input tokens and a Compaction done in one pass aims for about 48,000. Several passes stop as soon as the input is below the trigger. A lower limit may be needed for smaller models.
+Use the exact provider name and model id. Set each window to the total context capacity in tokens for that endpoint. The catalog supplies no limits. For Compaction, two windows matter: that of the Agent’s current model, which decides when to compact and how much to keep, and that of the model that writes the brief, which decides how much history one call takes. They are the same entry when `model` is omitted. [Memory consolidation](memory.md#daily-consolidation) uses the same settings to size its batches, by the window of the memory model. An unknown window of any of these uses `fallbackWindow` (128,000 by default) with a server warning. At that default, the estimated trigger is 96,000 input tokens and a Compaction done in one pass aims for about 48,000. Several passes stop as soon as the input is below the trigger. A lower limit may be needed for smaller models.
 
 Omit `model` to use the Agent’s current provider and model. An override sends the history to that provider. A writer with a smaller window covers the history in [several passes](thread-store.md#compaction). Its window must hold the previous brief and at least the next whole earlier Run, so choose a model with room for your longest Runs. A bad Compaction setting warns and falls back to defaults. A valid override whose model call fails follows the [failure rule](thread-store.md#compaction).
 

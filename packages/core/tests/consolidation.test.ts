@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { lstatSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Effect, Schema } from 'effect';
@@ -24,14 +25,26 @@ const profile = async () =>
       call(memory().tools, 'read_memory_profile', {}, Schema.Struct({ profile: Schema.String })),
     )
   ).profile;
-function daily(answers: Array<string | ScriptedReply>) {
+/** `during` runs while a Model call is open, before its answer arrives. */
+function daily(answers: Array<string | ScriptedReply>, during?: (call: number) => Promise<void>) {
   const scripted = scriptedCompletions(
     answers.map((answer) => (typeof answer === 'string' ? { text: answer } : answer)),
   );
+  let calls = 0;
   const model: ProfileModel = {
     selection: { provider: 'Small', model: 'test-model' },
     window: 128_000,
-    chunks: (source, record) => profileChat(scripted.adapter, source, scripted.wrapFetch(record)),
+    chunks: (source, record) =>
+      profileChat(
+        scripted.adapter,
+        source,
+        scripted.wrapFetch((answer) =>
+          record(async (input, init) => {
+            await during?.(++calls);
+            return answer(input, init);
+          }),
+        ),
+      ),
   };
   const run = (day: string) =>
     Effect.runPromise(
@@ -120,3 +133,89 @@ test.each(['content_filter', 'length'] as const)(
     expect(await profile()).toContain('Updated.');
   },
 );
+
+/** Rewrites a note as it is, so only the profile changes. */
+const saveProfile = async (id: string, text: string) => {
+  const { revision, ...note } = await Effect.runPromise(
+    call(
+      memory().tools,
+      'read_memory',
+      { id },
+      Schema.Struct({
+        id: Schema.String,
+        when: Schema.String,
+        text: Schema.String,
+        revision: Schema.String,
+      }),
+    ),
+  );
+  return Effect.runPromise(
+    call(
+      memory().tools,
+      'save_memory',
+      { ...note, revision, profile: text },
+      Schema.Struct({ profileSaved: Schema.Boolean }),
+    ),
+  );
+};
+
+test('a profile saved during the call is kept, and a later day runs with unchanged notes', async () => {
+  const answers = ['{"profile":"First."}', '{"profile":"Draft."}', '{"profile":"Third."}'];
+  // The second call is the one the Agent saves during.
+  const { run, state } = daily(answers, async (request) => {
+    if (request === 2) {
+      expect(await saveProfile('travel', 'Saved by the Agent.')).toEqual({ profileSaved: true });
+    }
+  });
+  await save('travel');
+  await run('2026-01-01');
+  await save('food');
+  expect(await run('2026-01-02')).toMatchObject({ outcome: 'failed' });
+  expect(await profile()).toBe('Saved by the Agent.');
+  await run('2026-01-02');
+  expect(state.requests).toBe(2);
+  const later = await run('2026-01-03');
+  expect(later).toMatchObject({ outcome: 'finished' });
+  expect(later?.request).toContain('Saved by the Agent.');
+  expect(await profile()).toBe('Third.');
+});
+
+test('a profile that cannot be read before the write is left as it is', async () => {
+  const path = join(
+    file + '.memory',
+    createHash('sha256').update('Odin').digest('hex'),
+    'profile.md',
+  );
+  // A symbolic link is refused on reading, while a rename would still replace it.
+  const { run } = daily(['{"profile":"First."}', '{"profile":"Draft."}'], async (request) => {
+    if (request === 2) {
+      renameSync(path, path + '.kept');
+      symlinkSync(path + '.kept', path);
+    }
+  });
+  await save('travel');
+  await run('2026-01-01');
+  await save('food');
+  expect(await run('2026-01-02')).toMatchObject({ outcome: 'failed' });
+  expect(lstatSync(path).isSymbolicLink()).toBe(true);
+  expect(readFileSync(path, 'utf8')).toBe('First.');
+});
+
+test('a later day runs even when the save put memory back to what the last success left', async () => {
+  const answers = ['{"profile":"First."}', '{"profile":"Draft."}', '{"profile":"Third."}'];
+  const { run, state } = daily(answers, async (request) => {
+    if (request === 2) {
+      await saveProfile('travel', 'First.');
+    }
+  });
+  await save('travel');
+  await run('2026-01-01');
+  await saveProfile('travel', 'Edited.');
+  expect(await run('2026-01-02')).toMatchObject({ outcome: 'failed' });
+  expect(await profile()).toBe('First.');
+  expect(await run('2026-01-03')).toMatchObject({ outcome: 'finished' });
+  expect(await profile()).toBe('Third.');
+  // Memory is as that success left it, so another day asks nothing.
+  await run('2026-01-04');
+  expect(state.requests).toBe(3);
+});

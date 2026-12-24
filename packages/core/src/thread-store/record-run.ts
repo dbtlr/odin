@@ -1124,10 +1124,8 @@ export function recordRun({
             tool.prepare(call.arguments, recorded, approved, expectedVersion),
           );
           if (Exit.isFailure(prepared)) {
-            return yield* endWith(
-              commands,
-              withNote(note, notStarted(call, failureReason(prepared.cause))),
-            );
+            // Without the note, which says that Odin ran the call.
+            return yield* endWith(commands, notStarted(call, failureReason(prepared.cause)));
           }
           const revoked = yield* revokedCall(call, tool);
           if (revoked) {

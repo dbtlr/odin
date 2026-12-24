@@ -12,6 +12,7 @@ import { invisible } from '../invisible.ts';
 import { isCallableToolName } from '../tools.ts';
 import type { OdinTool } from '../tools.ts';
 import type { ConnectionConfig } from './config.ts';
+import { inputCheck } from './input-schema.ts';
 import { connectionMeta, connectionTool } from './tools.ts';
 import type { ConnectionCall, ConnectionContent, ListedTool } from './tools.ts';
 
@@ -297,6 +298,8 @@ export function connectionPool({
 }): ConnectionPool {
   // The Connection in progress or open, by name; absent when it must start.
   const opened = new Map<string, Promise<ConnectionClient>>();
+  // Kept for the pool's life: a schema compiles once, and warns once when it cannot.
+  const check = inputCheck();
   const forget = (name: string, which: Promise<ConnectionClient>) => {
     if (opened.get(name) === which) {
       opened.delete(name);
@@ -347,6 +350,7 @@ export function connectionPool({
             listed: tool,
             tools: connection.tools,
             call: client.callTool,
+            check,
           }),
         ),
         warnings: [],

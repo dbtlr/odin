@@ -306,7 +306,20 @@ Every value in `env` and `headers` is a variable name: letters, digits and under
 
 ### The tools the Agent sees
 
-The Agent sees each tool of a Connection as the Connection's name, an underscore and the server's name for the tool: the server `mimir`'s tool `create_task` is `mimir_create_task`. That full name is the one a [Policy rule](#the-table)'s `tool` names. The model is offered the server's description and input schema as the server lists them. Odin checks only that a call's arguments are a JSON object; the server checks them against its schema when the call runs.
+The Agent sees each tool of a Connection as the Connection's name, an underscore and the server's name for the tool: the server `mimir`'s tool `create_task` is `mimir_create_task`. That full name is the one a [Policy rule](#the-table)'s `tool` names. The model is offered the server's description and input schema as the server lists them. The server checks a call's arguments against its schema when the call runs.
+
+**Input schema check.** Odin checks a call's arguments against the listed input schema before it asks the owner, consults the Judge or runs the call. A call whose arguments are not a JSON object, or do not fit the schema, fails without doing any of those, and the model is told what does not fit, so it can correct the call. A call that fits is still decided by the [Policy](#the-policy). The arguments are passed on as the model wrote them: no value is converted and no default is filled in. A tool that lists no schema is not checked.
+
+Odin refuses only what cannot fit. It checks these keywords and leaves every other one to the server, among them `anyOf`, `oneOf`, `allOf`, `not`, `if`, `format`, `pattern` and `multipleOf`:
+
+- `type`, `nullable`, `required`, `properties`, `additionalProperties`, `items` and `prefixItems`.
+- `enum` and `const`, unless they name a list or an object.
+- `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minLength`, `maxLength`, `minItems` and `maxItems`.
+- `$ref`, without the keywords beside it.
+
+It does not check `additionalProperties` beside `patternProperties` or a property named `__proto__`, or the value of a property named like a member every JavaScript object has, such as `constructor`.
+
+The schema's `$schema` picks draft 2020-12, which a schema without one gets, draft 2019-09, draft-07 or draft-06. When Odin cannot check a schema, it logs one warning that names the Connection and the tool, and calls to the tool go to the Policy unchecked. That happens when a schema is malformed, points to a `$ref` Odin cannot resolve or that names a part it leaves to the server, or declares another draft.
 
 A tool is left out, with a warning that names it, when its full name is not 1 to 64 letters, digits, underscores or hyphens, or when another tool, one Odin defines included, already has that name.
 

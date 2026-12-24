@@ -2,7 +2,7 @@
 // or continues (docs/configuration.md, "Starting and failing"), against real
 // MCP servers over loopback HTTP and stdio, and a stand-in for timing.
 import { Effect, Schema } from 'effect';
-import { afterEach, expect, test } from 'vite-plus/test';
+import { afterEach, expect, test, vi } from 'vite-plus/test';
 import {
   isToolOutput,
   connectMcp,
@@ -10,7 +10,13 @@ import {
   defaultStartTimeoutMs,
   toolsBeside,
 } from '../src/index.ts';
-import type { ConnectClient, ConnectionConfig, ConnectionPool, OdinTool } from '../src/index.ts';
+import type {
+  ConnectClient,
+  ConnectionConfig,
+  ConnectionPool,
+  ListedTool,
+  OdinTool,
+} from '../src/index.ts';
 import { startHttpMcpServer, stdioServerPath } from './fixtures/mcp-servers.ts';
 import type { HttpMcpServer } from './fixtures/mcp-servers.ts';
 
@@ -341,4 +347,67 @@ test('a Connection tool whose full name another tool has, or a model cannot call
     expect.stringMatching(/docs_x+.*1 to 64/),
     expect.stringMatching(/docs_ok.*another tool/),
   ]);
+});
+
+/** A server listing the tool `send` with `inputSchema`, as each gathering finds it. */
+const listingSend =
+  (inputSchema: () => ListedTool['inputSchema']): ConnectClient =>
+  async () => ({
+    tools: async () => [{ name: 'send', description: 'Send.', inputSchema: inputSchema() }],
+    callTool: async () => ({ content: [] }),
+    close: async () => {},
+  });
+
+test('an uncheckable schema warns once for each Connection and tool, however many Runs call it', async () => {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  cleanups.push(async () => spy.mockRestore());
+  const malformed: ListedTool['inputSchema'] = JSON.parse('{"type":"object","required":"note"}');
+  const connect = listingSend(() => malformed);
+  const pool = poolOf(
+    ['docs', 'mail'].map((name) => http(name, 'http://127.0.0.1:1/mcp')),
+    { connect },
+  );
+  for (let run = 0; run < 3; run += 1) {
+    const { tools, warnings } = await gather(pool);
+    expect(warnings).toEqual([]);
+    for (const tool of tools) {
+      await call(tool);
+    }
+  }
+  expect(spy.mock.calls.map(([line]) => String(line))).toEqual([
+    expect.stringMatching(/tool send of the Connection docs/),
+    expect.stringMatching(/tool send of the Connection mail/),
+  ]);
+});
+
+test('a tool listed with a new schema is checked against the new one', async () => {
+  let required = 'note';
+  const connect = listingSend(() => ({ type: 'object', required: [required] }));
+  const pool = poolOf([http('docs', 'http://127.0.0.1:1/mcp')], { connect });
+  const first = await gather(pool);
+  await call(first.tools[0], '{"note":"hi"}');
+  required = 'title';
+  const second = await gather(pool);
+  await expect(call(second.tools[0], '{"note":"hi"}')).rejects.toThrow(/required property 'title'/);
+});
+
+test('a draft-07 schema a server lists is checked as it was listed', async () => {
+  const server = await startHttpMcpServer({
+    tools: [
+      {
+        name: 'pair',
+        description: 'Takes a pair.',
+        inputSchema: JSON.parse(
+          '{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"pair":{"type":"array","items":[{"type":"string"}]}}}',
+        ),
+        handler: () => ({ content: [] }),
+      },
+    ],
+  });
+  cleanups.push(server.close);
+  const { tools } = await gather(poolOf([http('docs', server.url)]));
+  // The test server checks too, so the message says whose check refused the call.
+  await expect(call(tools[0], '{"pair":[1]}')).rejects.toThrow(
+    /do not fit its input schema: data\/pair\/0 must be string/,
+  );
 });

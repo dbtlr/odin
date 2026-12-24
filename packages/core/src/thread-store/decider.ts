@@ -10,6 +10,7 @@ import { sameApproval } from '../schedules/model.ts';
 import type { AdvanceApproval } from '../schedules/model.ts';
 import { invisible } from '../invisible.ts';
 import { ownerTable } from '../policy.ts';
+import { topicNameKey } from './topic-name.ts';
 import type { Schema } from 'effect';
 import type {
   AgentSection,
@@ -609,6 +610,14 @@ export function isSingleLineName(name: string): boolean {
   );
 }
 
+/**
+ * Whether `name` holds a control character, which no new or changed Topic name
+ * or Thread title may.
+ */
+export function hasControlCharacter(name: string): boolean {
+  return /\p{Cc}/u.test(name);
+}
+
 /** Decides a command against the records it names. */
 export function decide(state: DecisionState, command: Command): Decision {
   switch (command._tag) {
@@ -660,20 +669,25 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (command._tag === 'RenameTopic' && current?.revision !== command.revision) {
         return reject('StaleTopic', 'This Topic changed. Reopen it to rename it.');
       }
-      const key = name.toLowerCase();
-      if (!topicId || !isSingleLineName(name)) {
+      // The name a Topic has is not checked again, whatever rules it predates.
+      if (command._tag === 'RenameTopic' && current?.name === name) {
+        return accept();
+      }
+      const key = topicNameKey(name);
+      if (!topicId || key === '' || !isSingleLineName(name)) {
         return reject('InvalidTopic', 'Choose a single-line name of 1 to 80 characters.');
+      }
+      if (hasControlCharacter(name)) {
+        return reject('InvalidTopic', 'Choose a name without control characters.');
       }
       if (
         ['unfiled', 'all threads'].includes(key) ||
-        state.topics.some((t) => t.id !== topicId && t.name.toLowerCase() === key)
+        state.topics.some((t) => t.id !== topicId && topicNameKey(t.name) === key)
       ) {
         return reject('InvalidTopic', 'That name is in use. Choose another Topic name.');
       }
       if (command._tag === 'RenameTopic') {
-        return current?.name === name
-          ? accept()
-          : accept({ _tag: 'TopicRenamed', agentId, topicId, name });
+        return accept({ _tag: 'TopicRenamed', agentId, topicId, name });
       }
       if (current) {
         return reject('InvalidTopic', 'This Topic already exists.');
@@ -710,6 +724,10 @@ export function decide(state: DecisionState, command: Command): Decision {
       const title = command.title.trim();
       if (!isSingleLineName(title)) {
         return reject('InvalidTitle', 'Choose a single-line title of 1 to 80 characters.');
+      }
+      // Likewise, the title a Thread already shows is not a new one.
+      if (title !== state.threadTitle && hasControlCharacter(title)) {
+        return reject('InvalidTitle', 'Choose a title without control characters.');
       }
       if (expectedTitle !== undefined && expectedTitle !== state.threadTitle) {
         return reject('StaleTitle', 'This Thread was renamed. Open it again to rename it.');

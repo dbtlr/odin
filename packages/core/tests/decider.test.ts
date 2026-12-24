@@ -1213,3 +1213,147 @@ test('a Compaction covers a delivered report between whole Runs', () => {
     { ...compaction, _tag: 'ThreadCompacted', threadId: 't1' },
   ]);
 });
+
+const taken = 'That name is in use. Choose another Topic name.';
+const shape = 'Choose a single-line name of 1 to 80 characters.';
+const controlInName = 'Choose a name without control characters.';
+const controlInTitle = 'Choose a title without control characters.';
+
+const topic = (id: string, name: string) => ({ id, name, revision: `${id}-1` });
+const holding = (...topics: ReadonlyArray<ReturnType<typeof topic>>): DecisionState => ({
+  ...stateWith(),
+  topics,
+});
+const create = (name: string): Command => ({
+  _tag: 'CreateTopic',
+  agentId: agent.name,
+  topicId: 'new',
+  name,
+});
+const rename = (name: string, topicId = 'other'): Command => ({
+  _tag: 'RenameTopic',
+  agentId: agent.name,
+  topicId,
+  name,
+  revision: `${topicId}-1`,
+});
+const retitle = (title: string): Command => ({
+  _tag: 'RenameThread',
+  agentId: agent.name,
+  threadId: 't1',
+  principal: owner,
+  title,
+  source: 'owner',
+});
+const sentence = (state: DecisionState, command: Command) => {
+  const result = decide(state, command);
+  return Result.isFailure(result) ? result.failure.message : 'accepted';
+};
+
+describe('Topic names and Thread titles that only look different', () => {
+  const state = holding(topic('fleet', 'Fleet'), topic('other', 'Other'));
+
+  test('an addition that shows nothing, or a change of width, does not make a name new', () => {
+    for (const name of [
+      'Fle\u200bet',
+      'Fleet\u2800',
+      'ＦＬＥＥＴ',
+      'Un\u200dfiled',
+      'Ｕｎｆｉｌｅｄ',
+      'All\u00a0Threads\u200b',
+      'Ａｌｌ　Ｔｈｒｅａｄｓ',
+    ]) {
+      expect([name, sentence(state, create(name))]).toEqual([name, taken]);
+      expect([name, sentence(state, rename(name))]).toEqual([name, taken]);
+    }
+  });
+
+  test('a second space, or an invisible character by a capital sigma, does not make a name new', () => {
+    const held = holding(
+      topic('ops', 'Fleet Ops'),
+      topic('odos', 'ΟΔΟΣΑ'),
+      topic('other', 'Other'),
+    );
+    for (const name of [
+      'All  Threads',
+      'All \u200b Threads',
+      'All \u00a0Threads',
+      'Fleet  Ops',
+      'ΟΔΟΣ\u2800Α',
+      'ΟΔΟΣ\u3164Α',
+      'ΟΔΟΣ\u115fΑ',
+      'οδος\u2800α',
+    ]) {
+      expect([name, sentence(held, create(name))]).toEqual([name, taken]);
+      expect([name, sentence(held, rename(name))]).toEqual([name, taken]);
+    }
+  });
+
+  test('a name that visibly differs from a taken one is accepted', () => {
+    for (const [held, name] of [
+      ['Area m2', 'Area m²'],
+      ['Plan 1', 'Plan ①'],
+      ['OdinTM', 'Odin™'],
+      ['👨👩👧', '👨\u200d👩\u200d👧'],
+      [
+        '🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} Football',
+        '🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f} Football',
+      ],
+    ] as const) {
+      const both = holding(topic('held', held), topic('other', 'Other'));
+      expect([name, sentence(both, create(name))]).toEqual([name, 'accepted']);
+      expect([name, sentence(both, rename(name))]).toEqual([name, 'accepted']);
+    }
+  });
+
+  test('a name with nothing to see in it is not a name', () => {
+    for (const name of ['\u200b', '\u3164\ufe0f', '\u2800']) {
+      expect(sentence(state, create(name))).toBe(shape);
+      expect(sentence(state, rename(name))).toBe(shape);
+    }
+  });
+
+  test('a control character inside a name or a title is refused', () => {
+    for (const bad of ['a\u0000b', 'a\tb', 'a\u001bb', 'a\u007fb', 'a\u009bb']) {
+      expect(sentence(state, create(bad))).toBe(controlInName);
+      expect(sentence(state, rename(bad))).toBe(controlInName);
+      expect(sentence(state, retitle(bad))).toBe(controlInTitle);
+    }
+  });
+
+  test('a multilingual name, a joined emoji and direction marks are kept as written', () => {
+    for (const name of [
+      'Ｏｐｓ',
+      'می\u200cخواهم',
+      'क्\u200dष',
+      '👨\u200d👩\u200d👧 Family',
+      '\u2067שלום\u2069',
+      'Cafe\u0301 ❤\ufe0f',
+    ]) {
+      expect(events(state, create(name))).toMatchObject([{ _tag: 'TopicCreated', name }]);
+      expect(events(state, rename(name))).toMatchObject([{ _tag: 'TopicRenamed', name }]);
+      expect(events(state, retitle(name))).toMatchObject([{ _tag: 'ThreadRenamed', title: name }]);
+    }
+  });
+
+  test('a Topic keeps the name it has, and never conflicts with itself', () => {
+    const old = holding(
+      topic('fleet', 'Fleet'),
+      topic('other', 'Fle\u200bet'),
+      topic('tab', 'a\tb'),
+      topic('reserved', 'Unfiled\u200b'),
+    );
+    expect(events(old, rename('Fle\u200bet'))).toEqual([]);
+    expect(events(old, rename('a\tb', 'tab'))).toEqual([]);
+    expect(events(old, rename('Unfiled\u200b', 'reserved'))).toEqual([]);
+    // A changed name is checked, against the old lookalike too.
+    expect(sentence(old, rename('FLE\u200bET'))).toBe(taken);
+    expect(events(state, rename('FLEET', 'fleet'))).toMatchObject([{ name: 'FLEET' }]);
+  });
+
+  test('a Thread keeps the title it shows', () => {
+    const shown = { ...stateWith(), threadTitle: 'a\tb' };
+    expect(events(shown, retitle('a\tb'))).toEqual([]);
+    expect(sentence(shown, retitle('a\tc'))).toBe(controlInTitle);
+  });
+});

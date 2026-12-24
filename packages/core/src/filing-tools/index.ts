@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { Effect, Option, Schema } from 'effect';
 import { approvalArgument, defineTool, ToolError } from '../tools.ts';
 import type { ApprovalText } from '../tools.ts';
-import { isSingleLineName } from '../thread-store/decider.ts';
+import { hasControlCharacter, isSingleLineName } from '../thread-store/decider.ts';
 import type { CommandRejected } from '../thread-store/decider.ts';
 import type { OwnerChoiceCheck } from '../thread-store/events.ts';
 import type { StoreError, ThreadFiling, ThreadStore } from '../thread-store/store.ts';
+import { topicNamed, unfiledTopic } from '../thread-store/topic-name.ts';
 
 // Odin's own first tools that change something: they file the Agent's Threads
 // under Topics and give a Thread a title. All are of Tool class
@@ -24,9 +25,6 @@ export type FilingStore = Pick<
   typeof ThreadStore.Service,
   'execute' | 'threadFiling' | 'runPrincipal'
 >;
-
-/** The name that stands for no Topic. Topic names cannot be it. */
-const unfiled = 'Unfiled';
 
 const refused = (error: CommandRejected | StoreError) => new ToolError({ message: error.message });
 
@@ -80,18 +78,6 @@ function createTopic(store: FilingStore, agentName: string) {
   });
 }
 
-/** The id of the Topic of the Agent's named `name`, null for Unfiled, or none for a name no Topic has. */
-function destinationOf(
-  name: string,
-  topics: ReadonlyArray<{ id: string; name: string }>,
-): Option.Option<{ id: string | null; name: string }> {
-  const wanted = name.trim().toLowerCase();
-  if (wanted === unfiled.toLowerCase()) {
-    return Option.some({ id: null, name: unfiled });
-  }
-  return Option.fromNullishOr(topics.find((topic) => topic.name.toLowerCase() === wanted));
-}
-
 /** What the check of `move_thread` reads of the Thread `filing` for a move to `topic`. */
 function topicCheck(filing: ThreadFiling, topic: string): OwnerChoiceCheck {
   const { topicId, topicByOwner, topics } = filing;
@@ -101,7 +87,7 @@ function topicCheck(filing: ThreadFiling, topic: string): OwnerChoiceCheck {
     byOwner: topicByOwner,
     raised:
       topicByOwner &&
-      Option.match(destinationOf(topic, topics), {
+      Option.match(topicNamed(topic, topics), {
         onNone: () => false,
         onSome: (destination) => destination.id !== topicId,
       }),
@@ -117,7 +103,7 @@ function ownersTopic(recorded: OwnerChoiceCheck | null, filing: Option.Option<Th
     return '';
   }
   if (recorded.value === null) {
-    return ` You left it ${unfiled}.`;
+    return ` You left it ${unfiledTopic}.`;
   }
   const { value } = recorded;
   const topic = Option.getOrUndefined(filing)?.topics.find(({ id }) => id === value);
@@ -160,10 +146,10 @@ function moveThread(store: FilingStore, agentName: string, ownThreadId: string) 
         ) {
           return yield* new ToolError({ message: changedWhileWaiting.topic });
         }
-        const destination = destinationOf(topic, filing.topics);
+        const destination = topicNamed(topic, filing.topics);
         if (Option.isNone(destination)) {
           return yield* new ToolError({
-            message: `No Topic is named “${topic.trim()}”. Create it with create_topic, or use “${unfiled}”.`,
+            message: `No Topic is named “${topic.trim()}”. Create it with create_topic, or use “${unfiledTopic}”.`,
           });
         }
         const { id, name } = destination.value;
@@ -188,7 +174,7 @@ function moveThread(store: FilingStore, agentName: string, ownThreadId: string) 
           const name = Option.match(filing, {
             onNone: () => topic.trim(),
             onSome: (found) =>
-              Option.match(destinationOf(topic, found.topics), {
+              Option.match(topicNamed(topic, found.topics), {
                 onNone: () => topic.trim(),
                 onSome: (destination) => destination.name,
               }),
@@ -221,7 +207,11 @@ function titleCheck(filing: ThreadFiling, title: string): OwnerChoiceCheck {
     choice: 'title',
     value: filing.title,
     byOwner: filing.titleByOwner,
-    raised: filing.titleByOwner && isSingleLineName(wanted) && wanted !== filing.title,
+    raised:
+      filing.titleByOwner &&
+      wanted !== filing.title &&
+      isSingleLineName(wanted) &&
+      !hasControlCharacter(wanted),
   };
 }
 

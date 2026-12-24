@@ -331,3 +331,14 @@ test('the history tools show a given title', async () => {
   expect(listed).toMatchObject({ threads: [{ threadId: 't1', title: 'Ferry plans' }] });
   expect(read).toMatchObject({ threadId: 't1', title: 'Ferry plans' });
 });
+
+test('a title with a control character is refused and the title stays', async () => {
+  await withStore(start);
+  await withStore(execute(rename('Ferry plans')));
+  const before = await withStore(view);
+  expect(await withStore(rejected(rename('Ferry\u001b[31m plans')))).toMatchObject({
+    rule: 'InvalidTitle',
+    message: 'Choose a title without control characters.',
+  });
+  expect(await withStore(view)).toEqual(before);
+});

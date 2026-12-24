@@ -50,7 +50,7 @@ function stopCompaction(text: string | undefined) {
     const stop = yield* makeRunStop;
     yield* store.executeAll([
       { _tag: 'ConfigureAgent', agent },
-      ...turn({ thread: 't1', n: 1, said: 'Old question', replied: 'content. '.repeat(5000) }),
+      ...turn({ thread: 't1', n: 1, said: 'Old question', replied: 'content. '.repeat(4500) }),
       ...openTurn,
     ]);
     const before = yield* replyContext('t1');

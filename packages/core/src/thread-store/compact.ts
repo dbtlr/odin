@@ -2,27 +2,20 @@ import { randomUUID } from 'node:crypto';
 import { convertSchemaToJsonSchema } from '@tanstack/ai';
 import type { FetchWrapper, ModelMessage } from '@tanstack/ai';
 import { Clock, Effect, Ref } from 'effect';
+import { briefRequestTokens } from '../compaction.ts';
 import type { Compaction } from '../compaction.ts';
+import type { AttachmentRef } from '../attachments.ts';
 import { nothingHeard } from '../model-answer.ts';
+import { estimateTokens, messageTokens } from '../model-window.ts';
 import type { ToolRegistry } from '../tools.ts';
 import { briefMessage, replyContext } from './model-messages.ts';
 import { ThreadStore } from './store.ts';
 
-// A provider-independent estimate. Images consume visual tokens rather than
-// the tokens of their base64 encoding. Allow for framing on every message.
-const textTokens = (text: string) => Math.ceil(Buffer.byteLength(text) / 4);
+/** The share of the reply model's window at which Compaction starts. */
+const triggerShare = 0.75;
 
-function messageTokens(message: ModelMessage): number {
-  const { content, ...metadata } = message;
-  const body =
-    typeof content === 'string'
-      ? textTokens(content)
-      : (content ?? []).reduce(
-          (size, part) => size + (part.type === 'image' ? 1600 : textTokens(JSON.stringify(part))),
-          0,
-        );
-  return textTokens(JSON.stringify(metadata)) + body + 4;
-}
+/** Room to leave in a window for the brief. */
+const briefRoom = (window: number) => Math.min(2048, window * 0.04);
 
 /** Indexes come from stored Inputs. A reopened image can add a user-role
  * message to a request without starting another Run. */
@@ -34,11 +27,11 @@ export function planCompaction(
 ) {
   const sizes = messages.map(messageTokens);
   const total = fixed + sizes.reduce((sum, size) => sum + size, 0);
-  if (total < window * 0.75 || starts.length < 2) {
+  if (total < window * triggerShare || starts.length < 2) {
     return { total, keepFrom: 0 };
   }
   // Reserve space for the new brief before filling the remainder from the end.
-  let remaining = window * 0.375 - fixed - Math.min(2048, window * 0.04);
+  let remaining = window * 0.375 - fixed - briefRoom(window);
   let keepFrom = messages.length;
   for (let i = starts.length - 1; i > 0; i--) {
     const start = starts[i];
@@ -58,7 +51,9 @@ export function fixedTokens(instructions: string, tools: ToolRegistry) {
     type: 'function',
     function: { name, description, parameters: convertSchemaToJsonSchema(inputSchema) },
   }));
-  return textTokens(instructions) + (offered.length ? textTokens(JSON.stringify(offered)) : 0);
+  return (
+    estimateTokens(instructions) + (offered.length ? estimateTokens(JSON.stringify(offered)) : 0)
+  );
 }
 
 interface Check {
@@ -74,40 +69,28 @@ interface Check {
 const contextTooLarge =
   'This Thread still exceeds the model’s context window. Start a new Thread with less material or choose a model with a larger window.';
 
-/** Called after all tool results are in, before starting the reply it prepares. */
-export function prepareReply(check: Check) {
+const writerTooSmall = ({ provider, model, writerWindow }: Compaction) =>
+  `The brief writer’s context window (${writerWindow} tokens for ${provider} / ${model}) is too small to take the next earlier Run. Set compaction.model to a model with a larger window, or correct its entry in compaction.windows.`;
+
+/** One Model call that writes a brief of `input`, committed with `covered`
+ * when the brief is usable. The last pass must also make the Context smaller:
+ * an earlier one can cover less than its brief takes and still lead there. */
+function writeBrief(
+  check: Check,
+  input: string,
+  covered: {
+    readonly through: number;
+    readonly next: number;
+    readonly refs: ReadonlyArray<AttachmentRef>;
+    readonly retained: ReadonlyArray<ModelMessage>;
+    readonly total: number;
+    readonly last: boolean;
+  },
+) {
   return Effect.gen(function* () {
     const { threadId, runId, model, fixed } = check;
+    const { through, next, refs, retained, total, last } = covered;
     const store = yield* ThreadStore;
-    const { history, summary, messages } = yield* replyContext(threadId);
-    const offset = summary === null ? 0 : 1;
-    const starts = history.flatMap((row, i) => (row.role === 'user' ? [i + offset] : []));
-    const { total, keepFrom } = planCompaction(messages, starts, fixed, model.window);
-    const unchanged = (error?: string | null) => {
-      if (total < model.window) {
-        return messages;
-      }
-      return error
-        ? `Compaction failed. ${error} The unchanged Thread exceeds the model’s context window. Resolve the Compaction error and try again.`
-        : contextTooLarge;
-    };
-    if (!keepFrom) {
-      return unchanged();
-    }
-    // A failed attempt stays failed through Approval and restart continuations.
-    const priorFailure = (yield* store.modelCalls(runId)).find(
-      (c) => c.purpose === 'compaction' && c.outcome === 'failed',
-    );
-    if (priorFailure) {
-      return unchanged(priorFailure.error);
-    }
-    const cut = keepFrom - offset;
-    const through = history[cut - 1].sequence;
-    const next = history[cut].sequence;
-    const refs = (yield* store.threadAttachments(threadId)).flatMap((row) =>
-      row.sequence < next ? row.attachments : [],
-    );
-    const input = JSON.stringify({ previousBrief: summary, history: history.slice(0, cut) });
     const id = randomUUID();
     const startedAt = yield* Clock.currentTimeMillis;
     yield* store.startModelCall({
@@ -153,11 +136,11 @@ export function prepareReply(check: Check) {
       .join('')
       .trim();
     const replacement = briefMessage(brief, refs);
-    const retained = messages.slice(keepFrom);
     const reduced =
       fixed + messageTokens(replacement) + retained.reduce((n, m) => n + messageTokens(m), 0);
     const error =
-      heard.error ?? (reduced >= total ? 'The working brief did not reduce the Context.' : null);
+      heard.error ??
+      (last && reduced >= total ? 'The working brief did not reduce the Context.' : null);
     yield* Effect.uninterruptible(
       store.endModelCall(
         {
@@ -175,13 +158,86 @@ export function prepareReply(check: Check) {
           : [],
       ),
     );
-    if (error !== null) {
-      console.error(`Compaction failed for Run ${runId}: ${error}`);
-      return unchanged(error);
+    return { error, reduced, messages: [replacement, ...retained] };
+  });
+}
+
+/**
+ * Called after all tool results are in, before starting the reply it prepares.
+ * When the writer cannot take all the history to cover, it is covered in
+ * passes: each commits a brief that the next one starts from.
+ */
+export function prepareReply(check: Check) {
+  return Effect.gen(function* () {
+    const { threadId, runId, model, fixed } = check;
+    const store = yield* ThreadStore;
+    // The first Input the reply's own plan keeps. No pass covers past it.
+    let wanted: number | undefined;
+    for (;;) {
+      const { history, summary, messages } = yield* replyContext(threadId);
+      const offset = summary === null ? 0 : 1;
+      const starts = history.flatMap((row, i) => (row.role === 'user' ? [i + offset] : []));
+      const plan = planCompaction(messages, starts, fixed, model.window);
+      const { total } = plan;
+      const unchanged = (reason: string) => (total < model.window ? messages : reason);
+      const failed = (error: string | null) =>
+        unchanged(
+          error
+            ? `Compaction failed. ${error} The Thread exceeds the model’s context window. Resolve the Compaction error and try again.`
+            : contextTooLarge,
+        );
+      if (wanted === undefined) {
+        if (!plan.keepFrom) {
+          return unchanged(contextTooLarge);
+        }
+        wanted = history[plan.keepFrom - offset].sequence;
+      }
+      // A failed attempt stays failed through Approval and restart continuations.
+      const priorFailure = (yield* store.modelCalls(runId)).find(
+        (c) => c.purpose === 'compaction' && c.outcome === 'failed',
+      );
+      if (priorFailure) {
+        return failed(priorFailure.error);
+      }
+      const keepFrom = history.findIndex((row) => row.sequence === wanted) + offset;
+      // The longest prefix of whole Runs whose request the writer can hold.
+      // Reports before the first Run are a prefix of their own.
+      let cut = 0;
+      let input = '';
+      for (const start of starts.filter((start) => start > offset && start <= keepFrom).reverse()) {
+        input = JSON.stringify({
+          previousBrief: summary,
+          history: history.slice(0, start - offset),
+        });
+        if (briefRequestTokens(input) + briefRoom(model.writerWindow) <= model.writerWindow) {
+          cut = start - offset;
+          break;
+        }
+      }
+      if (!cut) {
+        const reason = writerTooSmall(model);
+        console.error(`Compaction skipped for Run ${runId}: ${reason}`);
+        return unchanged(reason);
+      }
+      const next = history[cut].sequence;
+      const refs = (yield* store.threadAttachments(threadId)).flatMap((row) =>
+        row.sequence < next ? row.attachments : [],
+      );
+      const pass = yield* writeBrief(check, input, {
+        through: history[cut - 1].sequence,
+        next,
+        refs,
+        retained: messages.slice(cut + offset),
+        total,
+        last: next === wanted,
+      });
+      if (pass.error !== null) {
+        console.error(`Compaction failed for Run ${runId}: ${pass.error}`);
+        return failed(pass.error);
+      }
+      if (next === wanted || pass.reduced < model.window * triggerShare) {
+        return pass.reduced < model.window ? pass.messages : contextTooLarge;
+      }
     }
-    if (reduced >= model.window) {
-      return contextTooLarge;
-    }
-    return [replacement, ...retained];
   });
 }

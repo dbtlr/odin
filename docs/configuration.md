@@ -234,9 +234,9 @@ Odin automatically [compacts a long Thread](thread-store.md#compaction). The opt
 }
 ```
 
-Use the exact provider name and model id. Set each window to the total context capacity in tokens for that endpoint. The catalog supplies no limits. An unknown window uses `fallbackWindow` (128,000 by default) with a server warning. At that default, the estimated trigger is 96,000 input tokens and the target after Compaction is about 48,000. A lower limit may be needed for smaller models.
+Use the exact provider name and model id. Set each window to the total context capacity in tokens for that endpoint. The catalog supplies no limits. Two windows matter: that of the Agent’s current model, which decides when to compact and how much to keep, and that of the model that writes the brief, which decides how much history one call takes. They are the same entry when `model` is omitted. An unknown window of either uses `fallbackWindow` (128,000 by default) with a server warning. At that default, the estimated trigger is 96,000 input tokens and a Compaction done in one pass aims for about 48,000. Several passes stop as soon as the input is below the trigger. A lower limit may be needed for smaller models.
 
-Omit `model` to use the Agent’s current provider and model. An override sends the history to that provider. Choose a model with room for the earlier messages. A bad Compaction setting warns and falls back to defaults. A valid override whose model call fails follows the [failure rule](thread-store.md#compaction).
+Omit `model` to use the Agent’s current provider and model. An override sends the history to that provider. A writer with a smaller window covers the history in [several passes](thread-store.md#compaction). Its window must hold the previous brief and at least the next whole earlier Run, so choose a model with room for your longest Runs. A bad Compaction setting warns and falls back to defaults. A valid override whose model call fails follows the [failure rule](thread-store.md#compaction).
 
 ## The Judge
 

@@ -202,6 +202,7 @@ test('stopping during Compaction ends only its Model call and never publishes a 
         compaction: {
           ...modelSelection,
           window: 12_000,
+          writerWindow: 12_000,
           instructions: agent.instructions,
           summarize: () => Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
         },
@@ -373,7 +374,15 @@ test('after an Approval and restart the whole tool exchange survives Compaction 
 test('a failed Compaction names the missing key when the Thread cannot fit unchanged', async () => {
   await withStore(
     Effect.gen(function* () {
-      const store = yield* history;
+      const store = yield* ThreadStore;
+      // Two Runs, so the writer can take the first although both overflow the window.
+      const half = large.slice(0, large.length / 2);
+      yield* store.executeAll([
+        { _tag: 'ConfigureAgent', agent },
+        ...turn({ thread: 't1', n: 1, said: 'Keep this fact', replied: half }),
+        ...turn({ thread: 't1', n: 2, said: 'And this', replied: half }),
+        ...openTurn.filter(({ _tag }) => _tag !== 'OpenThread'),
+      ]);
       const chunks = yield* Stream.runCollect(replyStream('r1', 'unused', 8000, {}));
       expect(chunks).toMatchObject([
         { type: 'RUN_ERROR', message: expect.stringContaining('Compaction requires TEST_KEY') },

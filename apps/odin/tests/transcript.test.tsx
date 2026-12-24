@@ -27,6 +27,18 @@ test('a stopped reply keeps its text and offers Send again only while latest', a
   view.rerender(<Reply identity={identity} entry={entry} />);
   expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull();
 });
+test('a bulleted list in a reply keeps its list role, and a numbered one keeps its markers', () => {
+  render(
+    <Reply
+      identity={identity}
+      entry={{ ...entry, replies: ['- one\n- two\n\nThen:\n\n3. three\n4. four'] }}
+    />,
+  );
+  const [bulleted, numbered] = screen.getAllByRole('list');
+  expect(bulleted.getAttribute('role')).toBe('list');
+  expect(bulleted.textContent).toContain('one');
+  expect(numbered.getAttribute('start')).toBe('3');
+});
 test('a failed retry opens to its reason, with no stale partial reply', () => {
   render(
     <Reply

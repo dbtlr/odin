@@ -80,7 +80,7 @@ interface TrayProps {
 }
 export function Tray({ attachments, removable, onRemove, disc }: TrayProps) {
   return (
-    <ul className="tray" aria-label="Attachments">
+    <ul className="tray" aria-label="Attachments" role="list">
       {attachments.map((attachment) => (
         <li key={attachment.key} className="tile" data-kind={attachment.kind}>
           {attachment.kind === 'image' ? (

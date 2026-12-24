@@ -148,9 +148,30 @@ test('a Schedule’s page names its action, destination and posting, and its run
   );
   expect(screen.getByText('Findings and failures only')).toBeTruthy();
   const runs = screen.getAllByRole('listitem').map((item) => item.textContent);
-  expect(runs[0]).toMatch(/Finding.*Reported at/);
+  expect(runs[0]).toMatch(/Reported(?! at).*Reported at/);
   expect(runs[1]).toMatch(/Nothing to report.*No post/);
   expect(runs[2]).toMatch(/Failed.*Reported at/);
+});
+
+test('Approved action names each tool in full, so two with one display name read apart', async () => {
+  serve(() =>
+    view({
+      catalog: [
+        ...catalog,
+        { name: 'shed_disk_usage', title: 'Check disk usage', connection: 'shed' },
+        { name: 'shed_untitled', connection: 'shed' },
+      ],
+    }),
+  );
+  const { user } = await openChat({ url: '/chat?schedules=true&schedule=disk&page=action' });
+  await user.click(await screen.findByRole('combobox', { name: 'Tool' }));
+  const options = await screen.findAllByRole('option');
+  expect(options.map((option) => option.textContent)).toEqual([
+    'Check disk usage lab_disk_usage',
+    'List saved articles lab_list_saved',
+    'Check disk usage shed_disk_usage',
+    'shed_untitled',
+  ]);
 });
 
 test('Run history loads earlier runs a page at a time, and a refresh repeats none', async () => {

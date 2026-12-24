@@ -502,7 +502,7 @@ function Verdicts({
         </p>
       )}
       {verdicts && verdicts.length > 0 && (
-        <ul className="verdicts">
+        <ul className="verdicts" role="list">
           {verdicts.map((verdict) => (
             <li key={`${verdict.at}-${verdict.tool}`} className="verdict">
               {verdict.verdict === 'run' ? <Check /> : <ApprovalGlyph />}
@@ -752,7 +752,7 @@ export function PolicyPage({ policy, phone, thread, name, request, onRequestOpen
                 ? 'When no rule without a Workspace matches, Odin starts with these defaults. Workspace rules can only make them stricter.'
                 : 'Odin’s defaults decide. Any rule above outranks them, and they can’t be edited.'}
             </p>
-            <ul className="default-sentences">
+            <ul className="default-sentences" role="list">
               {defaultSentences(view.defaults).map((sentence) => (
                 <li key={sentence}>{sentence}</li>
               ))}

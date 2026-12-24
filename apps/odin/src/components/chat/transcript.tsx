@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { Button } from '@ui-sdk/react/button';
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from '@ui-sdk/react/collapsible';
 import Markdown from 'react-markdown';
+import type { Components } from 'react-markdown';
 import type { PageIdentity } from '../../server/agent-identity.ts';
 import { AgentAvatar } from '../agent-avatar.tsx';
 import { SendArrow } from './composer.tsx';
@@ -115,7 +116,7 @@ function Details({
     );
   });
   return (
-    <ol>
+    <ol role="list">
       {entry.restartedAt && <li>Server restarted at {clock(entry.restartedAt)}</li>}
       <li>
         {entry.restartedAt ? 'Continued' : 'Started'} at {clock(entry.startedAt)}
@@ -128,11 +129,16 @@ function Details({
   );
 }
 
+/** The dots of a bulleted list are drawn, not markers, so its role says that it is a list. */
+const proseParts: Components = {
+  ul: ({ children }) => <ul role="list">{children}</ul>,
+};
+
 /** Markdown the Agent wrote, as the Thread shows it. */
 export function Prose({ text, live }: { readonly text: string; readonly live?: boolean }) {
   return (
     <div className="prose" data-live={!!live}>
-      <Markdown skipHtml disallowedElements={['img']}>
+      <Markdown skipHtml disallowedElements={['img']} components={proseParts}>
         {text}
       </Markdown>
     </div>

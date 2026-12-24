@@ -68,7 +68,7 @@ export function ProposalFacts({
           <>
             <dt>Tools</dt>
             <dd>
-              <ul className="slip-tools">
+              <ul className="slip-tools" role="list">
                 {scope.access.tools.map((tool) => (
                   <li key={tool}>
                     <ToolName name={tool} title={titles[tool]} />

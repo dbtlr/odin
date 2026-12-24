@@ -99,6 +99,7 @@ function Choice<T extends string>({
   onChange,
   hint,
   className,
+  option,
 }: {
   readonly label: string;
   readonly value: T;
@@ -106,6 +107,8 @@ function Choice<T extends string>({
   readonly onChange: (value: T) => void;
   readonly hint?: ReactNode;
   readonly className?: string;
+  /** What the open menu shows for a choice, when its text alone does not identify it. */
+  readonly option?: (value: T) => ReactNode;
 }) {
   return (
     <Field className={`setting ${className ?? ''}`}>
@@ -126,7 +129,7 @@ function Choice<T extends string>({
         <SelectContent className="menu">
           {choices.map(([key, text]) => (
             <SelectItem key={key} value={key}>
-              {text}
+              {option?.(key) ?? text}
             </SelectItem>
           ))}
         </SelectContent>
@@ -991,6 +994,11 @@ export function ActionPage({
           label="Tool"
           value={work.action.tool}
           choices={tools.map((each) => [each.name, each.title ?? each.name] as const)}
+          option={(name) => (
+            <span className="tool-option">
+              <ToolName name={name} title={tools.find((each) => each.name === name)?.title} />
+            </span>
+          )}
           hint={<span className="mono">{work.action.tool}</span>}
           onChange={(name) => setWork({ ...work.action, tool: name }, null)}
         />

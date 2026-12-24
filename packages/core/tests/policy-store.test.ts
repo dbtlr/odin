@@ -43,7 +43,7 @@ const withUnreadable = {
   ],
 } as const;
 const unreadableWarning =
-  'The policy’s rule 2 cannot be read: it names the Tool class "destructive", which is not read, reversible-scoped or consequential. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.';
+  'The policy’s rule 2 cannot be read: it names the Tool class "destructive", which is not read, reversible-scoped or consequential. The other rules still apply. Until the rule is fixed, every tool call that is not denied asks the owner first, except reads in the owner’s chats and Schedules. Direct calls are refused.';
 
 const policyLog = Effect.flatMap(ThreadStore, (store) =>
   Effect.map(store.events, (events) =>

@@ -342,8 +342,8 @@ const rows: ReadonlyArray<Row> = [
     rule: { source: 'file', rule: 4 },
   },
 
-  // An unreadable rule: the readable rules apply, and no call other than a
-  // read runs without asking.
+  // An unreadable rule: the readable rules apply, and no call runs without
+  // asking other than a read by a Principal that is not a Caller.
   {
     name: 'an unreadable rule raises an allow to ask',
     rules: [{ toolClass: 'destructive', outcome: 'deny' }, { outcome: 'allow' }],
@@ -377,6 +377,40 @@ const rows: ReadonlyArray<Row> = [
     tool: lookup,
     outcome: 'allow',
     rule: { source: 'default', row: 'owner-read' },
+  },
+  {
+    name: 'an unreadable rule leaves a Schedule’s read allowed',
+    rules: [{ principal: 'admin', outcome: 'deny' }],
+    principal: nightly,
+    tool: lookup,
+    outcome: 'allow',
+    rule: { source: 'default', row: 'schedule-read' },
+  },
+  {
+    name: 'an unreadable rule raises a Caller’s allowed read to ask',
+    rules: [{ principal: 'admin', outcome: 'deny' }],
+    principal: ciCaller,
+    tool: lookup,
+    outcome: 'ask',
+    rule: { source: 'default', row: 'any-read' },
+    raised: true,
+  },
+  {
+    name: 'an unreadable rule raises a Caller’s reviewed read to ask',
+    rules: [{ wat: true }, { principal: { caller: 'ci' }, outcome: 'review' }],
+    principal: ciCaller,
+    tool: lookup,
+    outcome: 'ask',
+    rule: { source: 'file', rule: 2 },
+    raised: true,
+  },
+  {
+    name: 'an unreadable rule leaves a Caller’s denied read denied',
+    rules: [{ wat: true }, { principal: 'caller', outcome: 'deny' }],
+    principal: ciCaller,
+    tool: lookup,
+    outcome: 'deny',
+    rule: { source: 'file', rule: 2 },
   },
   {
     name: 'an unreadable rule leaves a read that a rule denies denied',
@@ -489,10 +523,11 @@ describe('reading the policy section', () => {
     expect(table.rules).toEqual([]);
   });
 
-  test('an unreadable section leaves no call but a read to run without asking', () => {
+  test('an unreadable section leaves no call to run without asking but a read that is not a Caller’s', () => {
     const table = readPolicy('allow everything');
     expect(decidePolicy({ table, principal: owner, tool: rename }).outcome).toBe('ask');
     expect(decidePolicy({ table, principal: owner, tool: lookup }).outcome).toBe('allow');
+    expect(decidePolicy({ table, principal: ciCaller, tool: lookup }).outcome).toBe('ask');
   });
 
   test('a readable rule is kept in the shape the table records', () => {
@@ -524,13 +559,13 @@ describe('warnings for an unreadable table', () => {
       rules: [{ outcome: 'allow' }, { toolClass: 'destructive', outcome: 'deny' }],
     });
     expect(policyWarnings(table)).toEqual([
-      'The policy’s rule 2 cannot be read: it names the Tool class "destructive", which is not read, reversible-scoped or consequential. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.',
+      'The policy’s rule 2 cannot be read: it names the Tool class "destructive", which is not read, reversible-scoped or consequential. The other rules still apply. Until the rule is fixed, every tool call that is not denied asks the owner first, except reads in the owner’s chats and Schedules. Direct calls are refused.',
     ]);
   });
 
   test('an unreadable section warns once', () => {
     expect(policyWarnings(readPolicy(7))).toEqual([
-      'The policy section cannot be read: it is not an object with a rules list. Until it is fixed every tool call other than a read asks the owner first.',
+      'The policy section cannot be read: it is not an object with a rules list. Until it is fixed, every tool call asks the owner first, except reads in the owner’s chats and Schedules. Direct calls are refused.',
     ]);
   });
 

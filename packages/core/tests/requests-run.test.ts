@@ -85,6 +85,7 @@ function runLoop({
   policy = defaultPolicy,
   step = 1,
   judge,
+  newToolCallId = toolCallIds(),
 }: {
   readonly runId?: string;
   readonly responses: ReadonlyArray<ScriptedReply>;
@@ -92,6 +93,7 @@ function runLoop({
   readonly policy?: PolicyInForce;
   readonly step?: number;
   readonly judge?: Judge;
+  readonly newToolCallId?: () => string;
 }) {
   const registry = toolRegistry(tools);
   const model = scriptedCompletions(responses);
@@ -103,7 +105,7 @@ function runLoop({
       step,
       model: modelSelection,
       tools: registry,
-      newToolCallId: toolCallIds(),
+      newToolCallId,
       newApprovalId: () => 'approval-1',
       ...(judge !== undefined && { judge }),
       chunks: (wrapFetch) =>
@@ -205,6 +207,54 @@ test.each([
     ]);
   },
 );
+
+test('while a rule cannot be read a Request’s read waits for the owner, and after it is removed the next one does not', async () => {
+  const broken = policyInForce(
+    readPolicy({ rules: [{ toolClass: 'destructive', outcome: 'deny' }] }),
+  );
+  const result = await withStore(
+    Effect.gen(function* () {
+      const store = yield* ThreadStore;
+      yield* setUp;
+      yield* send('q1', 'What is a norn?');
+      yield* runLoop({
+        responses: [call('lookup', { word: 'norn' })],
+        tools: [lookup],
+        policy: broken,
+      });
+      const parked = yield* request;
+      const continued = yield* answerApproval({
+        approvalId: 'approval-1',
+        answer: 'approved',
+        principal: owner,
+        inForce,
+        newLiveOutputId: () => 'live-2',
+      });
+      yield* runLoop({
+        responses: [{ text: 'A weaver of fate.' }],
+        tools: [lookup],
+        policy: broken,
+        step: Option.getOrThrow(continued).step + 1,
+      });
+      const done = yield* request;
+      yield* send('q2', 'And a skald?', 'q1');
+      yield* runLoop({
+        runId: 'r-q2',
+        responses: [call('lookup', { word: 'skald' }), { text: 'A poet.' }],
+        tools: [lookup],
+        newToolCallId: () => 'odin-call-2',
+      });
+      const next = yield* store.request({ caller: name, id: 'q2' });
+      return { parked, done, next, approvals: yield* store.approvals('t1') };
+    }),
+  );
+  expect(result.parked).toMatchObject({ status: 'waiting', reply: null });
+  expect(result.done).toMatchObject({ status: 'completed', reply: 'A weaver of fate.' });
+  expect(Option.getOrThrow(result.next)).toMatchObject({ status: 'completed', reply: 'A poet.' });
+  expect(result.approvals).toMatchObject([
+    { toolName: 'lookup', why: { source: 'policy', raisedForUnreadableRule: true } },
+  ]);
+});
 
 test('text before a tool call is never the reply, even when the last turn says nothing', async () => {
   const result = await withStore(

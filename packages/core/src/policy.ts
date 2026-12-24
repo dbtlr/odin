@@ -271,8 +271,8 @@ const workspaceEffects: Readonly<Record<PolicyOutcome, string>> = {
 export function policyWarnings(table: PolicyTable): ReadonlyArray<string> {
   const warnings = table.unreadable.map(({ rule, problem }) =>
     rule === null
-      ? `The policy section cannot be read: it ${problem}. Until it is fixed every tool call other than a read asks the owner first.`
-      : `The policy’s rule ${rule} cannot be read: it ${problem}. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.`,
+      ? `The policy section cannot be read: it ${problem}. Until it is fixed, every tool call asks the owner first, except reads in the owner’s chats and Schedules. Direct calls are refused.`
+      : `The policy’s rule ${rule} cannot be read: it ${problem}. The other rules still apply. Until the rule is fixed, every tool call that is not denied asks the owner first, except reads in the owner’s chats and Schedules. Direct calls are refused.`,
   );
   for (const { rule, workspace, outcome } of table.rules) {
     if (workspace !== null) {
@@ -448,9 +448,11 @@ export function evaluatePolicy({ table, principal, tool }: PolicyCall, approvedF
   const decided = fromFile
     .filter((rule) => rule.workspace !== null)
     .reduce<Candidate>(stricter, base);
+  // The unreadable rule might have kept this Caller from this read, so only
+  // the other Principals' reads are exempt.
   const raise =
     table.unreadable.length > 0 &&
-    tool.toolClass !== 'read' &&
+    (tool.toolClass !== 'read' || principal.kind === 'caller') &&
     (decided.outcome === 'allow' || decided.outcome === 'review');
   const outcome = raise ? 'ask' : decided.outcome;
   return {

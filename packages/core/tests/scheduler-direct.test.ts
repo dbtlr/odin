@@ -10,7 +10,7 @@ import {
   pauseSchedule,
 } from '../src/schedules/operations.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
-import { defaultPolicy } from '../src/policy.ts';
+import { defaultPolicy, policyInForce, readPolicy } from '../src/policy.ts';
 import type { ScheduleDefinition } from '../src/schedules/model.ts';
 import { agent, openTurn, tempStoreRunner } from './fixtures.ts';
 import { diskCheck } from './fixtures/schedules.ts';
@@ -74,6 +74,35 @@ test('a direct report posts the tool result with no model, and returns a settled
   expect(result.private).toMatchObject([
     { name: 'fleet_disk_usage', decision: 'allow', outcome: 'returned' },
   ]);
+});
+
+test.each([
+  ['while a Policy rule cannot be read', [{ toolClass: 'nonsense', outcome: 'deny' }]],
+  ['after that rule is removed', []],
+])('a Schedule’s fixed read runs unasked %s', async (_when, rules) => {
+  const { tool, calls } = disk(() => '/var is 91% full.');
+  const { scheduler } = testScheduler({
+    tools: [tool],
+    policy: policyInForce(readPolicy({ rules })),
+  });
+  const result = await withStore(
+    at(
+      '2027-01-04T06:00:00.000Z',
+      Effect.gen(function* () {
+        yield* setUp();
+        yield* setTime('2027-01-04T07:30:00.000Z');
+        yield* scheduler.tick('Odin');
+        const store = yield* ThreadStore;
+        return {
+          ...(yield* readBack('x1', 'disk-thread')),
+          approvals: yield* store.approvals('x1'),
+        };
+      }),
+    ),
+  );
+  expect(calls).toHaveLength(1);
+  expect(result.approvals).toEqual([]);
+  expect(result.reports.map(({ text }) => text)).toEqual(['/var is 91% full.']);
 });
 
 test('in findings-and-failures mode an explicit quiet success stays private and leaves the Thread settled', async () => {

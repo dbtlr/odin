@@ -440,8 +440,8 @@ function UnreadableBlock({
       <p>{problemSentence(entry.problem)}</p>
       <code className="written">{entry.written}</code>
       <p className="unreadable-effect">
-        Until you fix it, calls that would run or go to the Judge ask you first, except reads.
-        Denied calls stay denied.
+        Until you fix it, calls that would run or go to the Judge ask you first, except reads in
+        your chats and Schedules. Direct calls are refused. Denied calls stay denied.
       </p>
       <div className="unreadable-actions">
         <Button className="outline-action" onClick={onRemove}>

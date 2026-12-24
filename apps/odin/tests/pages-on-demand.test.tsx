@@ -100,3 +100,39 @@ test('a page whose code has loaded renders without suspending', async () => {
   expect(element.textContent).toBe('Hello, Mira.');
   expect(load).toHaveBeenCalledTimes(1);
 });
+
+test('a preload that succeeds while the failure shows is kept when the page renders again', async () => {
+  const load = vi
+    .fn<() => Promise<typeof Greeting>>()
+    .mockRejectedValueOnce(new TypeError('Failed to fetch dynamically imported module'))
+    .mockResolvedValue(Greeting);
+  const Page = onDemand(load);
+  const { element, root } = show(Page);
+  await textOf(element, 'This page could not load.');
+
+  await Page.preload();
+  for (const name of ['Mira', 'Nova']) {
+    root.render(
+      <Suspense fallback={null}>
+        <Page name={name} />
+      </Suspense>,
+    );
+    await textOf(element, `Hello, ${name}.`);
+  }
+
+  expect(load).toHaveBeenCalledTimes(2);
+});
+
+test('a page that waits for its code logs nothing when the code arrives', async () => {
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const Page = onDemand(async () => {
+    await pause(10);
+    return Greeting;
+  });
+
+  const { element } = show(Page);
+  await textOf(element, 'Hello, Mira.');
+
+  expect(logged).not.toHaveBeenCalled();
+  logged.mockRestore();
+});

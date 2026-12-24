@@ -80,7 +80,12 @@ const drafts = (count: number): Array<ScriptedReply> =>
 
 /** A model with a small window, whose provider refuses a request that would
  * not leave a quarter of the window free. */
-function daily(window: number, replies: ReadonlyArray<ScriptedReply> = drafts(40)) {
+function daily(
+  window: number,
+  replies: ReadonlyArray<ScriptedReply> = drafts(40),
+  /** Runs while a Model call is open, before its answer arrives. */
+  during?: (call: number) => Promise<void>,
+) {
   const scripted = scriptedCompletions(replies);
   const requests: Array<string> = [];
   const state = { refused: 0 };
@@ -94,6 +99,7 @@ function daily(window: number, replies: ReadonlyArray<ScriptedReply> = drafts(40
           state.refused += 1;
           return Response.json({ error: { message: 'too large' } }, { status: 400 });
         }
+        await during?.(requests.length);
         return answer(input, init);
       });
   const model: ProfileModel = {
@@ -281,4 +287,28 @@ test('opens a store from before batches with its records intact', async () => {
   const after = await run('2026-01-01');
   expect(after.attempt).toMatchObject({ outcome: 'finished' });
   expect(after.batches).toHaveLength(1);
+});
+
+test('a profile saved between batches is kept, and the next day starts over from it', async () => {
+  await saveMany();
+  const { run, requests } = daily(6000, drafts(40), async (request) => {
+    if (request === 2) {
+      await Effect.runPromise(
+        call(
+          memory().tools,
+          'save_memory',
+          { id: 'saved', when: 'For reports', text: 'Saved.', profile: 'Saved by the Agent.' },
+          Schema.Unknown,
+        ),
+      );
+    }
+  });
+  const { attempt, batches } = await run('2026-01-01');
+  expect(batches.length).toBeGreaterThan(2);
+  expect(attempt).toMatchObject({ outcome: 'failed' });
+  expect(await profile()).toBe('Saved by the Agent.');
+  const first = requests.length;
+  expect((await run('2026-01-02')).attempt).toMatchObject({ outcome: 'finished' });
+  expect(sent(requests[first] ?? '').profile).toBe('Saved by the Agent.');
+  expect(await profile()).toBe(`Draft ${requests.length}.`);
 });

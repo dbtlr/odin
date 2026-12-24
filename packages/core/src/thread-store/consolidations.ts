@@ -36,7 +36,7 @@ export function consolidationRecords(sql: SqlClient.SqlClient) {
         INSERT INTO memory_consolidations(agent,day,source,provider,model,started_at)
         SELECT ${agent}, ${day}, ${source}, ${provider}, ${model}, ${startedAt}
         WHERE ${source} IS NOT (
-          SELECT result FROM memory_consolidations WHERE agent=${agent} AND result IS NOT NULL
+          SELECT result FROM memory_consolidations WHERE agent=${agent}
           ORDER BY day DESC LIMIT 1
         )
         ON CONFLICT(agent,day) DO NOTHING RETURNING day

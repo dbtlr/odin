@@ -191,7 +191,7 @@ Each tool call is decided under the table stored when it is decided, so a save a
 
 Omit `memory` for [Markdown memory](memory.md) beside the Thread store, including on upgrade. Set `"memory": false` to disable the provider, its tools and daily consolidation. The Agent still loads and can edit its [two local briefs](memory.md#agent-briefs). Changes take effect on restart. The server needs write access beside the database. Include its sibling `.memory` directory in private backups.
 
-With Markdown, on days when memory has changed, the background model receives saved notes and the profile for consolidation. Notes that outgrow the model's window are sent in [several batches](memory.md#daily-consolidation). The window comes from [`compaction.windows` and `compaction.fallbackWindow`](#compaction). By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
+With Markdown, on days when memory has changed or the latest attempt failed, the background model receives saved notes and the profile for consolidation. Notes that outgrow the model's window are sent in [several batches](memory.md#daily-consolidation). The window comes from [`compaction.windows` and `compaction.fallbackWindow`](#compaction). By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
 
 ```json
 {

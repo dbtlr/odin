@@ -1473,7 +1473,7 @@ test('filing uses the hosted Agent and a refused first Topic sends no model requ
       expect.objectContaining({ threadId: 'filing', topicId: null, pinned: true }),
     ]),
   });
-}, 30_000);
+});
 
 /** Posts one owner's filing edit to the Thread list's endpoint. */
 function fileEdit(body: unknown) {
@@ -1527,7 +1527,7 @@ test('renameThread records the owner’s rename, and the Thread shows the title 
       source: 'owner',
     },
   ]);
-}, 30_000);
+});
 
 test('renameThread refuses a blank or over-long title with 409 and its sentence, and keeps the title', async () => {
   const threadId = 'owner-rename-refused';
@@ -1541,7 +1541,7 @@ test('renameThread refuses a blank or over-long title with 409 and its sentence,
     });
   }
   expect(await titleOf(threadId)).toBe('Disk alerts on midgard');
-}, 30_000);
+});
 
 test('renameThread refuses another Agent’s Thread and a request with no title', async () => {
   await readStore(
@@ -1632,7 +1632,7 @@ test('settling a Thread keeps its place, waits for a running reply, and a chat m
   expect(again.status).toBe(200);
   await again.text();
   expect((await row()).find((r) => r.threadId === threadId)?.settledAt).toBeNull();
-}, 30_000);
+});
 
 // Chat Attachments (docs/thread-store.md, "A chat message" and "Reading an attachment").
 
@@ -2189,7 +2189,7 @@ test('asked to file and rename the current Thread, the Agent does it, and the Th
       source: 'agent',
     },
   ]);
-}, 30_000);
+});
 
 test('a note saved under Policy reaches another Thread after restart, with details retrieved on demand', async () => {
   const note = {
@@ -2278,7 +2278,7 @@ test('a note saved under Policy reaches another Thread after restart, with detai
   expect(modelRequests.at(-1)?.raw).not.toContain(note.profile);
   expect(modelRequests.at(-1)?.raw).not.toContain('save_memory');
   await restartWithMemory(undefined);
-}, 45_000);
+});
 
 async function memoryTurn(id: string, content: string, tool?: string, args?: unknown) {
   if (tool) {
@@ -2382,7 +2382,7 @@ test('briefs can be edited without a provider and follow instructions in order a
   expect(system.indexOf(owner)).toBeGreaterThan(system.indexOf(instructions));
   expect(system.indexOf(decision)).toBeGreaterThan(system.indexOf(owner));
   expect(modelRequests.at(-1)?.raw).toContain('save_memory');
-}, 45_000);
+});
 
 test('Hindsight receives only chosen calls across restarts and Policy can deny a save', async () => {
   const received: Array<string> = [];
@@ -2452,7 +2452,7 @@ test('Hindsight receives only chosen calls across restarts and Policy can deny a
     server.close();
     await restartWithMemory(undefined);
   }
-}, 45_000);
+});
 
 test('a follow-up compacts the oldest Input, then reopens its image on demand', async () => {
   const threadId = 'compact-files';

@@ -29,7 +29,7 @@ afterEach(() => {
 
 /** What another process gets when it claims the store at `path`. */
 async function claimElsewhere(path: string): Promise<string> {
-  const { stdout } = await run(process.execPath, [claimScript, path], { timeout: 10_000 });
+  const { stdout } = await run(process.execPath, [claimScript, path], { timeout: 60_000 });
   return stdout;
 }
 

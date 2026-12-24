@@ -23,11 +23,12 @@ export function wordsOf(text: string): ReadonlyArray<string> {
 /**
  * A query for the table from plain words. Each word is quoted, so no word is
  * read as syntax, and a Thread that says any of them matches; a Thread that
- * says more of them, and rarer ones, ranks higher.
+ * says more of them, and rarer ones, ranks higher. A repeated word is sent once:
+ * the time a search takes grows with every term, and the whole server waits.
  */
 export function matchExpression(query: string): string | undefined {
-  const words = wordsOf(query);
-  return words.length === 0 ? undefined : words.map((word) => `"${word}"`).join(' OR ');
+  const words = new Map(wordsOf(query).map((word) => [word.toLowerCase(), `"${word}"`]));
+  return words.size === 0 ? undefined : [...words.values()].join(' OR ');
 }
 
 /** The words of an event that the table indexes, and who wrote them. */

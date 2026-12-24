@@ -1,6 +1,7 @@
 import type { ExchangeApproval } from '@odin/core';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@ui-sdk/react/button';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
   ExecutionDetail,
@@ -9,10 +10,11 @@ import type {
   SchedulesView,
 } from '../../schedule-api.ts';
 import { ApprovalFold, ApprovalSlip } from '../chat/approval.tsx';
+import { Notice } from '../chat/composer.tsx';
 import { clock, Glyph } from '../chat/status.tsx';
 import { TopicIcon } from '../chat/topic-icon.tsx';
 import { Prose } from '../chat/transcript.tsx';
-import { answerApproval, stopReply } from '../chat/use-threads.ts';
+import { answerApproval, explanation, stopReply } from '../chat/use-threads.ts';
 import { Back, StateGlyph } from '../settings/glyphs.tsx';
 import {
   delivery,
@@ -326,6 +328,21 @@ export function RunPage({
   readonly schedule: ScheduleView;
   readonly run: ExecutionDetail;
 }) {
+  // Stays true after a Stop that worked, until the page shows the run as ended.
+  const [stopping, setStopping] = useState(false);
+  const [refusal, setRefusal] = useState<string>();
+  async function stop() {
+    setStopping(true);
+    setRefusal(undefined);
+    try {
+      await stopReply(run.id, run.id);
+    } catch (error) {
+      setRefusal(explanation(error));
+      setStopping(false);
+    } finally {
+      context.refresh();
+    }
+  }
   const fixed = run.toolCalls.find((call) => call.fixed);
   const { work } = run;
   const others = run.toolCalls.filter((call) => !call.fixed);
@@ -391,13 +408,12 @@ export function RunPage({
         ),
       )}
       {run.state !== 'ended' && (
-        <Button
-          className="outline-action run-stop"
-          onClick={() => void stopReply(run.id, run.id).finally(context.refresh)}
-        >
+        <Button className="outline-action run-stop" disabled={stopping} onClick={() => void stop()}>
           Stop this run
         </Button>
       )}
+      {/* Outside the button's condition: a refused Stop can end the run, and its reason stays. */}
+      {refusal && <Notice text={refusal} />}
       {fixed !== undefined && fixed.result !== null && (
         <section className="run-section">
           <h2>Tool result</h2>

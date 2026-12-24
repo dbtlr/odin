@@ -10,17 +10,34 @@ The built server reads these environment variables at startup. They are independ
 
 | Variable      | Default                           | Accepted values                                                                                                                                                          |
 | ------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ODIN_BIND`   | `127.0.0.1`                       | IPv4 loopback `127.0.0.1` or IPv6 loopback `::1`.                                                                                                                        |
+| `ODIN_BIND`   | `127.0.0.1`                       | IPv4 loopback `127.0.0.1`, IPv6 loopback `::1`, or `0.0.0.0` for [a container](#in-a-container).                                                                         |
 | `ODIN_PORT`   | `3000`                            | A decimal port from 1 to 65535.                                                                                                                                          |
 | `ODIN_ORIGIN` | Local HTTP origin of the listener | The HTTPS origin on the tailnet, such as `https://odin.example.ts.net`. An optional port and trailing slash are allowed. Omit credentials, paths, queries and fragments. |
 
 Unset variables take the defaults. Invalid or empty settings fail startup with the variable name. Odin validates all three settings and binds the listener before loading the server entry. A validation or bind failure leaves the Thread store untouched. If the port is busy, stop the other listener or choose another port. The server never selects a different port on its own.
 
+`SIGTERM` and `SIGINT` end the server at once, with exit code 143 or 130. This also holds when it is process 1, as in a container. It does not wait for Runs: [recovery](thread-store.md#recovery-at-boot) continues them at the next start.
+
+### In a container
+
+Inside a container, loopback cannot be reached from outside it. Set `ODIN_BIND` to `0.0.0.0` there, and set `ODIN_ORIGIN`. Without `ODIN_ORIGIN`, startup fails. Odin has no sign-in, so publish the container's port on the host's loopback address only, for the [proxy](#phone-access) to forward to. The Host and Origin checks below apply as they do on loopback.
+
+### Health
+
+`GET /health` says whether the server can work. It opens the Thread store if it is not open yet, as any request that needs the store does.
+
+| Answer | Body                                                  | Meaning                                                                                                     |
+| ------ | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| 200    | `{ "status": "ok", "version": "<version>" }`          | The Thread store is open.                                                                                   |
+| 503    | `{ "status": "unavailable", "version": "<version>" }` | The configuration cannot be read or the store cannot be opened. The server's log gives the reason at start. |
+
+The answer names nothing else. It is the one path that skips the Host and Origin checks, so a health check can use the listener's own address, such as `http://127.0.0.1:3000/health`. It does not check the model, a Connection or a notification channel.
+
 ### Phone access
 
 Odin has no sign-in. Keep the host trusted and restrict access to the owner at a tailnet-only HTTPS proxy on the same host. Give Odin a dedicated origin. Forward the entire site to the loopback listener over HTTP, preserve the original Host header and stream responses without buffering. Set `ODIN_ORIGIN` to the address the phone opens. The proxy handles certificates and access control. Setting the origin alone does not publish Odin or verify tailnet membership. The same access covers [Odin's MCP server](#odins-mcp-server) at `/mcp` when it is on. To let another machine call Odin's tools without giving it the chat app, see [Limit a machine to the Caller paths](#limit-a-machine-to-the-caller-paths).
 
-The listener accepts only the expected Host (including a non-default port) and rejects a supplied Origin that differs from the expected origin. Without `ODIN_ORIGIN`, use the literal loopback address, such as `http://[::1]:3000` for IPv6. These checks apply to the built server. Use separate origins for development and the installed app.
+The listener accepts only the expected Host (including a non-default port) and rejects a supplied Origin that differs from the expected origin, except at [`/health`](#health). Without `ODIN_ORIGIN`, use the literal loopback address, such as `http://[::1]:3000` for IPv6. These checks apply to the built server. Use separate origins for development and the installed app.
 
 ### Launch and offline behavior
 

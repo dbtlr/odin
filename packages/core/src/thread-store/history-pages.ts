@@ -41,10 +41,16 @@ export function titleAuthorOfThread(sql: SqlClient.SqlClient, threadId: 'h.threa
     'owner')`;
 }
 
-/** A tool call of a reply, by name and how it ended; `running` while it has no outcome. */
+/**
+ * How a tool call with no recorded end stands: `waiting` while its Approval
+ * has no answer, `running` once it has started, and otherwise `pending`.
+ */
+const UnendedState = Schema.Literals(['waiting', 'pending', 'running']);
+
+/** A tool call of a reply, by name and how it ended, or how it stands. */
 export interface HistoryToolCall {
   readonly name: string;
-  readonly outcome: ToolCallOutcome | 'running';
+  readonly outcome: ToolCallOutcome | typeof UnendedState.Type;
 }
 
 /** One message of a Thread: an Input or a reply, with the tool calls a reply made. */
@@ -99,7 +105,10 @@ const EntryRow = Schema.Struct({
   runId: Schema.NullOr(Schema.String),
   toolCalls: Schema.fromJsonString(Schema.Array(RequestedToolCall)),
 });
-const OutcomeRow = Schema.Struct({ id: Schema.String, outcome: Schema.NullOr(ToolCallOutcome) });
+const OutcomeRow = Schema.Struct({
+  id: Schema.String,
+  outcome: Schema.Union([ToolCallOutcome, UnendedState]),
+});
 const ListingRow = Schema.Struct({
   threadId: Schema.String,
   title: Schema.String,
@@ -127,12 +136,20 @@ export function makeHistoryPages(sql: SqlClient.SqlClient) {
       const outcomes = new Map(
         (yield* decodeRows(
           OutcomeRow,
-          yield* sql`SELECT id, outcome FROM tool_calls WHERE run_id = ${runId}`,
+          yield* sql`
+            SELECT c.id AS id, COALESCE(c.outcome, CASE
+              WHEN c.started_step IS NOT NULL THEN 'running'
+              WHEN a.state = 'waiting' THEN 'waiting'
+              ELSE 'pending' END) AS outcome
+            FROM tool_calls c
+            LEFT JOIN approvals a ON a.run_id = c.run_id AND a.tool_call_id = c.id
+            WHERE c.run_id = ${runId}
+          `,
         )).map(({ id, outcome }) => [id, outcome]),
       );
       return calls.map(({ id, name }): HistoryToolCall => ({
         name,
-        outcome: outcomes.get(id) ?? 'running',
+        outcome: outcomes.get(id) ?? 'pending',
       }));
     });
 

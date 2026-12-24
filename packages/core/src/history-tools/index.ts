@@ -92,7 +92,8 @@ function readThread(store: HistoryStore, agentName: string) {
     name: 'read_thread',
     description:
       'Read one of your Threads from its start, a page at a time: the owner’s messages and your replies in order, ' +
-      'with the tools each reply called and how they ended. It includes what is no longer in your context. ' +
+      'with the tools each reply called and how they ended. A call with no end yet is waiting (for the owner’s ' +
+      'answer), pending (not started) or running (started). It includes what is no longer in your context. ' +
       'It says whether the owner chose the Thread’s title (ownerTitled) and its Topic (ownerFiled).',
     toolClass: 'read',
     input: Schema.Struct({

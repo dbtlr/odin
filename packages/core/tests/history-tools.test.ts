@@ -13,8 +13,9 @@ import {
 } from '../src/history-tools/index.ts';
 import type { Command } from '../src/thread-store/decider.ts';
 import { ThreadStore } from '../src/thread-store/store.ts';
+import { defaultPolicy } from '../src/policy.ts';
 import { compactThread } from './fixtures/compaction.ts';
-import { agent, openTurn, owner, tempStoreRunner } from './fixtures.ts';
+import { agent, inForce, openTurn, owner, tempStoreRunner } from './fixtures.ts';
 import {
   call,
   otherAgent,
@@ -237,6 +238,188 @@ test('read returns the Thread in order, with its tool calls by name and outcome'
   ]);
   expect(read.entries[3]?.toolCalls).toEqual([{ name: 'search_history', outcome: 'returned' }]);
   expect(read.entries[1]).not.toHaveProperty('toolCalls');
+});
+
+/** The calls of the reply that `asking` records, each to be decided by a test. */
+const askedCalls = ['send', 'refuse', 'review'].map((name) => ({
+  id: `c-${name}`,
+  name,
+  arguments: '{}',
+}));
+
+/** A Run of Thread t1 whose reply made `askedCalls`, none of them decided yet. */
+const asking: ReadonlyArray<Command> = [
+  ...turn({ thread: 't1', n: 1, said: 'Send it.', replied: 'On it.' }).slice(0, 3),
+  {
+    _tag: 'RecordAssistantMessage',
+    runId: 't1-r1',
+    step: 1,
+    modelCallId: 't1-r1-c1',
+    messageId: 't1-r1-m1',
+    text: 'On it.',
+    toolCalls: askedCalls,
+  },
+  {
+    _tag: 'RecordPolicyTable',
+    tableId: defaultPolicy.id,
+    table: defaultPolicy.table,
+    source: 'file',
+  },
+];
+
+const acting = { runId: 't1-r1', toolClass: 'consequential', principal: owner } as const;
+
+function decide(toolCallId: string, outcome: 'ask' | 'review'): Command {
+  return {
+    _tag: 'DecideToolCall',
+    ...acting,
+    toolCallId,
+    outcome,
+    rule: { source: 'default', row: 'owner-read' },
+    tableId: defaultPolicy.id,
+    raisedForUnreadableRule: false,
+  };
+}
+
+function askOwner(toolCallId: string): Command {
+  return {
+    _tag: 'RequestApproval',
+    runId: 't1-r1',
+    toolCallId,
+    approvalId: `a-${toolCallId}`,
+    text: { request: 'Send it?', approve: 'Send', deny: 'Don’t send' },
+    why: {
+      source: 'policy',
+      rule: { source: 'default', row: 'owner-read' },
+      raisedForUnreadableRule: false,
+    },
+  };
+}
+
+function answer(toolCallId: string, given: 'approved' | 'declined'): Command {
+  return {
+    _tag: 'AnswerApproval',
+    approvalId: `a-${toolCallId}`,
+    answer: given,
+    principal: owner,
+    answeredAt: new Date().toISOString(),
+    liveOutputId: 'live-2',
+    inForce,
+  };
+}
+
+function end(toolCallId: string, step: number, outcome: 'returned' | 'refused'): Command {
+  return {
+    _tag: 'EndToolCall',
+    runId: 't1-r1',
+    step,
+    toolCallId,
+    outcome,
+    content: '{}',
+    durationMs: null,
+  };
+}
+
+/**
+ * Records `commands`, then reads how each call of t1’s reply stands, and
+ * checks that rebuilding the projections reads the same.
+ */
+function statesAfter(...commands: ReadonlyArray<Command>) {
+  return Effect.gen(function* () {
+    const store = yield* ThreadStore;
+    yield* store.executeAll(commands);
+    const read = Effect.map(
+      Effect.flatMap(toolsOf(), (tools) =>
+        call(tools, 'read_thread', { threadId: 't1' }, ThreadPage),
+      ),
+      (page) => page.entries[1]?.toolCalls?.map(({ outcome }) => outcome),
+    );
+    const live = yield* read;
+    yield* store.rebuildProjections;
+    expect(yield* read).toEqual(live);
+    return live;
+  });
+}
+
+test('read tells a call that waits for the owner, one not started and one running apart', async () => {
+  await withStore(
+    Effect.gen(function* () {
+      yield* record();
+
+      // Not yet decided by the Policy.
+      expect(yield* statesAfter(...asking)).toEqual(['pending', 'pending', 'pending']);
+      // Decided, but the owner not yet asked and the Judge not yet answered.
+      expect(
+        yield* statesAfter(
+          decide('c-send', 'ask'),
+          decide('c-refuse', 'ask'),
+          decide('c-review', 'review'),
+        ),
+      ).toEqual(['pending', 'pending', 'pending']);
+      expect(yield* statesAfter(askOwner('c-send'), askOwner('c-refuse'))).toEqual([
+        'waiting',
+        'waiting',
+        'pending',
+      ]);
+      expect(
+        yield* statesAfter({
+          _tag: 'RecordJudgeVerdict',
+          runId: 't1-r1',
+          toolCallId: 'c-review',
+          verdict: 'run',
+          reason: 'Harmless.',
+          failure: null,
+          modelCallId: 'judge-1',
+        }),
+      ).toEqual(['waiting', 'waiting', 'pending']);
+      expect(
+        yield* statesAfter({
+          _tag: 'StartToolCall',
+          ...acting,
+          step: 2,
+          toolCallId: 'c-review',
+        }),
+      ).toEqual(['waiting', 'waiting', 'running']);
+      expect(
+        yield* statesAfter(end('c-review', 3, 'returned'), {
+          _tag: 'WaitForOwner',
+          runId: 't1-r1',
+        }),
+      ).toEqual(['waiting', 'waiting', 'returned']);
+
+      expect(yield* statesAfter(answer('c-send', 'approved'))).toEqual([
+        'pending',
+        'waiting',
+        'returned',
+      ]);
+      // A declined call goes from waiting through pending to refused, and is never running.
+      expect(yield* statesAfter(answer('c-refuse', 'declined'))).toEqual([
+        'pending',
+        'pending',
+        'returned',
+      ]);
+      expect(yield* statesAfter(end('c-refuse', 6, 'refused'))).toEqual([
+        'pending',
+        'refused',
+        'returned',
+      ]);
+
+      expect(
+        yield* statesAfter({
+          _tag: 'StartToolCall',
+          ...acting,
+          step: 7,
+          toolCallId: 'c-send',
+          tableId: defaultPolicy.id,
+        }),
+      ).toEqual(['running', 'refused', 'returned']);
+      expect(yield* statesAfter(end('c-send', 8, 'returned'))).toEqual([
+        'returned',
+        'refused',
+        'returned',
+      ]);
+    }),
+  );
 });
 
 test('read pages the Thread a page at a time', async () => {

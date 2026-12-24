@@ -481,7 +481,7 @@ Each result is JSON text with the `request`, its `state` and a `note` that says 
 
 **What the Agent may do.** The [Policy](#the-policy) decides every tool call the Agent makes for a Request, with the Caller as the Principal. With the default rows a read runs and everything else asks you. A rule for the Caller, or for `caller`, loosens or tightens that. Unlike a direct call, a Request's Run can wait for the Judge and for you. The Policy does not decide `send_request` or `read_reply` themselves: the grant does.
 
-**Limits.** A Caller can have three unfinished Requests. A refusal names the ones that are unfinished. Run again is yours and does not count against the limit. A Request cannot join a Thread that is working or waiting for you.
+**Limits.** A Caller can have three unfinished Requests. A refusal names the ones that are unfinished. Run again is yours, so the limit never refuses it, but a Request that is running again is unfinished until it ends. A Request cannot join a Thread that is working or waiting for you.
 
 **Taking it away.** Revoking a Caller's key, or its `send_request` grant, stops new Requests and collecting replies. Work that already started goes on, and you can stop it in its Thread.
 

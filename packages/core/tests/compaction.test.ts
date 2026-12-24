@@ -29,9 +29,9 @@ test('only the oldest whole Runs are covered, keeping the recent exchange and cu
     },
     { role: 'tool', toolCallId: 't', content: 'a result' },
   ];
-  expect(planCompaction(messages, [0, 2, 4], 0, 12_000).keepFrom).toBe(2);
-  expect(planCompaction(messages, [0, 2, 4], 0, 50_000).keepFrom).toBe(0);
-  expect(planCompaction(messages, [0, 2, 4], 4800, 12_000).keepFrom).toBe(4);
+  expect(planCompaction(messages, [2, 4], 0, 12_000).keepFrom).toBe(2);
+  expect(planCompaction(messages, [2, 4], 0, 50_000).keepFrom).toBe(0);
+  expect(planCompaction(messages, [2, 4], 4800, 12_000).keepFrom).toBe(4);
 });
 
 const withStore = tempStoreRunner();
@@ -221,14 +221,14 @@ test('stopping during Compaction ends only its Model call and never publishes a 
   );
 });
 
-const followUp = (id: string) =>
+const followUp = (id: string, text = 'More?') =>
   [
     {
       _tag: 'ReceiveInput',
       threadId: 't1',
       inputId: id + '-input',
       principal: owner,
-      input: { kind: 'chat', text: 'More?' },
+      input: { kind: 'chat', text },
     },
     { _tag: 'StartRun', threadId: 't1', inputId: id + '-input', runId: id, inForce },
   ] as const;
@@ -260,8 +260,8 @@ test('Compaction after reopening the store folds the prior brief into the next o
     Effect.gen(function* () {
       const store = yield* ThreadStore;
       yield* store.executeAll([
-        ...turn({ thread: 't1', n: 3, said: 'New facts', replied: 'W'.repeat(37_000) }),
-        ...followUp('r2'),
+        ...turn({ thread: 't1', n: 3, said: 'New facts', replied: 'W'.repeat(30_000) }),
+        ...followUp('r2', 'More?'.padEnd(8000)),
       ]);
       yield* Stream.runDrain(replyStream('r2', 'Updated decisions.'));
       const [compact, reply] = yield* store.modelCalls('r2');
@@ -276,7 +276,7 @@ test('Compaction after reopening the store folds the prior brief into the next o
         'Keep this fact',
         'Hello?',
         'New facts',
-        'More?',
+        'More?'.padEnd(8000),
       ]);
     }),
   );

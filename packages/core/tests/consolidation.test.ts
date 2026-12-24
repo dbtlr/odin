@@ -30,6 +30,7 @@ function daily(answers: Array<string | ScriptedReply>) {
   );
   const model: ProfileModel = {
     selection: { provider: 'Small', model: 'test-model' },
+    window: 128_000,
     chunks: (source, record) => profileChat(scripted.adapter, source, scripted.wrapFetch(record)),
   };
   const run = (day: string) =>
@@ -37,7 +38,11 @@ function daily(answers: Array<string | ScriptedReply>) {
       Effect.gen(function* () {
         const store = yield* ThreadStore;
         yield* consolidate({ memory: memory(), store, model, now: new Date(day + 'T17:00:00Z') });
-        return yield* store.consolidations.read('Odin', day);
+        const attempt = yield* store.consolidations.read('Odin', day);
+        const [batch, ...rest] = yield* store.consolidations.batches('Odin', day);
+        // Everything here fits one window.
+        expect(rest).toEqual([]);
+        return attempt && { ...attempt, request: batch?.request, answer: batch?.answer };
       }).pipe(Effect.provide(threadStoreLayer({ file }))),
     );
   return { run, state: scripted.state };

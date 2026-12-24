@@ -934,7 +934,7 @@ test('calls that share a provider id and cannot be told apart fail without runni
     {
       role: 'assistant',
       tool_calls: [
-        { id: 'odin-call-1', function: { name: 'lookup_word', arguments: '' } },
+        { id: 'odin-call-1', function: { name: 'lookup_word', arguments: '{}' } },
         { id: 'odin-call-2', function: { name: 'lookup_word', arguments: '{"word":"other"}' } },
       ],
     },
@@ -942,6 +942,29 @@ test('calls that share a provider id and cannot be told apart fail without runni
     { role: 'tool', tool_call_id: 'odin-call-2', content: '{"word":"other"}' },
   ]);
   expect(Option.getOrUndefined(run)).toMatchObject({ status: 'completed' });
+});
+
+test.each([
+  ['empty', ''],
+  ['only whitespace', ' \n'],
+])('a call whose argument text is %s is replayed to the model with {}', async (_name, text) => {
+  const { log, bodies } = await withStore(
+    loop({
+      responses: [
+        { toolCalls: [{ id: 'call-1', name: 'lookup_word', arguments: text }] },
+        { text: 'It needs a word.' },
+      ],
+      tools: toolRegistry([wordTool('lookup_word').tool]),
+    }),
+  );
+
+  expect(log.find((event) => event._tag === 'AssistantMessageRecorded')).toMatchObject({
+    toolCalls: [{ name: 'lookup_word', arguments: text }],
+  });
+  expect(requestOf(bodies[1]).messages.at(-2)).toMatchObject({
+    role: 'assistant',
+    tool_calls: [{ function: { name: 'lookup_word', arguments: '{}' } }],
+  });
 });
 
 /** A Model call whose stream ends each tool call without its tool or arguments, as another adapter may. */

@@ -16,7 +16,7 @@ export interface ContinuedRun {
  * a server process that stopped. In one transaction it records the saved Agent
  * when its provider resolves, then sends Recover Run for each such Run, which
  * completes a Run whose recorded steps already end it, fails a Run cut off
- * twice at the same step, and otherwise continues the Run under its own id
+ * twice at the same step with no progress, and otherwise continues the Run under its own id
  * with a new live output. Returns the continued Runs, which the caller starts.
  *
  * Only the Odin server's own opening of the store calls this. `ownRuns` names

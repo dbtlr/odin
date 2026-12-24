@@ -206,6 +206,11 @@ export interface DecisionState {
    * whether the owner has written in its Thread.
    */
   readonly settling: { readonly ofRequest: boolean; readonly ownerWrote: boolean };
+  /**
+   * For Recover Run, whether a verdict or an Approval of the Run was recorded
+   * since it last continued. Neither takes a step.
+   */
+  readonly judgedOrAskedSinceContinued: boolean;
 }
 
 export const emptyDecisionState: DecisionState = {
@@ -234,6 +239,7 @@ export const emptyDecisionState: DecisionState = {
   calling: { caller: null, call: null, policyTable: null },
   requesting: emptyRequestState,
   settling: { ofRequest: false, ownerWrote: false },
+  judgedOrAskedSinceContinued: false,
 };
 
 export type Command =
@@ -450,7 +456,10 @@ export type Command =
   | CallerCommand
   | RequestCommand;
 
-/** Why Recover Run fails a Run that restarts cut off twice at the same step (docs/thread-store.md, Recovery at boot). */
+/**
+ * Why Recover Run fails a Run that restarts cut off twice at the same step
+ * with no progress (docs/thread-store.md, Recovery at boot).
+ */
 export const cutOffTwiceReason =
   'The Odin server stopped twice at the same step of the Run, so it is not continued again.';
 
@@ -1032,7 +1041,8 @@ export function decide(state: DecisionState, command: Command): Decision {
       if (loopEnded(run, state.toolCalls)) {
         return completeRun(run, state);
       }
-      if (continuedAt(run, state.runs) === run.lastStep) {
+      // Cut off again with no progress: no new step, verdict or Approval.
+      if (continuedAt(run, state.runs) === run.lastStep && !state.judgedOrAskedSinceContinued) {
         return accept(...closeOpenToolCalls(run, state.toolCalls, 'restart'), {
           _tag: 'RunFailed',
           threadId,

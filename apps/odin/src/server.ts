@@ -4,6 +4,7 @@ import {
   defaultStreamHandler,
 } from '@tanstack/react-start/server';
 import { openThreadStoreAtBoot } from './server/chat.ts';
+import { guard } from './server/login.ts';
 
 // Recovery at boot (docs/thread-store.md): opening the Thread store as this
 // entry loads settles the Runs that a stopped process left running. Under the
@@ -11,4 +12,8 @@ import { openThreadStoreAtBoot } from './server/chat.ts';
 // request of any kind.
 void openThreadStoreAtBoot();
 
-export default createServerEntry({ fetch: createStartHandler(defaultStreamHandler) });
+const handler = createStartHandler(defaultStreamHandler);
+
+export default createServerEntry({
+  fetch: (request, options) => guard(request, () => handler(request, options)),
+});

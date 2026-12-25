@@ -2,7 +2,7 @@
 
 This is the design contract for the Odin web app. Read it before you design, build, or review any part of the UI. It uses the terms in [the glossary](../../docs/glossary.md).
 
-The contract covers the window's layout, the inside of one Thread (its header, its transcript, and its composer), the list of Threads on desktop and on a phone, Schedules and their reports, Settings for the Agent and browser, the installed app and its offline page. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
+The contract covers the window's layout, the inside of one Thread (its header, its transcript, and its composer), the list of Threads on desktop and on a phone, Schedules and their reports, Settings for the Agent and browser, the installed app, its offline page and the login page. Parts of the app that this document does not describe have no settled design yet. Design them before you build them, and add them here.
 
 Controls appear with their features. The gear opens settings.
 
@@ -17,6 +17,28 @@ The maskable icon fills its 512px square with cream and keeps the full drawing w
 When chat cannot open, center one stack on a full window of `list` with 22px side padding. The 48px mark is the full drawing with `--radius-sm` corners, carried inside the page so it shows without a request. Leave 18px before “Can’t reach Odin” in `--font-prose` at weight 600, line height 1.25 and `--text-title` on a phone or `--text-title-wide` on desktop. Here Odin names the app even when the Agent has another name.
 
 Below the title leave 7px, then “Check your connection to the tailnet, then try again.” in `--font-ui`, `--text-base`, line height 1.5 and `ink-muted`. Balance it within 246px, keeping “to the” together. Leave 22px before the sole action, **Retry**, a solid Button in `action` with `on-action` text at weight 600, 44px high with 26px side padding and `--radius-pill` corners. It reloads the requested page and works without loading chat.
+
+## Login page
+
+The page shown before the owner logs in. It extends the offline page: one centered stack on a full window of `list` with 22px side padding, the 48px mark with `--radius-sm` corners, 18px, then “Log in to Odin” in the offline page's title style. Odin names the app, because nothing of the owner's shows before the login, the Agent's name and avatar included. It takes the theme saved in the browser, or Fjord.
+
+Leave 22px, then a form 300px wide, or the window's width when that is narrower. It holds one Settings field, labelled “Password”, with a 44px reveal toggle inset 3px at its right edge, then 20px, then **Log in**, a solid Button across the form's full width, 44px tall. The field has focus on arrival. The toggle shows an eye in `ink-muted`, and while the password is readable, a struck eye without its pupil in `ink`. It has `--radius-xs` corners and its focus ring lies inside it.
+
+The mark, the title and the field keep their place when a note appears: only Log in moves. A note is the Settings alert note, 8px under the field, its text balanced, with 20px between it and Log in.
+
+| State              | Note                                                      | Field          | Log in                                                                                     |
+| ------------------ | --------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------ |
+| At rest            | None                                                      | At rest        | Live                                                                                       |
+| Checking           | None                                                      | At rest        | “Logging in…” on `control-off`, led by the progress glyph in its 18px slot with a 10px gap |
+| Wrong password     | “Wrong password. Try again.”                              | 2px `ink` edge | Live                                                                                       |
+| Nothing typed      | “Enter your password.”                                    | 2px `ink` edge | Live                                                                                       |
+| Too many tries     | “Too many tries. Try again in 12 minutes.”, counting down | At rest        | On `control-off` until the time is up                                                      |
+| Odin can't check   | “Odin can’t log you in now. The server’s log says why.”   | At rest        | Live                                                                                       |
+| Server unreachable | “Could not reach the server. Try again.”                  | At rest        | Live                                                                                       |
+
+Only a refusal of the password marks the field. After a refusal the field takes the focus, and a wrong password is selected, so typing replaces it. A marked field with focus keeps its `ink` edge inside the focus ring. With a phone's keyboard open, the page scrolls to Log in, and the keyboard's Go key logs in.
+
+When a login ends while the app is open, the same page covers the window, with everything behind it kept and out of reach. Logging in uncovers it as it was.
 
 ## The Agent's identity
 
@@ -570,6 +592,8 @@ A phone's Thread has no New Thread control: the composer on home starts a Thread
 The gear opens Settings for the Agent and the browser. It follows the Settled view: it replaces the list's content with a settings index, and each section of the configuration opens alone as a plain page.
 
 ### The index
+
+**Log out** is the index's last row, after Theme, in the row style with no second line and no forward cue, because it opens nothing. It is absent when no password is set. It acts at once: logging in again undoes it. If it fails, the Settings alert note under the row says “Could not log out. Try again.”
 
 The index has the Settled view's top bar ("‹ Threads" with its `count` disc, New Thread at desktop width, and the gear) and its title style, reading "Settings". While settings is open, the gear is in `ink` with nothing behind it. Six Agent rows follow, in the list's row style: Identity, Instructions, Model, Status phrases, Policy, and Callers. Each row's second line sums up its section's current value in `ink-muted` ("Odin", "claude-sonnet-5-5 on Fleet gateway", "8 phrases for thinking, replying and waiting", "3 rules · the rest by the defaults", "2 paired"), or the opening of the instructions, cut with an ellipsis.
 

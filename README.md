@@ -74,18 +74,18 @@ The file sets the Agent’s initial values and defines the available providers. 
 
 ## Install on your phone
 
-**Odin has no sign-in.** Use a [dedicated HTTPS address on your tailnet](docs/configuration.md#phone-access) with a proxy that restricts access to you. Setting `ODIN_ORIGIN` alone does not restrict access.
+Use a [dedicated HTTPS address on your tailnet](docs/configuration.md#phone-access), and choose a long, random password for [your login](docs/configuration.md#the-owners-login). Odin does not start with an address and no password.
 
-Stop the development server first. Only one server at a time can use a Thread store. Keep the model key in the environment and replace the example address with yours.
+Stop the development server first. Only one server at a time can use a Thread store. Keep the model key and `ODIN_OWNER_PASSWORD` in the environment, and replace the example address with yours.
 
 ```sh
 pnpm --filter @odin/odin run build
 ODIN_ORIGIN=https://odin.example.ts.net pnpm --filter @odin/odin start
 ```
 
-For a local check, omit `ODIN_ORIGIN` and open `http://127.0.0.1:3000/chat` on the host.
+For a local check, omit `ODIN_ORIGIN` and `ODIN_OWNER_PASSWORD`, and open `http://127.0.0.1:3000/chat` on the host.
 
-On your phone, connect to the tailnet and open `/chat` at your HTTPS address. In Safari, choose **Share → Add to Home Screen** and open as a web app. In Chrome on Android, choose **Add to Home screen → Install**.
+On your phone, connect to the tailnet and open `/chat` at your HTTPS address and log in. In Safari, choose **Share → Add to Home Screen** and open as a web app. In Chrome on Android, choose **Add to Home screen → Install**.
 
 If Odin shows its offline page, reconnect and tap **Retry**. The app never queues messages offline. Reloading discards unsent drafts.
 

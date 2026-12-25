@@ -81,7 +81,10 @@ async function openChat(posts: Array<{ messages: Array<{ content: unknown }> }>)
   URL.revokeObjectURL = () => {};
   const router = getRouter();
   router.update({ history: createMemoryHistory({ initialEntries: ['/chat?thread=one'] }) });
-  Route.options.loader = async () => ({ name: 'Mira', initial: 'M', avatarUrl: undefined });
+  Route.options.loader = async () => ({
+    identity: { name: 'Mira', initial: 'M', avatarUrl: undefined },
+    login: false,
+  });
   Object.assign(router.routeTree.options, { shellComponent: undefined });
   await router.load();
   render(<RouterProvider router={router} />);

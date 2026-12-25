@@ -265,8 +265,12 @@ interface Snapshot extends ReturnType<typeof decodeView> {
 export function useThreads(selected?: string) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState<string>();
+  const [logins, setLogins] = useState(0);
+  const [loginEnded, setLoginEnded] = useState<number>();
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  // Reads again. Only that read says whether the new login holds.
+  const loggedIn = useCallback(() => setLogins((value) => value + 1), []);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -280,7 +284,8 @@ export function useThreads(selected?: string) {
           cache: 'no-store',
           headers: tag ? { 'If-None-Match': tag } : undefined,
         });
-        if (response.status !== 304) {
+        const refused = response.status === 401;
+        if (!refused && response.status !== 304) {
           await checked(response);
           const view = decodeView(await response.json());
           if (signal.aborted) {
@@ -291,6 +296,7 @@ export function useThreads(selected?: string) {
         }
         if (!signal.aborted) {
           setError(undefined);
+          setLoginEnded(refused ? logins : undefined);
         }
       } catch (error_) {
         if (!signal.aborted) {
@@ -308,7 +314,7 @@ export function useThreads(selected?: string) {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [selected, revision, refresh]);
+  }, [selected, revision, logins, refresh]);
   return {
     view: snapshot?.selected === selected ? snapshot : undefined,
     rows: snapshot?.threads,
@@ -316,6 +322,9 @@ export function useThreads(selected?: string) {
     schedulesWaiting: snapshot?.schedulesWaiting ?? 0,
     pairing: snapshot?.pairing ?? noPairing,
     error,
+    /** The count of the login that the server no longer accepts, if it asks for one. The last view stays. */
+    loginEnded,
+    loggedIn,
     refresh,
   };
 }

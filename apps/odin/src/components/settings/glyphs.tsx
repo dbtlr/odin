@@ -49,6 +49,17 @@ export const Progress = () => (
     </Icon>
   </span>
 );
+export const Eye = () => (
+  <Icon size={20}>
+    <path d="M2.2 10S5 4.8 10 4.8 17.8 10 17.8 10 15 15.2 10 15.2 2.2 10 2.2 10Z" />
+    <circle cx="10" cy="10" r="2.4" />
+  </Icon>
+);
+export const StruckEye = () => (
+  <Icon size={20}>
+    <path d="M2.2 10S5 4.8 10 4.8 17.8 10 17.8 10 15 15.2 10 15.2 2.2 10 2.2 10ZM4 16 16 4" />
+  </Icon>
+);
 export const Remove = () => (
   <Icon>
     <path d="m5 5 10 10M15 5 5 15" />

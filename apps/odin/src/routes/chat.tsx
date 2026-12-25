@@ -62,7 +62,9 @@ import { createServerFn } from '@tanstack/react-start';
 import { Effect, Option, Schema } from 'effect';
 import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AgentAvatar } from '../components/agent-avatar.tsx';
+import { LoginCover } from '../components/login/login-cover.tsx';
 import { pageIdentity } from '../server/agent-identity.ts';
+import { hasLogin } from '../server/login.ts';
 import type { PageIdentity } from '../server/agent-identity.ts';
 
 // Theme is a browser preference and has its own editor outside the Agent sections.
@@ -88,14 +90,18 @@ const ChatSearch = Schema.Struct({
 const decodeChatSearch = Schema.decodeUnknownOption(ChatSearch);
 
 // The Agent's name and avatar (docs/configuration.md, "The Agent's identity"),
-// for the first paint. The saved settings replace it once they load.
-const getAgentIdentity = createServerFn().handler(() => Effect.runPromise(pageIdentity));
+// for the first paint, which the saved settings replace once they load, and
+// whether the owner can log out.
+const getPage = createServerFn().handler(async () => ({
+  identity: await Effect.runPromise(pageIdentity),
+  login: hasLogin,
+}));
 
 export const Route = createFileRoute('/chat')({
   // No selection shows home. Sending the first message gives a draft its Thread id.
   validateSearch: (search: unknown): typeof ChatSearch.Type =>
     Option.getOrElse(decodeChatSearch(search), () => ({})),
-  loader: () => getAgentIdentity(),
+  loader: () => getPage(),
   component: Chat,
 });
 
@@ -153,7 +159,7 @@ function Chat() {
   const { settings, reload: reloadSettings } = agentSettings;
   const policy = usePolicy();
   const { reload: reloadPolicy } = policy;
-  const loadedIdentity = Route.useLoaderData();
+  const { identity: loadedIdentity, login } = Route.useLoaderData();
   const identity = settings ? pageIdentityOf(settings) : loadedIdentity;
   const inSettings = settingsView !== undefined;
   // The Policy page lists each Caller by name, so a new one reads it again.
@@ -168,7 +174,8 @@ function Chat() {
       reloadPolicy();
     }
   }, [inSettings, reloadSettings, reloadPolicy]);
-  const { view, rows, topics, error, refresh, schedulesWaiting, pairing } = useThreads(selected);
+  const { view, rows, topics, error, loginEnded, loggedIn, refresh, schedulesWaiting, pairing } =
+    useThreads(selected);
   const latest = view?.transcript.at(-1);
   const active = activeState(latest);
   // The live output an answer named, followed until the view shows the Run
@@ -624,17 +631,21 @@ function Chat() {
     });
   }, [rows]);
   const phrase = picked?.phrase;
+  const cover = <LoginCover ended={loginEnded} onLoggedIn={loggedIn} />;
   if (appearance.saved === null || settingsView === 'theme') {
     return (
-      <ThemeChooser
-        destination={destination}
-        key={appearance.saved ? 'edit' : 'setup'}
-        thread={selected}
-        saved={appearance.saved ?? null}
-        save={appearance.save}
-        temporary={appearance.temporary}
-        identity={identity}
-      />
+      <>
+        <ThemeChooser
+          destination={destination}
+          key={appearance.saved ? 'edit' : 'setup'}
+          thread={selected}
+          saved={appearance.saved ?? null}
+          save={appearance.save}
+          temporary={appearance.temporary}
+          identity={identity}
+        />
+        {cover}
+      </>
     );
   }
   const section = settingsView === 'index' ? (phone ? undefined : 'identity') : settingsView;
@@ -775,6 +786,7 @@ function Chat() {
               callers={callers}
               open={phone ? undefined : section}
               thread={selected}
+              login={login}
             />
           </>
         ) : inSchedules ? (
@@ -1061,6 +1073,7 @@ function Chat() {
         )}
         {!listVisible && warning}
       </div>
+      {cover}
     </main>
   );
 }

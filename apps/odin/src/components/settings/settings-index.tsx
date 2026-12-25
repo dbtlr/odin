@@ -1,10 +1,13 @@
 import { Link } from '@tanstack/react-router';
+import { Button } from '@ui-sdk/react/button';
+import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { sections } from './api.ts';
 import type { AgentSettings, Section } from './api.ts';
 import type { CallersState } from './callers/use-callers.ts';
 import { Alert, CallerLamp, Pen, Still } from './glyphs.tsx';
 import { phrasesSummary } from '../../status-phrases.ts';
+import { Note } from './note.tsx';
 import type { AgentSettingsState, SaveState } from './use-agent-settings.ts';
 import type { PolicyState } from './policy/use-policy.ts';
 import { policySummary, unreadableSummary } from './policy/words.ts';
@@ -143,6 +146,31 @@ function RowStatus({ mark, summary }: { readonly mark?: Marker; readonly summary
   );
 }
 
+/** Logs this browser out at once: logging in again undoes it (DESIGN.md, "The index"). */
+function LogOut() {
+  const [state, setState] = useState<'rest' | 'pending' | 'failed'>('rest');
+  async function logOut() {
+    setState('pending');
+    const response = await fetch('/api/logout', { method: 'POST' }).catch(() => undefined);
+    // A login that had already ended needs no logging out.
+    if (response?.ok || response?.status === 401) {
+      location.assign('/login');
+    } else {
+      setState('failed');
+    }
+  }
+  return (
+    <div className="thread-row">
+      <Button className="log-out" disabled={state === 'pending'} onClick={() => void logOut()}>
+        <span className="row-label">
+          <span>Log out</span>
+        </span>
+      </Button>
+      {state === 'failed' && <Note kind="alert">Could not log out. Try again.</Note>}
+    </div>
+  );
+}
+
 interface IndexProps {
   readonly theme?: string;
   readonly state: AgentSettingsState;
@@ -151,9 +179,12 @@ interface IndexProps {
   /** The open section's row at desktop width, or none on a phone. */
   readonly open?: Section | 'policy' | 'callers';
   readonly thread?: string;
+  /** Whether the server has a login, so that there is one to end. */
+  readonly login: boolean;
 }
 
-export function SettingsIndex({ state, policy, callers, open, thread, theme }: IndexProps) {
+export function SettingsIndex(props: IndexProps) {
+  const { state, policy, callers, open, thread, theme, login } = props;
   const { settings, drafts, saves } = state;
   return (
     <nav aria-label="Settings" className="settings-index">
@@ -210,6 +241,7 @@ export function SettingsIndex({ state, policy, callers, open, thread, theme }: I
           <span className="row-status">{theme ?? '…'}</span>
         </Link>
       </div>
+      {login && <LogOut />}
     </nav>
   );
 }

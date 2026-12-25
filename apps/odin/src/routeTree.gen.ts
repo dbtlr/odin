@@ -12,10 +12,13 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as HealthRouteImport } from './routes/health'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as SwDotjsRouteImport } from './routes/sw[.]js'
 import { Route as ApiCallersRouteImport } from './routes/api/callers'
 import { Route as ApiChatRouteImport } from './routes/api/chat'
+import { Route as ApiLoginRouteImport } from './routes/api/login'
+import { Route as ApiLogoutRouteImport } from './routes/api/logout'
 import { Route as ApiPolicyRouteImport } from './routes/api/policy'
 import { Route as ApiSchedulesRouteImport } from './routes/api/schedules'
 import { Route as ApiThreadsRouteImport } from './routes/api/threads'
@@ -45,6 +48,11 @@ const HealthRoute = HealthRouteImport.update({
   path: '/health',
   getParentRoute: () => rootRouteImport,
 } as any)
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const McpRoute = McpRouteImport.update({
   id: '/mcp',
   path: '/mcp',
@@ -63,6 +71,16 @@ const ApiCallersRoute = ApiCallersRouteImport.update({
 const ApiChatRoute = ApiChatRouteImport.update({
   id: '/api/chat',
   path: '/api/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiLoginRoute = ApiLoginRouteImport.update({
+  id: '/api/login',
+  path: '/api/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiLogoutRoute = ApiLogoutRouteImport.update({
+  id: '/api/logout',
+  path: '/api/logout',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPolicyRoute = ApiPolicyRouteImport.update({
@@ -135,10 +153,13 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/chat': typeof ChatRoute
   '/health': typeof HealthRoute
+  '/login': typeof LoginRoute
   '/mcp': typeof McpRouteWithChildren
   '/sw.js': typeof SwDotjsRoute
   '/api/callers': typeof ApiCallersRoute
   '/api/chat': typeof ApiChatRouteWithChildren
+  '/api/login': typeof ApiLoginRoute
+  '/api/logout': typeof ApiLogoutRoute
   '/api/policy': typeof ApiPolicyRouteWithChildren
   '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
@@ -157,10 +178,13 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/chat': typeof ChatRoute
   '/health': typeof HealthRoute
+  '/login': typeof LoginRoute
   '/mcp': typeof McpRouteWithChildren
   '/sw.js': typeof SwDotjsRoute
   '/api/callers': typeof ApiCallersRoute
   '/api/chat': typeof ApiChatRouteWithChildren
+  '/api/login': typeof ApiLoginRoute
+  '/api/logout': typeof ApiLogoutRoute
   '/api/policy': typeof ApiPolicyRouteWithChildren
   '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
@@ -180,10 +204,13 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/chat': typeof ChatRoute
   '/health': typeof HealthRoute
+  '/login': typeof LoginRoute
   '/mcp': typeof McpRouteWithChildren
   '/sw.js': typeof SwDotjsRoute
   '/api/callers': typeof ApiCallersRoute
   '/api/chat': typeof ApiChatRouteWithChildren
+  '/api/login': typeof ApiLoginRoute
+  '/api/logout': typeof ApiLogoutRoute
   '/api/policy': typeof ApiPolicyRouteWithChildren
   '/api/schedules': typeof ApiSchedulesRoute
   '/api/threads': typeof ApiThreadsRoute
@@ -204,10 +231,13 @@ export interface FileRouteTypes {
     | '/'
     | '/chat'
     | '/health'
+    | '/login'
     | '/mcp'
     | '/sw.js'
     | '/api/callers'
     | '/api/chat'
+    | '/api/login'
+    | '/api/logout'
     | '/api/policy'
     | '/api/schedules'
     | '/api/threads'
@@ -226,10 +256,13 @@ export interface FileRouteTypes {
     | '/'
     | '/chat'
     | '/health'
+    | '/login'
     | '/mcp'
     | '/sw.js'
     | '/api/callers'
     | '/api/chat'
+    | '/api/login'
+    | '/api/logout'
     | '/api/policy'
     | '/api/schedules'
     | '/api/threads'
@@ -248,10 +281,13 @@ export interface FileRouteTypes {
     | '/'
     | '/chat'
     | '/health'
+    | '/login'
     | '/mcp'
     | '/sw.js'
     | '/api/callers'
     | '/api/chat'
+    | '/api/login'
+    | '/api/logout'
     | '/api/policy'
     | '/api/schedules'
     | '/api/threads'
@@ -271,10 +307,13 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ChatRoute: typeof ChatRoute
   HealthRoute: typeof HealthRoute
+  LoginRoute: typeof LoginRoute
   McpRoute: typeof McpRouteWithChildren
   SwDotjsRoute: typeof SwDotjsRoute
   ApiCallersRoute: typeof ApiCallersRoute
   ApiChatRoute: typeof ApiChatRouteWithChildren
+  ApiLoginRoute: typeof ApiLoginRoute
+  ApiLogoutRoute: typeof ApiLogoutRoute
   ApiPolicyRoute: typeof ApiPolicyRouteWithChildren
   ApiSchedulesRoute: typeof ApiSchedulesRoute
   ApiThreadsRoute: typeof ApiThreadsRoute
@@ -308,6 +347,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof HealthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/mcp': {
       id: '/mcp'
       path: '/mcp'
@@ -334,6 +380,20 @@ declare module '@tanstack/react-router' {
       path: '/api/chat'
       fullPath: '/api/chat'
       preLoaderRoute: typeof ApiChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/login': {
+      id: '/api/login'
+      path: '/api/login'
+      fullPath: '/api/login'
+      preLoaderRoute: typeof ApiLoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/logout': {
+      id: '/api/logout'
+      path: '/api/logout'
+      fullPath: '/api/logout'
+      preLoaderRoute: typeof ApiLogoutRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/policy': {
@@ -480,10 +540,13 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ChatRoute: ChatRoute,
   HealthRoute: HealthRoute,
+  LoginRoute: LoginRoute,
   McpRoute: McpRouteWithChildren,
   SwDotjsRoute: SwDotjsRoute,
   ApiCallersRoute: ApiCallersRoute,
   ApiChatRoute: ApiChatRouteWithChildren,
+  ApiLoginRoute: ApiLoginRoute,
+  ApiLogoutRoute: ApiLogoutRoute,
   ApiPolicyRoute: ApiPolicyRouteWithChildren,
   ApiSchedulesRoute: ApiSchedulesRoute,
   ApiThreadsRoute: ApiThreadsRoute,

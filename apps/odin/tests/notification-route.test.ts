@@ -17,6 +17,7 @@ import { executionLink, ntfyChannel, threadLink } from '../src/server/notificati
 
 const appRoot = fileURLToPath(new URL('..', import.meta.url));
 const origin = 'https://odin.example.ts.net';
+const password = 'correct horse battery';
 const isolate = (text: string) => `\u2068${text}\u2069`;
 
 interface Published {
@@ -112,6 +113,7 @@ beforeAll(async () => {
   process.env['ODIN_TEST_MODEL_KEY'] = 'test-key';
   process.env['ODIN_TEST_NTFY_TOKEN'] = 'test-ntfy-token';
   process.env['ODIN_ORIGIN'] = origin;
+  process.env['ODIN_OWNER_PASSWORD'] = password;
 });
 
 afterEach(async () => {
@@ -134,6 +136,7 @@ afterAll(async () => {
   delete process.env['ODIN_TEST_MODEL_KEY'];
   delete process.env['ODIN_TEST_NTFY_TOKEN'];
   delete process.env['ODIN_ORIGIN'];
+  delete process.env['ODIN_OWNER_PASSWORD'];
 });
 
 /** Gives a notification that would be sent time to arrive. */
@@ -181,11 +184,23 @@ const ntfySection = () => ({
   ntfy: { url: ntfyUrl, topic: 'odin-approvals', tokenEnv: 'ODIN_TEST_NTFY_TOKEN' },
 });
 
+/** Logs in, as a server with a public address requires. Its cookie travels over HTTPS alone. */
+async function logIn(url: string): Promise<string> {
+  const response = await fetch(new URL('/api/login', url), {
+    method: 'POST',
+    body: JSON.stringify({ password }),
+  });
+  expect(response.status).toBe(204);
+  const cookie = response.headers.get('set-cookie') ?? '';
+  expect(cookie).toMatch(/^__Host-odin_login=[\w-]{43}; .*; Secure$/);
+  return cookie.split(';')[0] ?? '';
+}
+
 /** Sends a message that parks Run `runId` on Thread `threadId` on an Approval, read to its end. */
 async function park(url: string, threadId: string, runId: string) {
   const response = await fetch(new URL('/api/chat', url), {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', cookie: await logIn(url) },
     body: JSON.stringify({
       threadId,
       runId,
@@ -227,7 +242,9 @@ test('an Approval sends one notification, with the Agent’s name, the Thread’
     click: `${origin}/chat?thread=thread-notify`,
   });
   // Once per Approval: the page's next reads record nothing new and send nothing.
-  await fetch(new URL('/api/threads?threadId=thread-notify', url));
+  await fetch(new URL('/api/threads?threadId=thread-notify', url), {
+    headers: { cookie: await logIn(url) },
+  });
   await settle();
   expect(published).toHaveLength(1);
 });

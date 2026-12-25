@@ -8,8 +8,7 @@ import { loadConfig } from './config.ts';
 
 // Pairing for a session (docs/configuration.md, "Pair a Caller") and the
 // owner's Callers (docs/thread-store.md, "Managing Callers"). The owner's
-// routes are the owner's own hand: Odin has no sign-in, so only the proxy
-// keeps a Caller's machine away from them.
+// routes are the owner's own hand: the login guards them, and no key opens them.
 
 const noStore = { 'Cache-Control': 'no-store' };
 const answer = (body: Schema.JsonObject, status: number) =>

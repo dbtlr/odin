@@ -66,6 +66,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.log-out {
+  display: block;
+  width: 100%;
+  padding: 10px var(--side);
+  text-align: left;
+  font-weight: 500;
+}
+.thread-row > .note {
+  padding: 0 var(--side) 10px;
+}
 .settings-page {
   padding-top: 52px;
   text-align: left;
@@ -180,11 +190,13 @@
 .setting .select[data-open] .chevron {
   transform: rotate(180deg);
 }
-.chat :is(.setting:not(.color), .phrase-field)[data-invalid] :is(input, textarea, .select),
+:is(.chat, .login)
+  :is(.setting:not(.color), .phrase-field)[data-invalid]
+  :is(input, textarea, .select),
 .chat .setting[data-invalid] .color-box {
   border: 2px solid var(--color-ink);
 }
-.chat .setting :is(input, textarea, .select):focus-visible,
+:is(.chat, .login) .setting :is(input, textarea, .select):focus-visible,
 .chat .color-box:focus-within,
 .chat .phrase-row input:focus-visible {
   outline: 2px solid var(--color-focus);

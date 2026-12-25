@@ -265,6 +265,7 @@ interface Snapshot extends ReturnType<typeof decodeView> {
 export function useThreads(selected?: string) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState<string>();
+  const [loginEnded, setLoginEnded] = useState(false);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => {
@@ -280,7 +281,8 @@ export function useThreads(selected?: string) {
           cache: 'no-store',
           headers: tag ? { 'If-None-Match': tag } : undefined,
         });
-        if (response.status !== 304) {
+        const refused = response.status === 401;
+        if (!refused && response.status !== 304) {
           await checked(response);
           const view = decodeView(await response.json());
           if (signal.aborted) {
@@ -291,6 +293,7 @@ export function useThreads(selected?: string) {
         }
         if (!signal.aborted) {
           setError(undefined);
+          setLoginEnded(refused);
         }
       } catch (error_) {
         if (!signal.aborted) {
@@ -316,6 +319,8 @@ export function useThreads(selected?: string) {
     schedulesWaiting: snapshot?.schedulesWaiting ?? 0,
     pairing: snapshot?.pairing ?? noPairing,
     error,
+    /** Whether the server asks for the login again. The last view stays. */
+    loginEnded,
     refresh,
   };
 }

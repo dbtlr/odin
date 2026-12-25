@@ -62,7 +62,9 @@ import { createServerFn } from '@tanstack/react-start';
 import { Effect, Option, Schema } from 'effect';
 import { Fragment, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AgentAvatar } from '../components/agent-avatar.tsx';
+import { LoginCover } from '../components/login/login-cover.tsx';
 import { pageIdentity } from '../server/agent-identity.ts';
+import { hasLogin } from '../server/login.ts';
 import type { PageIdentity } from '../server/agent-identity.ts';
 
 // Theme is a browser preference and has its own editor outside the Agent sections.
@@ -88,14 +90,18 @@ const ChatSearch = Schema.Struct({
 const decodeChatSearch = Schema.decodeUnknownOption(ChatSearch);
 
 // The Agent's name and avatar (docs/configuration.md, "The Agent's identity"),
-// for the first paint. The saved settings replace it once they load.
-const getAgentIdentity = createServerFn().handler(() => Effect.runPromise(pageIdentity));
+// for the first paint, which the saved settings replace once they load, and
+// whether the owner can log out.
+const getPage = createServerFn().handler(async () => ({
+  identity: await Effect.runPromise(pageIdentity),
+  login: hasLogin,
+}));
 
 export const Route = createFileRoute('/chat')({
   // No selection shows home. Sending the first message gives a draft its Thread id.
   validateSearch: (search: unknown): typeof ChatSearch.Type =>
     Option.getOrElse(decodeChatSearch(search), () => ({})),
-  loader: () => getAgentIdentity(),
+  loader: () => getPage(),
   component: Chat,
 });
 
@@ -153,7 +159,7 @@ function Chat() {
   const { settings, reload: reloadSettings } = agentSettings;
   const policy = usePolicy();
   const { reload: reloadPolicy } = policy;
-  const loadedIdentity = Route.useLoaderData();
+  const { identity: loadedIdentity, login } = Route.useLoaderData();
   const identity = settings ? pageIdentityOf(settings) : loadedIdentity;
   const inSettings = settingsView !== undefined;
   // The Policy page lists each Caller by name, so a new one reads it again.
@@ -168,7 +174,8 @@ function Chat() {
       reloadPolicy();
     }
   }, [inSettings, reloadSettings, reloadPolicy]);
-  const { view, rows, topics, error, refresh, schedulesWaiting, pairing } = useThreads(selected);
+  const { view, rows, topics, error, loginEnded, refresh, schedulesWaiting, pairing } =
+    useThreads(selected);
   const latest = view?.transcript.at(-1);
   const active = activeState(latest);
   // The live output an answer named, followed until the view shows the Run
@@ -624,17 +631,21 @@ function Chat() {
     });
   }, [rows]);
   const phrase = picked?.phrase;
+  const cover = loginEnded && <LoginCover onLoggedIn={refresh} />;
   if (appearance.saved === null || settingsView === 'theme') {
     return (
-      <ThemeChooser
-        destination={destination}
-        key={appearance.saved ? 'edit' : 'setup'}
-        thread={selected}
-        saved={appearance.saved ?? null}
-        save={appearance.save}
-        temporary={appearance.temporary}
-        identity={identity}
-      />
+      <>
+        <ThemeChooser
+          destination={destination}
+          key={appearance.saved ? 'edit' : 'setup'}
+          thread={selected}
+          saved={appearance.saved ?? null}
+          save={appearance.save}
+          temporary={appearance.temporary}
+          identity={identity}
+        />
+        {cover}
+      </>
     );
   }
   const section = settingsView === 'index' ? (phone ? undefined : 'identity') : settingsView;
@@ -742,325 +753,335 @@ function Chat() {
     </div>
   );
   return (
-    <main
-      className="chat"
-      ref={destination}
-      tabIndex={-1}
-      data-home={inSettings ? undefined : home}
-      data-first={!inSettings && first}
-      data-settings={inSettings ? (section ? 'section' : 'index') : undefined}
-      data-schedules={inSchedules ? (schedulePageOpen ? 'page' : 'list') : undefined}
-    >
-      <aside
-        ref={list}
-        onFocusCapture={(event) => {
-          undoHasFocus.current = event.target === undoButton.current;
-          const threadId = event.target.closest<HTMLElement>('.thread-row')?.dataset.thread;
-          focusedRow.current =
-            threadId && !settledView ? { threadId, next: neighbourOf(threadId) } : undefined;
-        }}
-        onBlurCapture={() => {
-          undoHasFocus.current = false;
-          focusedRow.current = undefined;
-        }}
+    <>
+      <main
+        className="chat"
+        ref={destination}
+        tabIndex={-1}
+        data-home={inSettings ? undefined : home}
+        data-first={!inSettings && first}
+        data-settings={inSettings ? (section ? 'section' : 'index') : undefined}
+        data-schedules={inSchedules ? (schedulePageOpen ? 'page' : 'list') : undefined}
       >
-        {inSettings ? (
-          <>
-            {threadsBar}
-            {listVisible && warning}
-            <SettingsIndex
-              theme={appearance.saved?.theme}
-              state={agentSettings}
-              policy={policy}
-              callers={callers}
-              open={phone ? undefined : section}
-              thread={selected}
-            />
-          </>
-        ) : inSchedules ? (
-          <>
-            {threadsBar}
-            {warning}
-            <ScheduleList
-              schedules={scheduleState.data?.schedules}
-              open={phone ? undefined : place.schedule}
-              thread={selected}
-            />
-            {scheduleState.error && <Notice text={scheduleState.error} />}
-          </>
-        ) : settledView ? (
-          <>
-            {threadsBar}
-            {listVisible && warning}
-            {rows ? (
-              <ThreadList
-                settled
-                heading={
-                  <h2 className="settings-title settled-title">
-                    Settled <small>{settledRows.length}</small>
-                  </h2>
-                }
-                empty={<p className="empty-list">No settled Threads.</p>}
-                rows={settledRows}
-                topics={[]}
-                selected={selected}
-                busy={busy}
-                errors={rowErrors}
-                retry={(row) => void act('again', row)}
+        <aside
+          ref={list}
+          onFocusCapture={(event) => {
+            undoHasFocus.current = event.target === undoButton.current;
+            const threadId = event.target.closest<HTMLElement>('.thread-row')?.dataset.thread;
+            focusedRow.current =
+              threadId && !settledView ? { threadId, next: neighbourOf(threadId) } : undefined;
+          }}
+          onBlurCapture={() => {
+            undoHasFocus.current = false;
+            focusedRow.current = undefined;
+          }}
+        >
+          {inSettings ? (
+            <>
+              {threadsBar}
+              {listVisible && warning}
+              <SettingsIndex
+                theme={appearance.saved?.theme}
+                state={agentSettings}
+                policy={policy}
+                callers={callers}
+                open={phone ? undefined : section}
+                thread={selected}
+                login={login}
               />
-            ) : (
-              !error && <p className="loading">Loading Threads…</p>
-            )}
-          </>
-        ) : (
-          <>
-            {identity && (
-              <div className="topbar">
-                {filtered ? (
-                  <TopicBack clear={() => changeFilter(undefined)} count={hidden} />
-                ) : (
-                  <>
-                    <AgentAvatar identity={identity} size={24} />
-                    <span>{identity.name}</span>
-                  </>
-                )}
-                <Button className="desktop new-thread" onClick={homePage}>
-                  New Thread
-                </Button>
-                {gear}
-              </div>
-            )}
-            {rows && (!first || topics.length > 0) && (
-              <TopicFilter controls={controls} filter={currentFilter} />
-            )}
-            {filtered && !visibleRows?.length && <p className="empty-list">No Threads here yet.</p>}
-            {listVisible && warning}
-            {visibleRows ? (
-              <ThreadList
-                rows={visibleRows}
-                topics={filtered ? [] : topics}
-                selected={selected}
-                pairing={filtered ? [] : pairing}
-                review={(id) => goCallers({ pairing: id })}
-                busy={busy}
-                errors={rowErrors}
-                retry={(row) => void act('again', row)}
-                answer={answerFromRow}
-                name={identity?.name}
-                phone={phone}
+            </>
+          ) : inSchedules ? (
+            <>
+              {threadsBar}
+              {warning}
+              <ScheduleList
+                schedules={scheduleState.data?.schedules}
+                open={phone ? undefined : place.schedule}
+                thread={selected}
               />
-            ) : (
-              !error && <p className="loading">Loading Threads…</p>
-            )}
-            {first && !filtered && (
-              <p className="desktop empty-list">Your Threads will appear here.</p>
-            )}
-            {foot}
-          </>
-        )}
-      </aside>
-      <div className="page" data-live={!!state}>
-        {/* An on-demand page shows nothing until its code arrives. */}
-        <Suspense fallback={null}>
-          {section === 'policy' && (
-            <PolicyPage
-              policy={policy}
-              phone={phone}
-              thread={selected}
-              name={identity?.name ?? 'the Agent'}
-              request={
-                draftTool === undefined
-                  ? undefined
-                  : {
-                      tool: draftTool,
-                      principal:
-                        draftCaller !== undefined
-                          ? { caller: draftCaller }
-                          : draftSchedule === undefined
-                            ? 'owner'
-                            : { schedule: draftSchedule },
-                    }
-              }
-              onRequestOpened={() =>
-                void navigate({
-                  search: { thread: selected, settings: 'policy' },
-                  replace: true,
-                })
-              }
-            />
-          )}
-          {section === 'callers' && (
-            <CallersPage
-              state={callers}
-              place={{ pairing: pairingSearch, caller: callerSearch }}
-              phone={phone}
-              thread={selected}
-              name={identity?.name ?? 'the Agent'}
-              go={goCallers}
-            />
-          )}
-          {section && section !== 'policy' && section !== 'callers' && (
-            <SectionPage
-              key={section}
-              section={section}
-              state={agentSettings}
-              phone={phone}
-              thread={selected}
-            />
-          )}
-          {schedulePageOpen && identity && (
-            <ScheduleRegion
-              place={place}
-              state={scheduleState}
-              drafts={scheduleDrafts}
-              thread={selected}
-              phone={phone}
-              name={identity.name}
-              go={goSchedule}
-            />
-          )}
-        </Suspense>
-        {!inSettings && !schedulePageOpen && error && <Notice text={error} />}
-        {!inSettings && !schedulePageOpen && identity && (
-          <>
-            {(!home || first) && (
-              <div
-                className="reading"
-                ref={scroll}
-                onScroll={(event) => {
-                  const el = event.currentTarget;
-                  keepBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-                  const top = heading.current?.getBoundingClientRect().bottom;
-                  setPinned(
-                    top !== undefined &&
-                      top <
-                        el.getBoundingClientRect().top +
-                          (window.matchMedia('(min-width:1024px)').matches ? 102 : 84),
-                  );
-                }}
-              >
-                {first ? (
-                  <Welcome
-                    identity={identity}
-                    choose={(value) => {
-                      updateDraft(value);
-                      field.current?.focus();
-                    }}
-                  />
-                ) : (
-                  <div className="column">
-                    <header>
-                      <AgentAvatar identity={identity} size={36} />
-                      <h1 ref={heading}>{title}</h1>
-                      <Status
-                        entry={status ?? open?.latest}
-                        phrase={phrase}
-                        settledAt={open?.settledAt}
-                        reportedAt={open?.report?.deliveredAt}
-                      />
-                      {open && <ThreadFiling key={open.threadId} controls={controls} row={open} />}
-                    </header>
-                    {reportsAfter(null)}
-                    {view?.transcript.map((entry) => (
-                      <Fragment key={entry.inputId}>
-                        <div className="exchange">
-                          {entry.caller === undefined ? (
-                            <OwnerMessage entry={entry} />
-                          ) : (
-                            <RequestFold
-                              entry={entry}
-                              caller={entry.caller}
-                              newest={entry === latest}
-                            />
-                          )}
-                          <Reply
-                            identity={identity}
-                            entry={entry}
-                            asked={askedFor(entry)}
-                            liveText={entry === latest ? live.text : undefined}
-                            pending={busy.has(key)}
-                            again={
-                              entry === latest && open && !reportFollows
-                                ? () => void act('again', open)
-                                : undefined
-                            }
-                            answer={
-                              selected
-                                ? (approvalId, given) => answer(selected, approvalId, given)
-                                : undefined
-                            }
-                          />
-                        </div>
-                        {reportsAfter(entry.inputId)}
-                      </Fragment>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-            {home && !first && (
-              <header className="desktop new-title">
-                <AgentAvatar identity={identity} size={36} />
-                <h1>New Thread</h1>
-                <Status />
-              </header>
-            )}
-            {!home && (
-              <div className="pinned" data-pinned={pinned}>
-                <Button
-                  className="back phone"
-                  aria-label={count ? 'Threads, ' + count + ' need you' : 'Threads'}
-                  onClick={
-                    open?.settledAt ? () => void navigate({ search: { settled: true } }) : homePage
+              {scheduleState.error && <Notice text={scheduleState.error} />}
+            </>
+          ) : settledView ? (
+            <>
+              {threadsBar}
+              {listVisible && warning}
+              {rows ? (
+                <ThreadList
+                  settled
+                  heading={
+                    <h2 className="settings-title settled-title">
+                      Settled <small>{settledRows.length}</small>
+                    </h2>
                   }
-                >
-                  <svg width="20" height="22" aria-hidden="true" viewBox="0 0 20 22">
-                    <path d="m14 3-8 8 8 8" stroke="currentColor" strokeWidth="2" fill="none" />
-                  </svg>
-                  {count > 0 && <span>{count > 9 ? '9+' : count}</span>}
-                </Button>
-                {pinned && (
-                  <div className="pinned-header" aria-hidden="true">
-                    {header}
-                  </div>
-                )}
-                {open && <ThreadMenu key={open.threadId} controls={controls} row={open} />}
-              </div>
+                  empty={<p className="empty-list">No settled Threads.</p>}
+                  rows={settledRows}
+                  topics={[]}
+                  selected={selected}
+                  busy={busy}
+                  errors={rowErrors}
+                  retry={(row) => void act('again', row)}
+                />
+              ) : (
+                !error && <p className="loading">Loading Threads…</p>
+              )}
+            </>
+          ) : (
+            <>
+              {identity && (
+                <div className="topbar">
+                  {filtered ? (
+                    <TopicBack clear={() => changeFilter(undefined)} count={hidden} />
+                  ) : (
+                    <>
+                      <AgentAvatar identity={identity} size={24} />
+                      <span>{identity.name}</span>
+                    </>
+                  )}
+                  <Button className="desktop new-thread" onClick={homePage}>
+                    New Thread
+                  </Button>
+                  {gear}
+                </div>
+              )}
+              {rows && (!first || topics.length > 0) && (
+                <TopicFilter controls={controls} filter={currentFilter} />
+              )}
+              {filtered && !visibleRows?.length && (
+                <p className="empty-list">No Threads here yet.</p>
+              )}
+              {listVisible && warning}
+              {visibleRows ? (
+                <ThreadList
+                  rows={visibleRows}
+                  topics={filtered ? [] : topics}
+                  selected={selected}
+                  pairing={filtered ? [] : pairing}
+                  review={(id) => goCallers({ pairing: id })}
+                  busy={busy}
+                  errors={rowErrors}
+                  retry={(row) => void act('again', row)}
+                  answer={answerFromRow}
+                  name={identity?.name}
+                  phone={phone}
+                />
+              ) : (
+                !error && <p className="loading">Loading Threads…</p>
+              )}
+              {first && !filtered && (
+                <p className="desktop empty-list">Your Threads will appear here.</p>
+              )}
+              {foot}
+            </>
+          )}
+        </aside>
+        <div className="page" data-live={!!state}>
+          {/* An on-demand page shows nothing until its code arrives. */}
+          <Suspense fallback={null}>
+            {section === 'policy' && (
+              <PolicyPage
+                policy={policy}
+                phone={phone}
+                thread={selected}
+                name={identity?.name ?? 'the Agent'}
+                request={
+                  draftTool === undefined
+                    ? undefined
+                    : {
+                        tool: draftTool,
+                        principal:
+                          draftCaller !== undefined
+                            ? { caller: draftCaller }
+                            : draftSchedule === undefined
+                              ? 'owner'
+                              : { schedule: draftSchedule },
+                      }
+                }
+                onRequestOpened={() =>
+                  void navigate({
+                    search: { thread: selected, settings: 'policy' },
+                    replace: true,
+                  })
+                }
+              />
             )}
-            <Composer
-              destination={
-                home && (
-                  <DestinationPicker
-                    controls={controls}
-                    id={destinationId}
-                    disabled={busy.has(key)}
-                  />
-                )
-              }
-              preventSend={home && unavailable}
-              field={field}
-              name={identity.name}
-              draft={draft}
-              onDraft={updateDraft}
-              draftKey={key}
-              attachments={attachments}
-              onAttachments={updateAttachments}
-              onSend={() => void act('send')}
-              onStop={() => void act('stop')}
-              pending={!ready || busy.has(key)}
-              active={state ?? (waiting ? 'waiting' : undefined)}
-              error={
-                home && unavailable
-                  ? 'This Topic is unavailable. Choose a destination before sending.'
-                  : errors.get(key) || rowErrors.get(key)
-              }
-              home={home && phone}
-              returns={!!open?.settledAt}
-            />
-          </>
-        )}
-        {!listVisible && warning}
-      </div>
-    </main>
+            {section === 'callers' && (
+              <CallersPage
+                state={callers}
+                place={{ pairing: pairingSearch, caller: callerSearch }}
+                phone={phone}
+                thread={selected}
+                name={identity?.name ?? 'the Agent'}
+                go={goCallers}
+              />
+            )}
+            {section && section !== 'policy' && section !== 'callers' && (
+              <SectionPage
+                key={section}
+                section={section}
+                state={agentSettings}
+                phone={phone}
+                thread={selected}
+              />
+            )}
+            {schedulePageOpen && identity && (
+              <ScheduleRegion
+                place={place}
+                state={scheduleState}
+                drafts={scheduleDrafts}
+                thread={selected}
+                phone={phone}
+                name={identity.name}
+                go={goSchedule}
+              />
+            )}
+          </Suspense>
+          {!inSettings && !schedulePageOpen && error && <Notice text={error} />}
+          {!inSettings && !schedulePageOpen && identity && (
+            <>
+              {(!home || first) && (
+                <div
+                  className="reading"
+                  ref={scroll}
+                  onScroll={(event) => {
+                    const el = event.currentTarget;
+                    keepBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+                    const top = heading.current?.getBoundingClientRect().bottom;
+                    setPinned(
+                      top !== undefined &&
+                        top <
+                          el.getBoundingClientRect().top +
+                            (window.matchMedia('(min-width:1024px)').matches ? 102 : 84),
+                    );
+                  }}
+                >
+                  {first ? (
+                    <Welcome
+                      identity={identity}
+                      choose={(value) => {
+                        updateDraft(value);
+                        field.current?.focus();
+                      }}
+                    />
+                  ) : (
+                    <div className="column">
+                      <header>
+                        <AgentAvatar identity={identity} size={36} />
+                        <h1 ref={heading}>{title}</h1>
+                        <Status
+                          entry={status ?? open?.latest}
+                          phrase={phrase}
+                          settledAt={open?.settledAt}
+                          reportedAt={open?.report?.deliveredAt}
+                        />
+                        {open && (
+                          <ThreadFiling key={open.threadId} controls={controls} row={open} />
+                        )}
+                      </header>
+                      {reportsAfter(null)}
+                      {view?.transcript.map((entry) => (
+                        <Fragment key={entry.inputId}>
+                          <div className="exchange">
+                            {entry.caller === undefined ? (
+                              <OwnerMessage entry={entry} />
+                            ) : (
+                              <RequestFold
+                                entry={entry}
+                                caller={entry.caller}
+                                newest={entry === latest}
+                              />
+                            )}
+                            <Reply
+                              identity={identity}
+                              entry={entry}
+                              asked={askedFor(entry)}
+                              liveText={entry === latest ? live.text : undefined}
+                              pending={busy.has(key)}
+                              again={
+                                entry === latest && open && !reportFollows
+                                  ? () => void act('again', open)
+                                  : undefined
+                              }
+                              answer={
+                                selected
+                                  ? (approvalId, given) => answer(selected, approvalId, given)
+                                  : undefined
+                              }
+                            />
+                          </div>
+                          {reportsAfter(entry.inputId)}
+                        </Fragment>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              {home && !first && (
+                <header className="desktop new-title">
+                  <AgentAvatar identity={identity} size={36} />
+                  <h1>New Thread</h1>
+                  <Status />
+                </header>
+              )}
+              {!home && (
+                <div className="pinned" data-pinned={pinned}>
+                  <Button
+                    className="back phone"
+                    aria-label={count ? 'Threads, ' + count + ' need you' : 'Threads'}
+                    onClick={
+                      open?.settledAt
+                        ? () => void navigate({ search: { settled: true } })
+                        : homePage
+                    }
+                  >
+                    <svg width="20" height="22" aria-hidden="true" viewBox="0 0 20 22">
+                      <path d="m14 3-8 8 8 8" stroke="currentColor" strokeWidth="2" fill="none" />
+                    </svg>
+                    {count > 0 && <span>{count > 9 ? '9+' : count}</span>}
+                  </Button>
+                  {pinned && (
+                    <div className="pinned-header" aria-hidden="true">
+                      {header}
+                    </div>
+                  )}
+                  {open && <ThreadMenu key={open.threadId} controls={controls} row={open} />}
+                </div>
+              )}
+              <Composer
+                destination={
+                  home && (
+                    <DestinationPicker
+                      controls={controls}
+                      id={destinationId}
+                      disabled={busy.has(key)}
+                    />
+                  )
+                }
+                preventSend={home && unavailable}
+                field={field}
+                name={identity.name}
+                draft={draft}
+                onDraft={updateDraft}
+                draftKey={key}
+                attachments={attachments}
+                onAttachments={updateAttachments}
+                onSend={() => void act('send')}
+                onStop={() => void act('stop')}
+                pending={!ready || busy.has(key)}
+                active={state ?? (waiting ? 'waiting' : undefined)}
+                error={
+                  home && unavailable
+                    ? 'This Topic is unavailable. Choose a destination before sending.'
+                    : errors.get(key) || rowErrors.get(key)
+                }
+                home={home && phone}
+                returns={!!open?.settledAt}
+              />
+            </>
+          )}
+          {!listVisible && warning}
+        </div>
+      </main>
+      {cover}
+    </>
   );
 }

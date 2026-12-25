@@ -169,11 +169,8 @@ const handled = (handle: Handle) => Effect.promise(async () => handle());
 
 /** The request's login, or 'unknown' while nothing can tell. */
 function loginOf(token: string): Effect.Effect<LoginCheck | 'unknown'> {
-  if (typeof login === 'string') {
-    return Effect.succeed('unknown');
-  }
-  return token === ''
-    ? Effect.succeed('none')
+  return typeof login === 'string'
+    ? Effect.succeed('unknown')
     : withStore<LoginCheck | 'unknown'>(
         (store) => login.check(token, store),
         () => 'unknown',

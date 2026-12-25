@@ -95,9 +95,8 @@ async function open(path: string, phone = false) {
   const router = getRouter();
   router.update({ history: createMemoryHistory({ initialEntries: [path] }) });
   Route.options.loader = async () => ({
-    name: 'Configured',
-    initial: 'C',
-    avatarUrl: undefined,
+    identity: { name: 'Configured', initial: 'C', avatarUrl: undefined },
+    login: false,
   });
   Object.assign(router.routeTree.options, { shellComponent: undefined });
   await router.load();

@@ -1,0 +1,95 @@
+.login {
+  background: var(--color-list);
+  color: var(--color-ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: 1.5;
+}
+main.login {
+  min-height: 100dvh;
+}
+/* Over the chat page, whose login ended. It covers the window, so it needs no scrim. */
+dialog.login {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  overflow-y: auto;
+}
+dialog.login::backdrop {
+  background: var(--color-list);
+}
+.login-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  min-height: 100dvh;
+  padding: 32px 22px;
+}
+.login-stack img {
+  border-radius: var(--radius-sm);
+}
+.login-stack h1 {
+  margin: 18px 0 22px;
+  font: 600 var(--text-title) / 1.25 var(--font-prose);
+}
+@media (min-width: 1024px) {
+  .login-stack h1 {
+    font-size: var(--text-title-wide);
+  }
+}
+.login-stack form {
+  width: min(300px, 100%);
+}
+.password-box {
+  position: relative;
+}
+.password-box input {
+  padding-right: 50px;
+}
+/* The browser's own toggle, beside Odin's. */
+.password-box input::-ms-reveal {
+  display: none;
+}
+.password-box .reveal {
+  position: absolute;
+  inset: 3px 3px auto auto;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-xs);
+  color: var(--color-ink-muted);
+}
+.password-box .reveal[data-visible] {
+  color: var(--color-ink);
+}
+/* Its height never grows, so a note moves Log in and nothing else. */
+.login-foot {
+  height: 64px;
+}
+.login-foot .note {
+  margin-top: 8px;
+  text-wrap: balance;
+}
+.login-foot .solid {
+  gap: 10px;
+  width: 100%;
+  margin-top: 20px;
+}
+.login button {
+  cursor: pointer;
+}
+.login button:disabled {
+  cursor: default;
+}
+.login button:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  box-shadow: 0 0 6px 5px var(--color-focus-halo);
+}
+.login .reveal:focus-visible {
+  outline-offset: -2px;
+  box-shadow: none;
+}

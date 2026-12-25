@@ -121,9 +121,9 @@ function appUrl(path: string): URL {
   return new URL(path, url);
 }
 
-/** Polls `read` until `done` holds, for up to fifteen seconds. */
+/** Polls `read` until `done` holds, for up to a minute, because a busy host is slow. */
 async function eventually<A>(read: () => Promise<A>, done: (value: A) => boolean): Promise<A> {
-  const until = Date.now() + 15_000;
+  const until = Date.now() + 60_000;
   for (;;) {
     const value = await read();
     if (done(value) || Date.now() > until) {

@@ -245,7 +245,9 @@ export function threadStoreFor(
       new StoreError({
         message: Predicate.isTagged(cause, 'StoreInUse')
           ? `Another Odin server is using the Thread store at ${file}. Stop that server and try again, or set a different store.file in this server's Odin config and restart it.`
-          : `Could not open the Thread store at ${file}. Check that its directory exists and is writable, or set store.file in the Odin config. ${String(cause)}`,
+          : Predicate.isTagged(cause, 'StoreTooNew')
+            ? `A newer version of Odin has changed the Thread store at ${file}, and this version cannot use it. Stop this server, then run the newer version, or restore a backup from before the update.`
+            : `Could not open the Thread store at ${file}. Check that its directory exists and is writable, or set store.file in the Odin config. ${String(cause)}`,
       }),
   });
 }
@@ -629,14 +631,40 @@ async function drain(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<v
  * stopped process left `running`. A failure is logged and the server keeps
  * running; the next request that needs the store tries again.
  */
-export function openThreadStoreAtBoot(): Promise<void> {
-  return Effect.runPromise(
-    Effect.gen(function* () {
-      const config = yield* loadConfig;
-      yield* threadStoreFor(config);
-    }).pipe(
-      Effect.catch((error) =>
-        Effect.sync(() => console.error(`Odin could not open its Thread store: ${error.message}`)),
+export function openThreadStoreAtBoot(): Promise<boolean> {
+  return Effect.runPromise(threadStoreOpens());
+}
+
+// Why the store last failed to open, so that health checks do not repeat it in the log.
+let loggedFailure: string | undefined;
+
+/**
+ * Whether the Thread store is open, opening it if it is not. Logs why it does
+ * not open, unless that was also the last reason.
+ */
+function threadStoreOpens(): Effect.Effect<boolean> {
+  return loadConfig.pipe(
+    Effect.flatMap(threadStoreFor),
+    Effect.as(true),
+    Effect.catch((error) =>
+      Effect.sync(() => {
+        if (error.message !== loggedFailure) {
+          loggedFailure = error.message;
+          console.error(`Odin could not open its Thread store: ${error.message}`);
+        }
+        return false;
+      }),
+    ),
+  );
+}
+
+/** Answers a health check (docs/configuration.md, "Health"). */
+export function respondToHealth(): Effect.Effect<Response> {
+  return threadStoreOpens().pipe(
+    Effect.map((open) =>
+      Response.json(
+        { status: open ? 'ok' : 'unavailable', version: serverVersion },
+        { status: open ? 200 : 503, headers: { 'cache-control': 'no-store' } },
       ),
     ),
   );

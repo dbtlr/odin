@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ChatRouteImport } from './routes/chat'
+import { Route as HealthRouteImport } from './routes/health'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as SwDotjsRouteImport } from './routes/sw[.]js'
 import { Route as ApiCallersRouteImport } from './routes/api/callers'
@@ -37,6 +38,11 @@ const IndexRoute = IndexRouteImport.update({
 const ChatRoute = ChatRouteImport.update({
   id: '/chat',
   path: '/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HealthRoute = HealthRouteImport.update({
+  id: '/health',
+  path: '/health',
   getParentRoute: () => rootRouteImport,
 } as any)
 const McpRoute = McpRouteImport.update({
@@ -128,6 +134,7 @@ const McpPairKeyRoute = McpPairKeyRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/chat': typeof ChatRoute
+  '/health': typeof HealthRoute
   '/mcp': typeof McpRouteWithChildren
   '/sw.js': typeof SwDotjsRoute
   '/api/callers': typeof ApiCallersRoute
@@ -149,6 +156,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/chat': typeof ChatRoute
+  '/health': typeof HealthRoute
   '/mcp': typeof McpRouteWithChildren
   '/sw.js': typeof SwDotjsRoute
   '/api/callers': typeof ApiCallersRoute
@@ -171,6 +179,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/chat': typeof ChatRoute
+  '/health': typeof HealthRoute
   '/mcp': typeof McpRouteWithChildren
   '/sw.js': typeof SwDotjsRoute
   '/api/callers': typeof ApiCallersRoute
@@ -194,6 +203,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/chat'
+    | '/health'
     | '/mcp'
     | '/sw.js'
     | '/api/callers'
@@ -215,6 +225,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/chat'
+    | '/health'
     | '/mcp'
     | '/sw.js'
     | '/api/callers'
@@ -236,6 +247,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/chat'
+    | '/health'
     | '/mcp'
     | '/sw.js'
     | '/api/callers'
@@ -258,6 +270,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ChatRoute: typeof ChatRoute
+  HealthRoute: typeof HealthRoute
   McpRoute: typeof McpRouteWithChildren
   SwDotjsRoute: typeof SwDotjsRoute
   ApiCallersRoute: typeof ApiCallersRoute
@@ -286,6 +299,13 @@ declare module '@tanstack/react-router' {
       path: '/chat'
       fullPath: '/chat'
       preLoaderRoute: typeof ChatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/health': {
+      id: '/health'
+      path: '/health'
+      fullPath: '/health'
+      preLoaderRoute: typeof HealthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/mcp': {
@@ -459,6 +479,7 @@ const ApiPolicyRouteWithChildren = ApiPolicyRoute._addFileChildren(
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ChatRoute: ChatRoute,
+  HealthRoute: HealthRoute,
   McpRoute: McpRouteWithChildren,
   SwDotjsRoute: SwDotjsRoute,
   ApiCallersRoute: ApiCallersRoute,

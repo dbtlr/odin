@@ -67,6 +67,7 @@ dialog.login::backdrop {
 }
 /* Its height never grows, so a note moves Log in and nothing else. */
 .login-foot {
+  display: flow-root;
   height: 64px;
 }
 .login-foot .note {

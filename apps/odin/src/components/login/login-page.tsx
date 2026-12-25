@@ -33,11 +33,17 @@ async function logIn(password: string): Promise<State | undefined> {
       const { retryAfterSeconds } = decodeRefusal(await response.json());
       return { kind: 'refused', until: Date.now() + retryAfterSeconds * 1000 };
     }
-    // 400 is a password too long to be read, so it is not the right one.
-    return {
-      kind:
-        response.status === 503 ? 'unavailable' : response.status < 500 ? 'wrong' : 'unreachable',
-    };
+    switch (response.status) {
+      // 400 is a password too long to be read, so it is not the right one.
+      case 400:
+      case 401:
+        return { kind: 'wrong' };
+      case 503:
+        return { kind: 'unavailable' };
+      // A proxy in front of Odin answers for a server it cannot reach.
+      default:
+        return { kind: 'unreachable' };
+    }
   } catch {
     return { kind: 'unreachable' };
   }

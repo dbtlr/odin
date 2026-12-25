@@ -36,7 +36,7 @@ The mark, the title and the field keep their place when a note appears: only Log
 | Odin can't check   | “Odin can’t log you in now. The server’s log says why.”   | At rest        | Live                                                                                       |
 | Server unreachable | “Could not reach the server. Try again.”                  | At rest        | Live                                                                                       |
 
-Only a refusal of the password marks the field. A marked field with focus keeps its `ink` edge inside the focus ring. With a phone's keyboard open, the page scrolls to Log in, and the keyboard's Go key logs in.
+Only a refusal of the password marks the field. After a refusal the field takes the focus, and a wrong password is selected, so typing replaces it. A marked field with focus keeps its `ink` edge inside the focus ring. With a phone's keyboard open, the page scrolls to Log in, and the keyboard's Go key logs in.
 
 When a login ends while the app is open, the same page covers the window, with everything behind it kept and out of reach. Logging in uncovers it as it was.
 
@@ -593,7 +593,7 @@ The gear opens Settings for the Agent and the browser. It follows the Settled vi
 
 ### The index
 
-**Log out** is the index's last row, after Theme, in the row style with no second line and no forward cue, because it opens nothing. It is absent when no password is set. It acts at once: logging in again undoes it.
+**Log out** is the index's last row, after Theme, in the row style with no second line and no forward cue, because it opens nothing. It is absent when no password is set. It acts at once: logging in again undoes it. If it fails, the Settings alert note under the row says “Could not log out. Try again.”
 
 The index has the Settled view's top bar ("‹ Threads" with its `count` disc, New Thread at desktop width, and the gear) and its title style, reading "Settings". While settings is open, the gear is in `ink` with nothing behind it. Six Agent rows follow, in the list's row style: Identity, Instructions, Model, Status phrases, Policy, and Callers. Each row's second line sums up its section's current value in `ink-muted` ("Odin", "claude-sonnet-5-5 on Fleet gateway", "8 phrases for thinking, replying and waiting", "3 rules · the rest by the defaults", "2 paired"), or the opening of the instructions, cut with an ellipsis.
 

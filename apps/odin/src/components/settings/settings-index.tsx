@@ -162,7 +162,9 @@ function LogOut() {
   return (
     <div className="thread-row">
       <Button className="log-out" disabled={state === 'pending'} onClick={() => void logOut()}>
-        Log out
+        <span className="row-label">
+          <span>Log out</span>
+        </span>
       </Button>
       {state === 'failed' && <Note kind="alert">Could not log out. Try again.</Note>}
     </div>

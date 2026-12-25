@@ -42,6 +42,8 @@ interface ModelScript {
 }
 
 interface Fixtures {
+  /** The password of the server's login. A server has no login unless a test sets one. */
+  readonly password: string | undefined;
   /** The scripted model that the server under test calls. A Model call with no reply left fails the test. */
   readonly model: ModelScript & { readonly baseURL: string };
   /** A built Odin server of the test's own, over an empty store in a temporary directory. */
@@ -51,6 +53,8 @@ interface Fixtures {
 }
 
 export const test = base.extend<Fixtures>({
+  password: [undefined, { option: true }],
+
   // Playwright reads a fixture's needs from this parameter, and this one has none.
   // oxlint-disable-next-line no-empty-pattern
   model: async ({}, provide) => {
@@ -81,7 +85,7 @@ export const test = base.extend<Fixtures>({
   },
 
   server: [
-    async ({ model }, provide, testInfo) => {
+    async ({ model, password }, provide, testInfo) => {
       const directory = await mkdtemp(join(tmpdir(), 'odin-browser-'));
       const config = join(directory, 'config.json');
       await writeFile(
@@ -102,15 +106,19 @@ export const test = base.extend<Fixtures>({
       );
       const port = await freePort();
       const url = `http://127.0.0.1:${port}`;
+      const env: NodeJS.ProcessEnv = {
+        ...cleanEnvironment(),
+        ODIN_CONFIG: config,
+        ODIN_PORT: String(port),
+        ODIN_TEST_MODEL_KEY: 'test-key',
+      };
+      if (password !== undefined) {
+        env['ODIN_OWNER_PASSWORD'] = password;
+      }
       const child = spawn(process.execPath, [serveScript], {
         // Not the app's directory, where a configured server keeps its file and store.
         cwd: directory,
-        env: {
-          ...cleanEnvironment(),
-          ODIN_CONFIG: config,
-          ODIN_PORT: String(port),
-          ODIN_TEST_MODEL_KEY: 'test-key',
-        },
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       let log = '';

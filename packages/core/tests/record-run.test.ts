@@ -22,6 +22,13 @@ const unusedStore = {
     batches: () => Effect.die('unused'),
     finish: () => Effect.die('unused'),
   },
+  logins: {
+    add: () => Effect.die('unused'),
+    lastUsed: () => Effect.die('unused'),
+    use: () => Effect.die('unused'),
+    remove: () => Effect.die('unused'),
+    count: Effect.die('unused'),
+  },
   agent: () => Effect.die('unused'),
   chatView: () => Effect.die('unused'),
   thread: () => Effect.die('unused'),

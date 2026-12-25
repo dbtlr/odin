@@ -54,6 +54,7 @@ import { makeHistorySearch } from './history-search.ts';
 import type { HistoryPassages } from './history-search.ts';
 import { threadStoreMigrations } from './migrations.ts';
 import { consolidationRecords } from './consolidations.ts';
+import { ownerLogins } from './owner-logins.ts';
 import { makeModelCallRecords } from './model-calls.ts';
 import { makeJudgeVerdicts } from './judge-verdicts.ts';
 import type { JudgeVerdictEntry } from './judge-verdicts.ts';
@@ -174,6 +175,7 @@ export class ThreadStore extends Context.Service<
   ThreadStore,
   {
     readonly consolidations: ReturnType<typeof consolidationRecords>;
+    readonly logins: ReturnType<typeof ownerLogins>;
     /** Decides and commits one command, and returns the events it recorded. */
     readonly execute: (
       command: Command,
@@ -1706,6 +1708,7 @@ export const makeThreadStore = Effect.gen(function* () {
 
   return ThreadStore.of({
     consolidations: consolidationRecords(sql),
+    logins: ownerLogins(sql),
     execute: (command) => executeAll([command]),
     executeAll,
     agent: (name) =>

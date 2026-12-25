@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { staticMiddleware } from 'srvx/static';
 import { serve } from 'srvx/node';
 import type { ServerRequest } from 'srvx';
+import { ownerPassword } from './owner-password.ts';
 
 type Handler = (request: Request) => Response | Promise<Response>;
 
@@ -26,6 +27,7 @@ function listenerSettings(env: NodeJS.ProcessEnv) {
       'Set ODIN_ORIGIN to the HTTPS origin of the tailnet proxy or unset it for local use.',
     );
   }
+  ownerPassword(env);
   return { hostname, port, origin };
 }
 

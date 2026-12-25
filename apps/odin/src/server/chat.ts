@@ -631,28 +631,28 @@ async function drain(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<v
  * stopped process left `running`. A failure is logged and the server keeps
  * running; the next request that needs the store tries again.
  */
-export function openThreadStoreAtBoot(): Promise<boolean> {
-  return Effect.runPromise(threadStoreOpens());
+export function openThreadStoreAtBoot(): Promise<void> {
+  return Effect.runPromise(Effect.asVoid(openedThreadStore()));
 }
 
 // Why the store last failed to open, so that health checks do not repeat it in the log.
 let loggedFailure: string | undefined;
 
 /**
- * Whether the Thread store is open, opening it if it is not. Logs why it does
- * not open, unless that was also the last reason.
+ * The Thread store, opened if it is not open, or none when it does not open.
+ * Logs why it does not, unless that was also the last reason.
  */
-function threadStoreOpens(): Effect.Effect<boolean> {
+export function openedThreadStore(): Effect.Effect<Option.Option<typeof ThreadStore.Service>> {
   return loadConfig.pipe(
     Effect.flatMap(threadStoreFor),
-    Effect.as(true),
+    Effect.map((context) => Option.some(Context.get(context, ThreadStore))),
     Effect.catch((error) =>
       Effect.sync(() => {
         if (error.message !== loggedFailure) {
           loggedFailure = error.message;
           console.error(`Odin could not open its Thread store: ${error.message}`);
         }
-        return false;
+        return Option.none();
       }),
     ),
   );
@@ -660,7 +660,8 @@ function threadStoreOpens(): Effect.Effect<boolean> {
 
 /** Answers a health check (docs/configuration.md, "Health"). */
 export function respondToHealth(): Effect.Effect<Response> {
-  return threadStoreOpens().pipe(
+  return openedThreadStore().pipe(
+    Effect.map(Option.isSome),
     Effect.map((open) =>
       Response.json(
         { status: open ? 'ok' : 'unavailable', version: serverVersion },

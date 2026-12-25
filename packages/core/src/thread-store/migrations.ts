@@ -479,4 +479,13 @@ export const threadStoreMigrations = Migrator.fromRecord({
       PRIMARY KEY(agent, day, batch)
     )`;
   }),
+
+  // The owner's logins (docs/configuration.md, "The owner's login"). Not a
+  // projection: no event records a login.
+  '0022_owner_logins': Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE IF NOT EXISTS owner_logins (
+      token_hash TEXT PRIMARY KEY, started_at TEXT NOT NULL, last_used_at TEXT NOT NULL
+    )`;
+  }),
 });

@@ -6,6 +6,7 @@ import { once } from 'node:events';
 import { expect, test, vi } from 'vite-plus/test';
 import { listen } from '../src/listener.ts';
 
+const password = 'correct horse battery';
 const load = () => Promise.resolve((request: Request) => new Response(request.url));
 
 test.each([
@@ -20,6 +21,8 @@ test.each([
   ['ODIN_ORIGIN', 'https://odin.example/chat'],
   ['ODIN_ORIGIN', 'https://odin.example?x'],
   ['ODIN_ORIGIN', 'https://user@odin.example'],
+  ['ODIN_OWNER_PASSWORD', ''],
+  ['ODIN_OWNER_PASSWORD', 'fifteen letters'],
 ])('rejects %s=%s before loading the store', async (key, value) => {
   const open = vi.fn(load);
   await expect(listen({ [key]: value }, open)).rejects.toThrow(key);
@@ -29,6 +32,14 @@ test.each([
 test('listening beyond loopback needs the public origin first', async () => {
   const open = vi.fn(load);
   await expect(listen({ ODIN_BIND: '0.0.0.0' }, open)).rejects.toThrow('ODIN_ORIGIN');
+  expect(open).not.toHaveBeenCalled();
+});
+
+test('a public origin needs a password first', async () => {
+  const open = vi.fn(load);
+  await expect(listen({ ODIN_ORIGIN: 'https://odin.example' }, open)).rejects.toThrow(
+    'ODIN_OWNER_PASSWORD',
+  );
   expect(open).not.toHaveBeenCalled();
 });
 
@@ -105,7 +116,10 @@ test('only the configured proxy host and origin reach the built app', async () =
   const port = await freePort();
   const origin = 'https://odin.example:8443';
   const open = vi.fn(load);
-  const server = await listen({ ODIN_PORT: String(port), ODIN_ORIGIN: origin + '/' }, open);
+  const server = await listen(
+    { ODIN_PORT: String(port), ODIN_ORIGIN: origin + '/', ODIN_OWNER_PASSWORD: password },
+    open,
+  );
   try {
     expect(open).toHaveBeenCalledOnce();
     expect(server.url).toBe(`http://127.0.0.1:${port}/`);
@@ -126,7 +140,12 @@ test('only the configured proxy host and origin reach the built app', async () =
 test('a health check may name a loopback host, and nothing else may', async () => {
   const port = await freePort();
   const origin = 'https://odin.example';
-  const env = { ODIN_BIND: '0.0.0.0', ODIN_PORT: String(port), ODIN_ORIGIN: origin };
+  const env = {
+    ODIN_BIND: '0.0.0.0',
+    ODIN_PORT: String(port),
+    ODIN_ORIGIN: origin,
+    ODIN_OWNER_PASSWORD: password,
+  };
   const server = await listen(env, load);
   try {
     const url = `http://127.0.0.1:${port}`;

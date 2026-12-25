@@ -271,3 +271,5 @@ export {
   type ScheduleScope,
 } from './schedules/manage.ts';
 export { scheduleGuidance, scheduleTools, type ScheduleToolsOptions } from './schedules/tools.ts';
+export { loginSeconds, ownerLogin } from './owner-login.ts';
+export type { LoginAttempt, LoginCheck, OwnerLogin } from './owner-login.ts';

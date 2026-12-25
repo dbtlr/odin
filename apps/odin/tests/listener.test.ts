@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { get } from 'node:http';
+import { request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { expect, test, vi } from 'vite-plus/test';
@@ -9,7 +9,8 @@ import { listen } from '../src/listener.ts';
 const load = () => Promise.resolve((request: Request) => new Response(request.url));
 
 test.each([
-  ['ODIN_BIND', '0.0.0.0'],
+  ['ODIN_BIND', '192.0.2.1'],
+  ['ODIN_BIND', '::'],
   ['ODIN_BIND', ''],
   ['ODIN_PORT', '0'],
   ['ODIN_PORT', '443oops'],
@@ -22,6 +23,12 @@ test.each([
 ])('rejects %s=%s before loading the store', async (key, value) => {
   const open = vi.fn(load);
   await expect(listen({ [key]: value }, open)).rejects.toThrow(key);
+  expect(open).not.toHaveBeenCalled();
+});
+
+test('listening beyond loopback needs the public origin first', async () => {
+  const open = vi.fn(load);
+  await expect(listen({ ODIN_BIND: '0.0.0.0' }, open)).rejects.toThrow('ODIN_ORIGIN');
   expect(open).not.toHaveBeenCalled();
 });
 
@@ -52,18 +59,48 @@ async function freePort() {
   return address.port;
 }
 
-test.each(['SIGINT', 'SIGTERM'])(
-  '%s stops the listener process even with work in flight',
-  async (signal) => {
+// Process 1 of a container gets no default action for a signal, so the exit
+// code shows that the server ends itself.
+test.each([
+  ['SIGINT', 130],
+  ['SIGTERM', 143],
+])(
+  '%s ends the server itself, with exit code %i, even with work in flight',
+  async (signal, code) => {
     const script = fileURLToPath(new URL('fixtures/stop-listener.ts', import.meta.url));
     const child = spawnSync(process.execPath, [script, signal], {
       env: { ODIN_PORT: String(await freePort()) },
       timeout: 8000,
       killSignal: 'SIGKILL',
     });
-    expect(child.signal, child.stderr.toString()).toBe(signal);
+    expect(child.status, child.stderr.toString()).toBe(code);
   },
 );
+
+interface Sent {
+  readonly path: string;
+  readonly host: string;
+  readonly source?: string | undefined;
+  readonly method?: string;
+}
+
+/** Sends `path` as it is written, which `fetch` would normalize first. */
+function send(url: string | undefined, { path, host, source, method = 'GET' }: Sent) {
+  const { hostname, port } = new URL(url ?? '');
+  return new Promise<{ status: number | undefined; text: string }>((resolve, reject) => {
+    const headers = source === undefined ? { host } : { host, origin: source };
+    httpRequest({ hostname, port, path, method, headers }, (response) => {
+      let text = '';
+      response.setEncoding('utf8');
+      response.on('data', (chunk: string) => {
+        text += chunk;
+      });
+      response.on('end', () => resolve({ status: response.statusCode, text }));
+    })
+      .on('error', reject)
+      .end();
+  });
+}
 
 test('only the configured proxy host and origin reach the built app', async () => {
   const port = await freePort();
@@ -74,17 +111,7 @@ test('only the configured proxy host and origin reach the built app', async () =
     expect(open).toHaveBeenCalledOnce();
     expect(server.url).toBe(`http://127.0.0.1:${port}/`);
     const request = (host: string, source?: string) =>
-      new Promise<{ status: number | undefined; text: string }>((resolve, reject) => {
-        const headers = source ? { host, origin: source } : { host };
-        get(`${server.url}chat?thread=one`, { headers }, (response) => {
-          let text = '';
-          response.setEncoding('utf8');
-          response.on('data', (chunk: string) => {
-            text += chunk;
-          });
-          response.on('end', () => resolve({ status: response.statusCode, text }));
-        }).on('error', reject);
-      });
+      send(server.url, { path: '/chat?thread=one', host, source });
     expect(await request('odin.example:8443', origin)).toEqual({
       status: 200,
       text: origin + '/chat?thread=one',
@@ -92,6 +119,49 @@ test('only the configured proxy host and origin reach the built app', async () =
     expect((await request('odin.example:8443')).status).toBe(200);
     expect((await request('odin.example')).status).toBe(403);
     expect((await request('odin.example:8443', 'https://other.example')).status).toBe(403);
+  } finally {
+    await server.close(true);
+  }
+});
+
+test('a health check may name a loopback host, and nothing else may', async () => {
+  const port = await freePort();
+  const origin = 'https://odin.example';
+  const env = { ODIN_BIND: '0.0.0.0', ODIN_PORT: String(port), ODIN_ORIGIN: origin };
+  const server = await listen(env, load);
+  try {
+    const url = `http://127.0.0.1:${port}`;
+    const status = async (sent: Partial<Sent>) =>
+      (await send(url, { path: '/health', host: `127.0.0.1:${port}`, ...sent })).status;
+
+    expect(await send(url, { path: '/health', host: 'localhost:6346' })).toEqual({
+      status: 200,
+      text: `${origin}/health`,
+    });
+    for (const host of ['127.0.0.1', `127.0.0.1:${port}`, '[::1]:3000', 'odin.example']) {
+      expect(await status({ host }), host).toBe(200);
+    }
+    expect(await status({ method: 'HEAD' })).toBe(200);
+    expect(await status({ source: origin })).toBe(200);
+
+    for (const host of ['evil.example', 'localhost.evil.example', '127.0.0.1.evil.example']) {
+      expect(await status({ host }), host).toBe(403);
+    }
+    expect(await status({ source: 'https://evil.example' })).toBe(403);
+    expect(await status({ method: 'POST' })).toBe(403);
+    for (const path of [
+      '/',
+      '/api/threads',
+      '/health/',
+      '/health/../api/threads',
+      '/health/%2e%2e/api/threads',
+      '/%68ealth',
+      '//health',
+      '/health?x=1',
+      '/x/../health',
+    ]) {
+      expect(await status({ path }), path).toBe(403);
+    }
   } finally {
     await server.close(true);
   }

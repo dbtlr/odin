@@ -107,17 +107,29 @@ test('a login that ends again at once can be tried again', async ({ page, press,
   const cover = page.getByRole('dialog', { name: 'Log in to Odin' });
   await expect(cover).toBeVisible();
 
-  // Accepted, but the browser gets no cookie, so the next read is refused.
+  // Accepted, but the browser gets no cookie, so the next read is refused. The
+  // page stays covered until that read says so.
   await page.route('**/api/login', (route) => route.fulfill({ status: 204 }));
-  const refused = page.waitForResponse(
-    (response) => response.url().includes('/api/threads') && response.status() === 401,
-  );
+  const gate = new EventTarget();
+  const opened = new Promise((resolve) => {
+    gate.addEventListener('open', resolve);
+  });
+  await page.route('**/api/threads*', async (route) => {
+    await opened;
+    await route.continue();
+  });
   await field(page).fill(password);
   await press(logIn(page));
-  await refused;
+  const busy = page.getByRole('button', { name: 'Logging in…' });
+  await expect(busy).toBeVisible();
+  // Coming back to the window reads again, and that settles nothing yet either.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForTimeout(500);
+  await expect(busy).toBeVisible();
   await page.unroute('**/api/login');
+  gate.dispatchEvent(new Event('open'));
 
-  await expect(cover).toBeVisible();
+  await expect(logIn(page)).toBeEnabled();
   await expect(field(page)).toHaveValue('');
   await field(page).fill(password);
   await press(logIn(page));

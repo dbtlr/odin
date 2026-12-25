@@ -1,5 +1,4 @@
 import { Dialog, DialogContent } from '@ui-sdk/react/dialog';
-import { useState } from 'react';
 import { LoginPage } from './login-page.tsx';
 
 /**
@@ -8,24 +7,17 @@ import { LoginPage } from './login-page.tsx';
  * code comes with the chat page, because the server may be unreachable by then.
  */
 export function LoginCover({
-  open,
+  ended,
   onLoggedIn,
 }: {
-  readonly open: boolean;
+  /** Which login ended, or undefined while there is one. Each gets a form of its own. */
+  readonly ended: number | undefined;
   readonly onLoggedIn: () => void;
 }) {
-  // A new form after each login: the cover can return before the old one is gone.
-  const [logins, setLogins] = useState(0);
   return (
-    <Dialog open={open} dismissible={false}>
+    <Dialog open={ended !== undefined} dismissible={false}>
       <DialogContent className="login" aria-label="Log in to Odin" initialFocus="input">
-        <LoginPage
-          key={logins}
-          onLoggedIn={() => {
-            setLogins(logins + 1);
-            onLoggedIn();
-          }}
-        />
+        <LoginPage key={ended} onLoggedIn={onLoggedIn} />
       </DialogContent>
     </Dialog>
   );

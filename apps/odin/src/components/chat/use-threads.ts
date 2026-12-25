@@ -265,14 +265,12 @@ interface Snapshot extends ReturnType<typeof decodeView> {
 export function useThreads(selected?: string) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [error, setError] = useState<string>();
-  const [loginEnded, setLoginEnded] = useState(false);
+  const [logins, setLogins] = useState(0);
+  const [loginEnded, setLoginEnded] = useState<number>();
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  // The next read decides, so a login that did not last asks again from the start.
-  const loggedIn = useCallback(() => {
-    setLoginEnded(false);
-    refresh();
-  }, [refresh]);
+  // Reads again. Only that read says whether the new login holds.
+  const loggedIn = useCallback(() => setLogins((value) => value + 1), []);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -298,7 +296,7 @@ export function useThreads(selected?: string) {
         }
         if (!signal.aborted) {
           setError(undefined);
-          setLoginEnded(refused);
+          setLoginEnded(refused ? logins : undefined);
         }
       } catch (error_) {
         if (!signal.aborted) {
@@ -316,7 +314,7 @@ export function useThreads(selected?: string) {
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [selected, revision, refresh]);
+  }, [selected, revision, logins, refresh]);
   return {
     view: snapshot?.selected === selected ? snapshot : undefined,
     rows: snapshot?.threads,
@@ -324,7 +322,7 @@ export function useThreads(selected?: string) {
     schedulesWaiting: snapshot?.schedulesWaiting ?? 0,
     pairing: snapshot?.pairing ?? noPairing,
     error,
-    /** Whether the server asks for the login again. The last view stays. */
+    /** The count of the login that the server no longer accepts, if it asks for one. The last view stays. */
     loginEnded,
     loggedIn,
     refresh,

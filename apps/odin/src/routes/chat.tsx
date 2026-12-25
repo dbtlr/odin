@@ -631,7 +631,7 @@ function Chat() {
     });
   }, [rows]);
   const phrase = picked?.phrase;
-  const cover = <LoginCover open={loginEnded} onLoggedIn={loggedIn} />;
+  const cover = <LoginCover ended={loginEnded} onLoggedIn={loggedIn} />;
   if (appearance.saved === null || settingsView === 'theme') {
     return (
       <>

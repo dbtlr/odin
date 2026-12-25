@@ -62,6 +62,9 @@ import type { ModelCallEnd, ModelCallRecord, ModelCallStart } from './model-call
 /** The Thread store could not read or write its database. */
 export class StoreError extends Data.TaggedError('StoreError')<{ readonly message: string }> {}
 
+/** A newer version of Odin has migrated the Thread store further than this one knows. */
+export class StoreTooNew extends Data.TaggedError('StoreTooNew')<{ readonly file: string }> {}
+
 /**
  * One entry of the conversation the model sees: an Input, a reply, or the
  * result of a tool call, whose role is `tool`.
@@ -1893,13 +1896,34 @@ export const makeThreadStore = Effect.gen(function* () {
   });
 });
 
+/** Fails with StoreTooNew when the store at `file` holds a migration this server does not know. */
+function refuseNewerStore(file: string) {
+  return Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const table = yield* sql`SELECT name FROM sqlite_schema WHERE name = 'effect_sql_migrations'`;
+    if (table.length === 0) {
+      return;
+    }
+    const [newest] = yield* sql<{ readonly id: number | null }>`
+      SELECT max(migration_id) AS id FROM effect_sql_migrations
+    `;
+    const known = (yield* threadStoreMigrations).map(([id]) => id);
+    if ((newest?.id ?? 0) > Math.max(...known)) {
+      return yield* new StoreTooNew({ file });
+    }
+  });
+}
+
 /**
  * The Thread store on the SQLite database at `file`, created and migrated when
- * needed. The SqlClient it opens is provided too.
+ * needed. Fails with StoreTooNew, and changes nothing, when a newer server has
+ * migrated it. The SqlClient it opens is provided too.
  */
 export function threadStoreLayer({ file }: { readonly file: string }) {
   const sqlite = SqliteClient.layer({ filename: file });
+  // Checked first, because the migrator passes over a migration it does not know.
   const migrated = SqliteMigrator.layer({ loader: threadStoreMigrations }).pipe(
+    Layer.provide(Layer.effectDiscard(refuseNewerStore(file))),
     Layer.provide(sqlite),
   );
   return Layer.effect(ThreadStore, makeThreadStore).pipe(

@@ -1,6 +1,6 @@
 # Configuration
 
-Environment variables configure the built server’s listener and expected origin. The Odin server initializes its Agent from a JSON configuration file. The file holds no secrets: it names the environment variable that holds each secret.
+Environment variables configure the built server’s listener, its expected origin and the owner’s password. The Odin server initializes its Agent from a JSON configuration file. The file holds no secrets: it names the environment variable that holds each secret.
 
 ## Serving the built app
 
@@ -15,13 +15,13 @@ The built server reads these environment variables at startup. They are independ
 | `ODIN_ORIGIN`         | Local HTTP origin of the listener | The HTTPS origin on the tailnet, such as `https://odin.example.ts.net`. An optional port and trailing slash are allowed. Omit credentials, paths, queries and fragments. |
 | `ODIN_OWNER_PASSWORD` | None                              | The password of the [owner's login](#the-owners-login), at least 16 characters. Required with `ODIN_ORIGIN`.                                                             |
 
-Unset variables take the defaults, except that `ODIN_BIND` set to `0.0.0.0` requires `ODIN_ORIGIN`, and `ODIN_ORIGIN` requires `ODIN_OWNER_PASSWORD`. Invalid or empty settings fail startup with the variable name. Odin validates all four settings and binds the listener before loading the server entry. A validation or bind failure leaves the Thread store untouched. If the port is busy, stop the other listener or choose another port. The server never selects a different port on its own.
+Unset variables take the defaults, except that `ODIN_BIND` set to `0.0.0.0` requires `ODIN_ORIGIN`, and `ODIN_ORIGIN` requires `ODIN_OWNER_PASSWORD`. A setting that is required and missing, invalid or empty fails startup, and the error names the variable. Odin validates all four settings and binds the listener before loading the server entry. A validation or bind failure leaves the Thread store untouched. If the port is busy, stop the other listener or choose another port. The server never selects a different port on its own.
 
 `SIGTERM` and `SIGINT` end the server at once. As process 1, as in a container, it exits with code 143 or 130, and a name lookup that DNS has not answered can delay that by some seconds. It does not wait for Runs: [recovery](thread-store.md#recovery-at-boot) continues or ends each one at the next start.
 
 ### In a container
 
-Inside a container, loopback cannot be reached from outside it. Set `ODIN_BIND` to `0.0.0.0` there, and set `ODIN_ORIGIN`. Without `ODIN_ORIGIN`, startup fails and names it. Publish the port on the host's loopback address only, for the [proxy](#phone-access) to forward to, because the port itself has no encryption. The Host and Origin checks below apply as they do on loopback.
+Inside a container, loopback cannot be reached from outside it. Set `ODIN_BIND` to `0.0.0.0` there, and set `ODIN_ORIGIN` and `ODIN_OWNER_PASSWORD`. Without either, startup fails and names it. Publish the port on the host's loopback address only, for the [proxy](#phone-access) to forward to, because the port itself has no encryption. The Host and Origin checks below apply as they do on loopback.
 
 ### Health
 
@@ -45,18 +45,32 @@ Put a tailnet-only HTTPS proxy in front of Odin. Give Odin a dedicated origin. F
 With `ODIN_OWNER_PASSWORD` set, Odin shows and changes nothing of yours until you log in. Logged in, you are the owner, with everything, in any browser on any device. Use a long, random password and keep it in a password manager. Anyone who can read the server's environment, its Thread store or its memory files needs no login, so keep the host trusted.
 
 - **How long it lasts.** 30 days from its last use, in each browser. An open Odin page counts as use.
-- **Log out** is the last entry in **Settings**. It ends the login in that browser and clears what the browser cached. A reply that is already streaming to another page of that browser goes on until it ends.
-- **Changing the password.** Change the variable and restart. Every login ends. This is also the way back in after losing the password.
-- **Wrong passwords.** After 10 wrong passwords within 15 minutes, from anywhere, Odin refuses every try, the right password included, until the oldest is 15 minutes old. Browsers that are logged in are not affected. A correct password, or a restart, clears the count.
+- **Log out** is the last entry in **Settings**, and is absent when no password is set. It ends the login in that browser and clears the browser's HTTP cache of Odin, where attachments are kept. The theme and the offline page stay. A reply that is already streaming to another page of that browser goes on until it ends.
+- **Changing the password.** Change the variable and restart. Every login ends, because a login counts only under the password it was made with. This is also the way back in after losing the password. Do not go back to an earlier password: its logins from the last 30 days would count again.
+- **Wrong passwords.** After 10 wrong passwords within 15 minutes, from anywhere, Odin refuses every try, the right password included, until the oldest is 15 minutes old. While it refuses, a try is not checked and does not count. A password that Odin accepts, or a restart, clears the count. Whoever can reach `/login` can cause this, which keeps you from logging in anew for a while. Browsers that are logged in are not affected.
 - **When a login ends while a page is open**, the page asks for the password in place. What you were writing is still there afterwards.
 
 Without a login, a page leads to `/login` and, after the password, to the address you asked for, such as the Approval a notification links to. An API request gets 401. Odin follows only addresses of its own, and otherwise opens `/chat`.
 
-These need no login, and none shows anything of yours: `/login` and its requests, [`/health`](#health), the app's own files with its offline page, and the [pairing](#pair-a-caller) requests. `/mcp` takes a Caller's key and never the login. A Caller's key opens nothing but `/mcp`.
+Only these need no login, and none shows anything of yours:
 
-Leave both `ODIN_OWNER_PASSWORD` and `ODIN_ORIGIN` unset to use Odin on its own host alone, without a login. Then every program on the host that can reach the listener acts as the owner. The development server follows the same variables.
+| Request                                          | For                                                          |
+| ------------------------------------------------ | ------------------------------------------------------------ |
+| `GET /login`, `POST /api/login`                  | Logging in.                                                  |
+| `GET /health`                                    | A [health check](#health).                                   |
+| `GET /sw.js`                                     | The service worker, which holds the offline page.            |
+| `GET /manifest.json`, `/icons/…` and `/assets/…` | The built app's own code, fonts and icons.                   |
+| `POST /mcp/pair`, `POST /mcp/pair/key`           | [Pairing](#pair-a-caller), which you approve once logged in. |
 
-The Thread store keeps a keyed hash of each login's token, never the token or the password. The browser holds the token in a cookie that scripts cannot read, that goes only to Odin's exact host, and with `ODIN_ORIGIN` only over HTTPS. Odin refuses to be shown inside another site's page.
+`GET` covers `HEAD`. Every other request is refused without a login, a new route included. `/mcp` takes a Caller's key and never the login. A Caller's key opens nothing but `/mcp`.
+
+**When the Thread store is not open**, for any reason, Odin can check neither a login nor a key. With a password set, pages then lead to `/login`, which says that Odin can't log you in now, and API and `/mcp` requests get 503 with no reason. The server's log has the reason.
+
+Leave both `ODIN_OWNER_PASSWORD` and `ODIN_ORIGIN` unset to use Odin on its own host alone, without a login. Then every program on the host that can reach the listener acts as the owner.
+
+The development and preview servers require the login too when `ODIN_OWNER_PASSWORD` is set. They have no startup check, so with a password that is too short, or with `ODIN_ORIGIN` and no password, they refuse everything that needs a login, and the log names the variable. They also serve files of the checkout that no login protects, the configuration file included. Use them for development on your own host only.
+
+The Thread store keeps a hash of each login's token, keyed by the SHA-256 of the password. It keeps neither the token nor the password, and nothing else made from the password. The browser holds the token in a cookie that scripts cannot read, that goes only to Odin's exact host, and with `ODIN_ORIGIN` only over HTTPS. Odin refuses to be shown inside another site's page.
 
 The listener accepts only the expected Host (including a non-default port) and rejects a supplied Origin that differs from the expected origin. A [health check](#health) may also name a loopback Host. Without `ODIN_ORIGIN`, use the literal loopback address, such as `http://[::1]:3000` for IPv6. These checks apply to the built server. Use separate origins for development and the installed app.
 
@@ -670,7 +684,7 @@ A `notification` section the server cannot read does not fail the file, because 
 
 The server reads the file when it opens the Thread store for [recovery at boot](thread-store.md#recovery-at-boot), as its server entry loads, or else the first time a request needs it. Under the development server and under `vp preview`, the entry loads at the first request of any kind. The server keeps that configuration until it restarts. A file that cannot be read when the entry loads is logged, and the server keeps running. When the first requests overlap, the first successful read is the one kept. Server configuration changes take effect at the next restart. The stored Agent settings and the stored Policy remain in effect. The server reads the key variable when each Run starts.
 
-A request that cannot read the configuration fails, and its error says what to fix; a Run does not start. Until the server has read the file successfully, each request reads it again, so fixing one of these takes effect at the next request:
+A request that cannot read the configuration fails, and a Run does not start. With no password set, the request's error says what to fix. With one, [only the log does](#the-owners-login). Until the server has read the file successfully, each request reads it again, so fixing one of these takes effect at the next request:
 
 - **No file at the path.** The error names the path, `ODIN_CONFIG`, and the example file.
 - **The file is not valid JSON, or a field outside the exceptions below is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.

@@ -1,0 +1,17 @@
+# Only what the image is built from. Everything else stays out, and so does what
+# a checkout can hold of a real Odin: its configuration, its store and its keys.
+*
+!apps
+!packages
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!vite.config.ts
+**/node_modules
+**/dist
+**/test-results
+**/.scratch
+**/.env*
+**/*.db*
+**/odin.config.json

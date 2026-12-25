@@ -4,6 +4,8 @@ on:
   pull_request:
   push:
     branches: [main]
+  # The release workflow runs these checks on a version tag.
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -41,3 +43,12 @@ jobs:
           name: browser-traces
           path: apps/odin/test-results
           if-no-files-found: ignore
+
+  image:
+    name: Build and start the image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: docker build --tag odin:check .
+      - run: node apps/odin/release/check-image.ts odin:check

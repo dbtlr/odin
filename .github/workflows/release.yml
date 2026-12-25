@@ -1,0 +1,71 @@
+name: Release
+
+# docs/releasing.md says what this publishes, and when it publishes nothing.
+on:
+  push:
+    tags: ['v*']
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+# Named, bash also fails a pipeline whose first command fails.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish the image and the release
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: jdx/mise-action@v5
+      - name: Refuse a tag that is not a new version on main
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+            echo "::error::The tagged commit is not on main."
+            exit 1
+          }
+          node apps/odin/release/notes.ts "$TAG" > "$RUNNER_TEMP/notes.md"
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/release" 2>&1; then
+            echo "::error::$TAG is already released."
+            exit 1
+          fi
+          grep --quiet 'HTTP 404' "$RUNNER_TEMP/release" || { cat "$RUNNER_TEMP/release"; exit 1; }
+          echo "IMAGE=ghcr.io/$GITHUB_REPOSITORY:${TAG#v}" >> "$GITHUB_ENV"
+      - name: Log in to the registry
+        run: echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      # A run that published the image and then failed left it here. It is never replaced.
+      - name: Take the image that this version has, or build it
+        run: |
+          if docker pull "$IMAGE" 2>&1 | tee "$RUNNER_TEMP/pull"; then
+            exit 0
+          fi
+          grep --quiet --extended-regexp 'manifest unknown|not found' "$RUNNER_TEMP/pull" || exit 1
+          docker build --tag "$IMAGE" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=${TAG#v}" .
+          echo 'BUILT=yes' >> "$GITHUB_ENV"
+      - run: node apps/odin/release/check-image.ts "$IMAGE"
+      - name: Publish the image
+        if: env.BUILT == 'yes'
+        run: docker push "$IMAGE"
+      - name: Publish the release
+        run: gh release create "$TAG" --verify-tag --title "Odin ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"

@@ -113,7 +113,7 @@ pnpm run ready
 
 [Vite+](https://viteplus.dev) checks formatting, lint, and types, then tests and builds each package. CI also checks for changes to tracked files. If the build updates `apps/odin/src/routeTree.gen.ts`, commit the generated file.
 
-CI then runs the browser suite, which `pnpm run ready` leaves out. Run it yourself when you change the chat page’s UI:
+CI also builds the container image and starts it on an empty store ([Release Odin](docs/releasing.md)), and it runs the browser suite. `pnpm run ready` leaves out both. Run the browser suite yourself when you change the chat page’s UI:
 
 ```sh
 pnpm run test:browser

@@ -29,8 +29,8 @@ afterEach(async () => {
   delete process.env['ODIN_TEST_MODEL_KEY'];
 });
 
-/** Starts Odin with `mcp` as its file's section, or with none, and answers a function that makes its URLs. */
-async function startOdin(mcp?: unknown, storeFile = 'odin.db'): Promise<(path: string) => URL> {
+/** Starts Odin, with `mcp` as a section left in its file from an earlier version when given, and answers a function that makes its URLs. */
+async function startOdin(mcp?: unknown): Promise<(path: string) => URL> {
   await writeFile(
     join(directory, 'odin.config.json'),
     JSON.stringify({
@@ -44,7 +44,7 @@ async function startOdin(mcp?: unknown, storeFile = 'odin.db'): Promise<(path: s
           apiKeyEnv: 'ODIN_TEST_MODEL_KEY',
         },
       },
-      store: { file: join(directory, storeFile) },
+      store: { file: join(directory, 'odin.db') },
       ...(mcp !== undefined && { mcp }),
     }),
   );
@@ -100,7 +100,7 @@ test('a client lists and calls the served tools, and a saved Policy decides the 
     'read_memory_profile',
   ];
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-  const url = await startOdin({ tools: [...names, 'rename_thread', 'hindsight_recall'] });
+  const url = await startOdin();
   const client = new Client({ name: 'test-client', version: '0.0.0' });
   const key = await pairCaller(url, names);
   await client.connect(
@@ -109,14 +109,12 @@ test('a client lists and calls the served tools, and a saved Policy decides the 
     }),
   );
   expect((await listTools(url)).status).toBe(401);
-  expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(names);
+  const listed = (await client.listTools()).tools.map(({ name }) => name);
+  expect(new Set(listed)).toEqual(new Set(names));
   expect(await client.callTool({ name: 'list_threads' })).toMatchObject({
     content: [{ type: 'text', text: '{"threads":[]}' }],
   });
-  const warned = log.mock.calls.map(([line]) => String(line));
-  for (const name of ['rename_thread', 'hindsight_recall']) {
-    expect(warned).toContainEqual(expect.stringContaining(`names the tool ${name}, which Odin`));
-  }
+  expect(log.mock.calls.flat().join('\n')).not.toContain('mcp section');
 
   const { revision } = await (await fetch(url('/api/policy'))).json();
   const saved = await fetch(url('/api/policy'), {
@@ -130,19 +128,51 @@ test('a client lists and calls the served tools, and a saved Policy decides the 
 });
 
 test.each([
-  ['no section', undefined],
-  ['a section it cannot read', { tools: 'search_history' }],
-  ['no tool it can serve', { tools: ['rename_thread'] }],
-])('with %s, /mcp answers 404 and the rest of Odin works', async (_what, mcp) => {
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  ['a list', { tools: ['list_threads'] }],
+  ['an empty list', { tools: [] }],
+  ['a value it never could read', 'search_history'],
+])('a section with %s warns once, and limits nobody', async (_what, mcp) => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   const url = await startOdin(mcp);
-  const answer = await listTools(url);
-  expect(answer.status).toBe(404);
-  expect((await fetch(url('/api/threads'))).status).toBe(200);
+  const client = new Client({ name: 'test-client', version: '0.0.0' });
+  const key = await pairCaller(url, ['read_brief']);
+  await client.connect(
+    new StreamableHTTPClientTransport(url('/mcp'), {
+      requestInit: { headers: { authorization: `Bearer ${key}` } },
+    }),
+  );
+  expect((await client.listTools()).tools.map(({ name }) => name)).toEqual(['read_brief']);
+  await client.close();
+  const warned = log.mock.calls.flat().filter((line) => String(line).includes('mcp section'));
+  expect(warned).toEqual([
+    'The mcp section of the configuration no longer has any effect, so remove it. You decide in Settings what each Caller may use (docs/configuration.md, “Odin’s MCP server”).',
+  ]);
 });
 
-test('with no section, /mcp answers 404 even when the Thread store cannot open', async () => {
+/** The owner's Callers as they are saved. */
+const savedCallers = async (url: (path: string) => URL) =>
+  (await fetch(url('/api/callers'))).text();
+
+test('after an upgrade a Caller keeps its saved grants, and uses the ones the old section hid', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  const url = await startOdin(undefined, 'missing/odin.db');
-  expect((await listTools(url)).status).toBe(404);
+  const before = await startOdin();
+  const key = await pairCaller(before, ['list_threads', 'search_history', 'send_request']);
+  const callers = await savedCallers(before);
+  await app?.close();
+
+  const url = await startOdin({ tools: ['list_threads'] });
+  expect(await savedCallers(url)).toEqual(callers);
+  const client = new Client({ name: 'test-client', version: '0.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(url('/mcp'), {
+      requestInit: { headers: { authorization: `Bearer ${key}` } },
+    }),
+  );
+  const listed = (await client.listTools()).tools.map(({ name }) => name);
+  expect(new Set(listed)).toEqual(
+    new Set(['list_threads', 'search_history', 'send_request', 'read_reply']),
+  );
+  const found = await client.callTool({ name: 'search_history', arguments: { query: 'ferry' } });
+  expect(found.isError).not.toBe(true);
+  await client.close();
 });

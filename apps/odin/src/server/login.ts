@@ -4,6 +4,7 @@ import { Effect, Option, Schema } from 'effect';
 import { nextPath } from '../next-path.ts';
 import { ownerPassword } from '../owner-password.ts';
 import { openedThreadStore } from './chat.ts';
+import { shortBody } from './short-body.ts';
 
 // The owner's login over HTTP (docs/configuration.md, "The owner's login").
 // `guard` stands in front of every route, so a route that is not named here
@@ -71,25 +72,9 @@ function withStore<A>(
   );
 }
 
-const maxBody = 4096;
 const decodeLogin = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ password: Schema.String })),
 );
-
-/** The request's text, or an empty one when it is longer than a login can be. Anyone can send it. */
-async function shortBody(request: Request): Promise<string> {
-  const decoder = new TextDecoder();
-  let text = '';
-  let size = 0;
-  for await (const chunk of request.body ?? []) {
-    size += chunk.byteLength;
-    if (size > maxBody) {
-      return '';
-    }
-    text += decoder.decode(chunk, { stream: true });
-  }
-  return text;
-}
 
 /** `POST /api/login` */
 export function respondToLogin(request: Request): Effect.Effect<Response> {
@@ -100,7 +85,7 @@ export function respondToLogin(request: Request): Effect.Effect<Response> {
     return Effect.succeed(unavailable());
   }
   return Effect.gen(function* () {
-    const body = decodeLogin(yield* Effect.promise(() => shortBody(request).catch(() => '')));
+    const body = decodeLogin(yield* shortBody(request));
     if (Option.isNone(body)) {
       return answer({ error: 'Send the password, as “password”.' }, 400);
     }

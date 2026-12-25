@@ -1,9 +1,11 @@
-import { CommandRejected, ThreadStore } from '@odin/core';
-import type { Pairing, StoreError } from '@odin/core';
+import { ThreadStore } from '@odin/core';
+import type { Pairing, StoreError, CommandRejected } from '@odin/core';
 import { Context, Effect, Option, Schema } from 'effect';
 import { CallerChange } from '../callers-api.ts';
 import type { CallersView } from '../callers-api.ts';
 import { mcpServerFor, threadStoreFor } from './chat.ts';
+import type { McpServer } from './mcp-server.ts';
+import { shortBody } from './short-body.ts';
 import { loadConfig } from './config.ts';
 
 // Pairing for a session (docs/configuration.md, "Pair a Caller") and the
@@ -14,19 +16,21 @@ const noStore = { 'Cache-Control': 'no-store' };
 const answer = (body: Schema.JsonObject, status: number) =>
   Response.json(body, { status, headers: noStore });
 
-const decodeStart = Schema.decodeUnknownOption(Schema.Struct({ name: Schema.String }));
-const decodeCollect = Schema.decodeUnknownOption(Schema.Struct({ secret: Schema.String }));
+const decodeStart = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ name: Schema.String })),
+);
+const decodeCollect = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ secret: Schema.String })),
+);
 const decodeChange = Schema.decodeUnknownOption(CallerChange);
 
 const bodyOf = (request: Request) => Effect.promise(() => request.json().catch(() => null));
 
-/** Answers a session's request with `respond`, or 404 when Odin serves no tool to pair for. */
+/** Answers a session's request with `respond`. */
 function withPairing(respond: (pairing: Pairing) => Effect.Effect<Response>) {
   return Effect.gen(function* () {
     const server = yield* mcpServerFor(yield* loadConfig);
-    return server === undefined
-      ? answer({ error: 'Odin serves no tools to Callers, so there is nothing to pair for.' }, 404)
-      : yield* respond(server.pairing);
+    return yield* respond(server.pairing);
   }).pipe(
     Effect.catch((error) =>
       Effect.sync(() => {
@@ -41,7 +45,7 @@ function withPairing(respond: (pairing: Pairing) => Effect.Effect<Response>) {
 export function respondToPair(request: Request): Effect.Effect<Response> {
   return withPairing((pairing) =>
     Effect.gen(function* () {
-      const body = decodeStart(yield* bodyOf(request));
+      const body = decodeStart(yield* shortBody(request));
       if (Option.isNone(body)) {
         return answer({ error: 'Send the name you want the Caller to have, as “name”.' }, 400);
       }
@@ -70,7 +74,7 @@ export function respondToPair(request: Request): Effect.Effect<Response> {
 export function respondToPairKey(request: Request): Effect.Effect<Response> {
   return withPairing((pairing) =>
     Effect.gen(function* () {
-      const body = decodeCollect(yield* bodyOf(request));
+      const body = decodeCollect(yield* shortBody(request));
       if (Option.isNone(body)) {
         return answer({ error: 'Send the secret that starting the pairing gave you.' }, 400);
       }
@@ -98,33 +102,26 @@ export function respondToPairKey(request: Request): Effect.Effect<Response> {
   );
 }
 
-function callersView(store: typeof ThreadStore.Service, server: McpServer | undefined) {
+function callersView(store: typeof ThreadStore.Service, server: McpServer) {
   return Effect.map(
-    Effect.all([store.callers, server?.pairing.waiting ?? Effect.succeed([])]),
-    ([callers, waiting]): CallersView => ({ callers, waiting, tools: server?.served ?? [] }),
+    Effect.all([store.callers, server.pairing.waiting]),
+    ([callers, waiting]): CallersView => ({ callers, waiting, tools: server.served }),
   );
 }
-type McpServer = NonNullable<Effect.Success<ReturnType<typeof mcpServerFor>>>;
-
-const notServing = new CommandRejected({
-  rule: 'PairingGone',
-  message:
-    'Odin serves no tools to Callers now. List a tool in the mcp section of its configuration and restart it.',
-});
 
 function make(
   change: CallerChange,
   store: typeof ThreadStore.Service,
-  server: McpServer | undefined,
+  server: McpServer,
 ): Effect.Effect<void, CommandRejected | StoreError> {
   switch (change.action) {
     case 'approve':
-      return server === undefined ? Effect.fail(notServing) : server.pairing.approve(change);
+      return server.pairing.approve(change);
     case 'decline':
-      return server === undefined ? Effect.fail(notServing) : server.pairing.decline(change.id);
+      return server.pairing.decline(change.id);
     case 'tools': {
       const { name, revision, tools } = change;
-      const served = server?.served ?? [];
+      const { served } = server;
       return Effect.asVoid(
         store.execute({ _tag: 'SetCallerTools', name, revision, tools, served }),
       );

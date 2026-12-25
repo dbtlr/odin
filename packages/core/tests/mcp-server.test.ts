@@ -35,7 +35,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Every tool the server could name, those it must not serve included. */
+/** Tools of Odin's own and of Connections, those it must not serve to Callers included. */
 const serverTools = (store: typeof ThreadStore.Service) => [
   ...historyTools({ store, agentName: agent.name }),
   ...filingTools({ store, agentName: agent.name, threadId: '', runId: '' }),
@@ -86,9 +86,12 @@ function withClient(
   use: (client: Client, server: Server) => Promise<void>,
   {
     granted,
+    known = [],
     storeFor = (store) => store,
   }: {
     readonly granted?: ReadonlyArray<string>;
+    /** Tools that Odin served when the Caller was paired, and no longer does. */
+    readonly known?: ReadonlyArray<string>;
     /** The store the server answers from, where a test makes it fail. */
     readonly storeFor?: (store: typeof ThreadStore.Service) => typeof ThreadStore.Service;
   } = {},
@@ -103,7 +106,7 @@ function withClient(
         turn({ thread: 'boat', n: 1, said: 'Where is the red boat?', replied: 'In the shed.' }),
       );
       yield* recordPolicy(policyInForce(readPolicy({ rules: [...rules] })));
-      const { tools } = servedTools({ mcp: { tools: [...names] } }, serverTools(store));
+      const tools = servedTools(serverTools(store)).filter((tool) => names.includes(tool.name));
       const served = tools.map((tool) => tool.name);
       yield* execute({
         _tag: 'PairCaller',
@@ -111,7 +114,7 @@ function withClient(
         keyHash: hashOf(key),
         tools: granted ?? served,
         replaces: null,
-        served,
+        served: [...served, ...known],
       });
       const handle = mcpHandler({ tools, store: storeFor(store), version: '1.2.3' });
       const client = new Client({ name: 'test-client', version: '0.0.0' });
@@ -181,50 +184,27 @@ test('a Caller whose query is too long is told the limit', async () => {
   });
 });
 
-const cannotServe = (name: string) =>
-  `The mcp section names the tool ${name}, which Odin cannot serve to Callers, so it is left out. docs/configuration.md lists the tools it can serve.`;
-
-test('a write, a Connection’s tool, a tool bound to a Thread and an unknown name are left out with a warning', async () => {
-  const names = [
-    'rename_thread',
-    'lab_disk_usage',
-    'hindsight_recall',
-    'read_attachment',
-    'serch_history',
-  ];
-  const { tools, warnings } = await withStore(
-    Effect.map(ThreadStore, (store) =>
-      servedTools(
-        { mcp: { tools: [...names, 'list_threads', 'list_threads'] } },
-        serverTools(store),
-      ),
-    ),
-  );
-  expect(tools.map(({ name }) => name)).toEqual(['list_threads']);
-  expect(warnings).toEqual(names.map(cannotServe));
-});
-
-test.each([
-  ['a list', ['search_history']],
-  ['no tools field', {}],
-  ['a tool that is not a name', { tools: [7] }],
-  ['another field', { tools: ['search_history'], key: 'ODIN_MCP_KEY' }],
-])('a section that is or has %s serves nothing and warns', async (_what, mcp) => {
-  const { tools, warnings } = await withStore(
-    Effect.map(ThreadStore, (store) => servedTools({ mcp }, serverTools(store))),
-  );
-  expect(tools).toEqual([]);
-  expect(warnings).toHaveLength(1);
-  expect(warnings[0]).toMatch(
-    /^The mcp section cannot be read, so Odin serves no tools to Callers until it is fixed:\n/,
-  );
-});
-
-test('with no section nothing is served and nothing warns', async () => {
+test('Odin serves its own reads, and never a write, a Connection’s tool or a tool bound to a Thread', async () => {
   const served = await withStore(
-    Effect.map(ThreadStore, (store) => servedTools({}, serverTools(store))),
+    Effect.map(ThreadStore, (store) => servedTools(serverTools(store))),
   );
-  expect(served).toEqual({ tools: [], requests: false, warnings: [] });
+  expect(new Set(served.map((tool) => tool.name))).toEqual(
+    new Set(['search_history', 'list_threads', 'read_thread', 'list_schedules']),
+  );
+});
+
+test('a Caller whose tools Odin does not serve now lists none, and a call fails as an unknown tool', async () => {
+  await withClient(
+    ['list_threads'],
+    [],
+    async (client, { list }) => {
+      expect(await (await list(`Bearer ${key}`)).text()).toContain('"result":{"tools":[]}');
+      await expect(client.callTool({ name: 'search_memory', arguments: {} })).rejects.toThrow(
+        'search_memory',
+      );
+    },
+    { granted: ['search_memory'], known: ['search_memory'] },
+  );
 });
 
 test('a client cannot call a tool that is not served', async () => {

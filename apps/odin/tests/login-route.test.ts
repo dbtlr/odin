@@ -30,7 +30,6 @@ const config = () =>
       },
     },
     store: { file: join(directory, 'odin.db') },
-    mcp: { tools: ['list_threads'] },
   });
 
 beforeAll(async () => {

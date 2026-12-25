@@ -82,7 +82,7 @@ const serverScope = Scope.makeUnsafe();
 let memory: MemoryProvider<never> | undefined;
 // The scheduler, once the store is open.
 let scheduling: ServerScheduler | undefined;
-// Odin's MCP server, once the store is open, when the file names a tool it can serve.
+// Odin's MCP server, once the store is open.
 let mcpServer: McpServer | undefined;
 let openedStore: Promise<Context.Context<ThreadStore>> | undefined;
 
@@ -1165,27 +1165,20 @@ function followRun(request: Request): Response {
   return resumeServerSentEventsResponse({ adapter: memoryStream(request) });
 }
 
-/**
- * Odin's MCP server, or undefined when it serves no tools. With no `mcp`
- * section it does not need the store, so a store that cannot open changes
- * nothing.
- */
+/** Odin's MCP server, which opens with the store. */
 export function mcpServerFor(config: OdinConfig) {
-  return Effect.gen(function* () {
-    if (config.mcp !== undefined) {
-      yield* threadStoreFor(config);
-    }
-    return mcpServer;
-  });
+  return Effect.flatMap(threadStoreFor(config), () =>
+    mcpServer === undefined
+      ? Effect.die(new Error('The Thread store opened without the MCP server.'))
+      : Effect.succeed(mcpServer),
+  );
 }
 
-/** Answers a Caller's request (docs/configuration.md, "Odin's MCP server"), or 404 when Odin serves no tools. */
+/** Answers a Caller's request (docs/configuration.md, "Odin's MCP server"). */
 export function respondToMcp(request: Request): Effect.Effect<Response> {
   return Effect.gen(function* () {
     const server = yield* mcpServerFor(yield* loadConfig);
-    return server === undefined
-      ? Response.json({ error: 'Odin serves no tools to Callers.' }, { status: 404 })
-      : yield* server.answer(request);
+    return yield* server.answer(request);
   }).pipe(Effect.catch((error) => serverError(error.message)));
 }
 

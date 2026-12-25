@@ -1,4 +1,4 @@
-// The longest is well inside what a login may send (server/login.ts), even escaped.
+// The longest is well inside what a login may send (server/short-body.ts), even escaped.
 const minLength = 16;
 const maxLength = 256;
 

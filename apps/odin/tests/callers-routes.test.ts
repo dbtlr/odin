@@ -39,8 +39,8 @@ const StartedPairing = Schema.Struct({
   expiresAt: Schema.String,
 });
 
-/** Starts Odin serving `tools`, or nothing, and answers what a session and the owner send it. */
-async function startOdin(tools?: ReadonlyArray<string>) {
+/** Starts Odin and answers what a session and the owner send it. */
+async function startOdin() {
   await writeFile(
     join(directory, 'odin.config.json'),
     JSON.stringify({
@@ -55,7 +55,6 @@ async function startOdin(tools?: ReadonlyArray<string>) {
         },
       },
       store: { file: join(directory, 'odin.db') },
-      ...(tools !== undefined && { mcp: { tools } }),
     }),
   );
   app = await createServer({ root: appRoot, logLevel: 'silent', server: { port: 0 } });
@@ -83,7 +82,7 @@ const startedPairing = async (answer: Response) =>
   Schema.decodeUnknownSync(StartedPairing)(await answer.json());
 
 test('a session pairs, the owner approves its code, and its key works until it is revoked', async () => {
-  const odin = await startOdin(['list_threads', 'read_brief']);
+  const odin = await startOdin();
   const answer = await odin.pair();
   expect(answer.status).toBe(201);
   const { code, secret } = await startedPairing(answer);
@@ -94,7 +93,6 @@ test('a session pairs, the owner approves its code, and its key works until it i
 
   const before = await odin.callers();
   expect(before.callers).toEqual([]);
-  expect(before.tools).toEqual(['list_threads', 'read_brief']);
   expect(before.waiting).toMatchObject([{ name, code }]);
   expect(JSON.stringify(before)).not.toContain(secret);
 
@@ -140,7 +138,7 @@ test('a session pairs, the owner approves its code, and its key works until it i
 });
 
 test('a declined session is told so, and an answered request cannot be answered again', async () => {
-  const odin = await startOdin(['list_threads']);
+  const odin = await startOdin();
   const { secret } = await startedPairing(await odin.pair());
   const id = (await odin.callers()).waiting[0]?.id ?? '';
   expect((await odin.change({ action: 'decline', id })).status).toBe(200);
@@ -159,7 +157,7 @@ test('a declined session is told so, and an answered request cannot be answered 
 });
 
 test('a request Odin cannot take says why', async () => {
-  const odin = await startOdin(['list_threads']);
+  const odin = await startOdin();
   for (const proposed of [undefined, 7, '', ' mimir', 'a\nb']) {
     const answer = await odin.post('/mcp/pair', { name: proposed });
     expect(answer.status).toBe(400);
@@ -168,6 +166,10 @@ test('a request Odin cannot take says why', async () => {
   for (const secret of [undefined, 7]) {
     expect((await odin.post('/mcp/pair/key', { secret })).status).toBe(400);
   }
+  // Anyone can send these two, so Odin stops reading one that is too long.
+  const padding = 'x'.repeat(5000);
+  expect((await odin.post('/mcp/pair', { name, padding })).status).toBe(400);
+  expect((await odin.post('/mcp/pair/key', { secret: 'x', padding })).status).toBe(400);
   expect((await odin.collect('never given out')).status).toBe(410);
   expect((await odin.post('/api/callers', { action: 'adopt', name })).status).toBe(400);
   for (let request = 0; request < 10; request += 1) {
@@ -177,7 +179,7 @@ test('a request Odin cannot take says why', async () => {
 });
 
 test('a waiting request shows in the home list’s answer, without its code', async () => {
-  const odin = await startOdin(['list_threads']);
+  const odin = await startOdin();
   const list = async (tag?: string) => {
     const answer = await odin.get('/api/threads');
     return { tag: answer.headers.get('etag') ?? tag, body: await answer.text() };
@@ -193,15 +195,26 @@ test('a waiting request shows in the home list’s answer, without its code', as
   expect(after.body).not.toContain(code);
 });
 
-test('with no tool to serve, pairing answers 404 and the owner can still read their Callers', async () => {
+test('with no configuration for it, the owner is offered every tool Odin serves, and Requests', async () => {
   const odin = await startOdin();
-  expect((await odin.pair()).status).toBe(404);
-  expect((await odin.collect('x')).status).toBe(404);
-  expect(await odin.callers()).toEqual({ callers: [], waiting: [], tools: [] });
+  expect(new Set((await odin.callers()).tools)).toEqual(
+    new Set([
+      'send_request',
+      'search_history',
+      'list_threads',
+      'read_thread',
+      'schedule_history',
+      'list_schedules',
+      'read_brief',
+      'search_memory',
+      'read_memory',
+      'read_memory_profile',
+    ]),
+  );
 });
 
 test('the Policy page can name each paired Caller', async () => {
-  const odin = await startOdin(['list_threads']);
+  const odin = await startOdin();
   await odin.pair();
   const id = (await odin.callers()).waiting[0]?.id ?? '';
   await odin.change({ action: 'approve', id, name, tools: ['list_threads'], replaces: null });

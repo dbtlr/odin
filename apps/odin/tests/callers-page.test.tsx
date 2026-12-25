@@ -50,7 +50,7 @@ const caller = (over: Partial<CallerView> = {}): CallerView => ({
 const view = (over: Partial<CallersView> = {}): CallersView => ({
   callers: [],
   waiting: [],
-  tools: ['search_history', 'read_thread', 'read_brief', 'schedule_history'],
+  tools: ['send_request', 'search_history', 'read_thread', 'read_brief', 'schedule_history'],
   ...over,
 });
 
@@ -150,16 +150,11 @@ test('the list shows the waiting request, then the paired and the revoked Caller
   expect(await heading('Pair a Caller')).toBeTruthy();
 });
 
-test('with nothing paired the list says how to start, or that Odin serves no tools', async () => {
-  const server: Server = { view: view() };
-  serve(server);
+test('with nothing paired the list says how to start', async () => {
+  serve({ view: view() });
   await openChat({ url: list });
   expect(await screen.findByText(/^To pair a project, start from a session in it\./)).toBeTruthy();
   expect(screen.queryByRole('region', { name: 'Paired' })).toBeNull();
-  cleanup();
-  server.view = view({ tools: [] });
-  await openChat({ url: list });
-  expect(await screen.findByText(/^Odin serves no tools to Callers\./)).toBeTruthy();
 });
 
 test('a new Caller starts with nothing ticked, and is approved with the tools the owner ticks', async () => {
@@ -173,7 +168,7 @@ test('a new Caller starts with nothing ticked, and is approved with the tools th
   expect(await screen.findByText('K7QM-4XTD')).toBeTruthy();
   expect(ticked()).toEqual([]);
   expect((await button('Approve')).disabled).toBe(true);
-  expect(screen.getByText('Choose at least one tool to approve.')).toBeTruthy();
+  expect(screen.getByText('To approve, let it send Requests or choose a tool.')).toBeTruthy();
   await user.click(await box(/^Read the briefs/));
   await user.click(await button('Approve'));
   expect(posted).toEqual([
@@ -290,30 +285,15 @@ test('a Caller’s page saves a change of Requests, and says what to tick when n
   expect(posted).toEqual([{ action: 'tools', name, revision: 1, tools: ['read_thread'] }]);
 });
 
-test.each([
-  ['not granted, the section is absent', ['read_thread'], false],
-  ['granted, the section stays and says so', ['send_request'], true],
-])('when Odin does not serve Requests and they are %s', async (_what, tools, shown) => {
-  serve({ view: view({ callers: [caller({ tools })], tools: ['read_thread'] }) });
-  await openChat({ url: callerPage });
-  await box(/^Read a Thread/);
-  const section = screen.queryByRole('region', { name: 'Requests' });
-  expect(section !== null).toBe(shown);
-  if (section !== null) {
-    expect(section.textContent).toContain('Odin doesn’t serve this now.');
-  }
-});
-
-test('a revoked Caller’s Requests stay, disabled, and no tools section shows when none is served', async () => {
+test('a revoked Caller’s Requests stay, disabled', async () => {
   const revoked = caller({ status: 'revoked', revokedAt: requestedAt, tools: ['send_request'] });
-  serve({ view: view({ callers: [revoked], tools: ['send_request'] }) });
+  serve({ view: view({ callers: [revoked] }) });
   await openChat({ url: callerPage });
   const requests = await requestsBox();
   expect(requests.getAttribute('aria-checked')).toBe('true');
   expect(
     requests.getAttribute('aria-disabled') ?? requests.getAttribute('disabled'),
   ).not.toBeNull();
-  expect(screen.queryByText('Tools it may use')).toBeNull();
 });
 
 test('a refused approval keeps the page and its ticks, with the server’s sentence', async () => {
@@ -363,7 +343,7 @@ test('a change of tools is a draft until saved, and the index says so', async ()
   expect(screen.getByRole('link', { name: /^Callers.*Edited, not saved/ })).toBeTruthy();
   await user.click(await box(/^Search Threads/));
   expect((await button('Save')).disabled).toBe(true);
-  expect(screen.getByText('Choose at least one tool to save.')).toBeTruthy();
+  expect(screen.getByText('To save, let it send Requests or choose a tool.')).toBeTruthy();
   await user.click(await box(/^Search Threads/));
   await user.click(await button('Save'));
   expect(posted).toEqual([{ action: 'tools', name, revision: 1, tools: ['search_history'] }]);

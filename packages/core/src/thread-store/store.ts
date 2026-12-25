@@ -1916,8 +1916,8 @@ function refuseNewerStore(file: string) {
 
 /**
  * The Thread store on the SQLite database at `file`, created and migrated when
- * needed. Fails with StoreTooNew, and changes nothing, when a newer server has
- * migrated it. The SqlClient it opens is provided too.
+ * needed. Fails with StoreTooNew, and migrates and records nothing, when a newer
+ * server has migrated it. The SqlClient it opens is provided too.
  */
 export function threadStoreLayer({ file }: { readonly file: string }) {
   const sqlite = SqliteClient.layer({ filename: file });

@@ -44,9 +44,12 @@ function isLoopbackHealthCheck(request: ServerRequest, host: string) {
   );
 }
 
-// Process 1 of a container gets no default action for these signals. Exiting at
-// once also keeps a closing server from outliving its claim on the store.
+// Process 1 of a container gets no default action for these signals. Any other
+// process keeps it, because it ends at once where an exit can wait for a name lookup.
 function endOnSignals() {
+  if (process.pid !== 1) {
+    return;
+  }
   process.once('SIGINT', () => process.exit(130));
   process.once('SIGTERM', () => process.exit(143));
 }

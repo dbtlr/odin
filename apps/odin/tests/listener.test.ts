@@ -59,23 +59,22 @@ async function freePort() {
   return address.port;
 }
 
-// Process 1 of a container gets no default action for a signal, so the exit
-// code shows that the server ends itself.
+// The kernel gives process 1 no default action for a signal, so there the
+// server ends itself. Elsewhere the default action ends it, which waits for nothing.
 test.each([
-  ['SIGINT', 130],
-  ['SIGTERM', 143],
-])(
-  '%s ends the server itself, with exit code %i, even with work in flight',
-  async (signal, code) => {
-    const script = fileURLToPath(new URL('fixtures/stop-listener.ts', import.meta.url));
-    const child = spawnSync(process.execPath, [script, signal], {
-      env: { ODIN_PORT: String(await freePort()) },
-      timeout: 8000,
-      killSignal: 'SIGKILL',
-    });
-    expect(child.status, child.stderr.toString()).toBe(code);
-  },
-);
+  ['SIGINT', 'process-1', { status: 130, signal: null }],
+  ['SIGTERM', 'process-1', { status: 143, signal: null }],
+  ['SIGINT', 'any-process', { status: null, signal: 'SIGINT' }],
+  ['SIGTERM', 'any-process', { status: null, signal: 'SIGTERM' }],
+] as const)('%s ends the server as %s, even with work in flight', async (signal, as, end) => {
+  const script = fileURLToPath(new URL('fixtures/stop-listener.ts', import.meta.url));
+  const child = spawnSync(process.execPath, [script, signal, as], {
+    env: { ODIN_PORT: String(await freePort()) },
+    timeout: 8000,
+    killSignal: 'SIGKILL',
+  });
+  expect(child, child.stderr.toString()).toMatchObject(end);
+});
 
 interface Sent {
   readonly path: string;

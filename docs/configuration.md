@@ -16,7 +16,7 @@ The built server reads these environment variables at startup. They are independ
 
 Unset variables take the defaults, except that `ODIN_ORIGIN` has none when `ODIN_BIND` is `0.0.0.0`. Invalid or empty settings fail startup with the variable name. Odin validates all three settings and binds the listener before loading the server entry. A validation or bind failure leaves the Thread store untouched. If the port is busy, stop the other listener or choose another port. The server never selects a different port on its own.
 
-`SIGTERM` and `SIGINT` end the server at once, with exit code 143 or 130. This also holds when it is process 1, as in a container. It does not wait for Runs: [recovery](thread-store.md#recovery-at-boot) continues or ends each one at the next start.
+`SIGTERM` and `SIGINT` end the server at once. As process 1, as in a container, it exits with code 143 or 130, and a name lookup that DNS has not answered can delay that by some seconds. It does not wait for Runs: [recovery](thread-store.md#recovery-at-boot) continues or ends each one at the next start.
 
 ### In a container
 
@@ -31,7 +31,7 @@ Inside a container, loopback cannot be reached from outside it. Set `ODIN_BIND` 
 | 200    | `{ "status": "ok", "version": "<version>" }`          | The Thread store is open.                                                                          |
 | 503    | `{ "status": "unavailable", "version": "<version>" }` | The configuration cannot be read or the store cannot be opened. The server's log gives the reason. |
 
-The answer names nothing else. The server logs why the store did not open at start, and again when the reason changes, so repeated checks do not repeat a line. `/health` does not check the model, a Connection or a notification channel.
+The answer names nothing else. The server logs why the store did not open at start, and again when the reason changes. Repeated checks do not repeat the reason, but a warning about a section of the configuration can repeat with each try. `/health` does not check the model, a Connection or a notification channel.
 
 A health check can use the listener's own address, such as `http://127.0.0.1:3000/health`. For `GET` and `HEAD` requests to exactly `/health`, as the address was sent, the listener also accepts `127.0.0.1`, `[::1]` or `localhost` as the Host, with any port, because a container's published port can differ from `ODIN_PORT`. The Origin check still applies, and so does the Host check for every other name, method and path.
 

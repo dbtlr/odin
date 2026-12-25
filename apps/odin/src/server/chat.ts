@@ -628,7 +628,7 @@ let loggedFailure: string | undefined;
 
 /**
  * Whether the Thread store is open, opening it if it is not. Logs why it does
- * not open, once for each reason.
+ * not open, unless that was also the last reason.
  */
 function threadStoreOpens(): Effect.Effect<boolean> {
   return loadConfig.pipe(

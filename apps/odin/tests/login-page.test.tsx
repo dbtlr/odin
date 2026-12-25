@@ -104,13 +104,13 @@ test.each([
   expect(button().disabled).toBe(false);
 });
 
-/** Serves an empty chat page, and refuses it while `ended`. */
+/** Serves an empty chat page, and refuses it while `ended`, which a login clears unless it `stays`. */
 function serve() {
-  const server = { ended: false, logout: 204, requests: Array<string>() };
+  const server = { ended: false, stays: false, logout: 204, requests: Array<string>() };
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     server.requests.push(`${init?.method ?? 'GET'} ${url}`);
     if (url === '/api/login') {
-      server.ended = false;
+      server.ended = server.stays;
       return new Response(null, { status: 204 });
     }
     if (url === '/api/logout') {
@@ -143,6 +143,29 @@ test('a login that ends covers the page, and logging in uncovers it with its dra
   await user.type(field(), 'correct horse{Enter}');
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(draft.isConnected).toBe(true);
+  expect(draft.value).toBe('Half a thought');
+});
+
+test('a login that ends again at once asks again, with the draft still there', async () => {
+  const server = serve();
+  const { user } = await openChat({ url: '/chat' });
+  const draft = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: /^Message/ });
+  await user.type(draft, 'Half a thought');
+  server.ended = true;
+  server.stays = true;
+  act(() => void window.dispatchEvent(new Event('focus')));
+  await screen.findByRole('dialog');
+  const reads = () => server.requests.filter((request) => request.includes('/api/threads')).length;
+  const before = reads();
+
+  await user.type(field(), 'correct horse{Enter}');
+  await waitFor(() => expect(reads()).toBeGreaterThan(before));
+  await waitFor(() => expect(button().textContent).toBe('Log in'));
+  expect(field().value).toBe('');
+
+  server.stays = false;
+  await user.type(field(), 'correct horse{Enter}');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   expect(draft.value).toBe('Half a thought');
 });
 

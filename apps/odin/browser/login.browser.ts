@@ -98,6 +98,33 @@ test('a title being typed outlasts a login that ends, and the first press logs i
   await expect(page.getByRole('heading', { level: 1, name: 'Half a title' })).toBeVisible();
 });
 
+test('a login that ends again at once can be tried again', async ({ page, press, context }) => {
+  await page.goto('/login');
+  await field(page).fill(password);
+  await press(logIn(page));
+  await composer(page).fill('Half a thought');
+  await context.clearCookies();
+  const cover = page.getByRole('dialog', { name: 'Log in to Odin' });
+  await expect(cover).toBeVisible();
+
+  // Accepted, but the browser gets no cookie, so the next read is refused.
+  await page.route('**/api/login', (route) => route.fulfill({ status: 204 }));
+  const refused = page.waitForResponse(
+    (response) => response.url().includes('/api/threads') && response.status() === 401,
+  );
+  await field(page).fill(password);
+  await press(logIn(page));
+  await refused;
+  await page.unroute('**/api/login');
+
+  await expect(cover).toBeVisible();
+  await expect(field(page)).toHaveValue('');
+  await field(page).fill(password);
+  await press(logIn(page));
+  await expect(cover).toBeHidden();
+  await expect(composer(page)).toHaveValue('Half a thought');
+});
+
 test('no other site can embed an answer, an open file or a refusal included', async ({ page }) => {
   const refused = await page.request.get('/health', {
     headers: { origin: 'https://evil.example' },

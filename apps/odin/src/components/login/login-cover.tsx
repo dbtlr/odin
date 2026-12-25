@@ -1,4 +1,5 @@
 import { Dialog, DialogContent } from '@ui-sdk/react/dialog';
+import { useState } from 'react';
 import { LoginPage } from './login-page.tsx';
 
 /**
@@ -13,10 +14,18 @@ export function LoginCover({
   readonly open: boolean;
   readonly onLoggedIn: () => void;
 }) {
+  // A new form after each login: the cover can return before the old one is gone.
+  const [logins, setLogins] = useState(0);
   return (
     <Dialog open={open} dismissible={false}>
       <DialogContent className="login" aria-label="Log in to Odin" initialFocus="input">
-        <LoginPage onLoggedIn={onLoggedIn} />
+        <LoginPage
+          key={logins}
+          onLoggedIn={() => {
+            setLogins(logins + 1);
+            onLoggedIn();
+          }}
+        />
       </DialogContent>
     </Dialog>
   );

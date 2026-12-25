@@ -24,6 +24,8 @@ test.each([
   ['ODIN_OWNER_PASSWORD', ''],
   ['ODIN_OWNER_PASSWORD', 'fifteen letters'],
   ['ODIN_OWNER_PASSWORD', 'x'.repeat(257)],
+  // As a file with a line break at its end gives it.
+  ['ODIN_OWNER_PASSWORD', 'correct horse battery\n'],
 ])('rejects %s=%s before loading the store', async (key, value) => {
   const open = vi.fn(load);
   await expect(listen({ [key]: value }, open)).rejects.toThrow(key);

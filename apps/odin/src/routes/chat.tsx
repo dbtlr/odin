@@ -174,7 +174,7 @@ function Chat() {
       reloadPolicy();
     }
   }, [inSettings, reloadSettings, reloadPolicy]);
-  const { view, rows, topics, error, loginEnded, refresh, schedulesWaiting, pairing } =
+  const { view, rows, topics, error, loginEnded, loggedIn, refresh, schedulesWaiting, pairing } =
     useThreads(selected);
   const latest = view?.transcript.at(-1);
   const active = activeState(latest);
@@ -631,7 +631,7 @@ function Chat() {
     });
   }, [rows]);
   const phrase = picked?.phrase;
-  const cover = <LoginCover open={loginEnded} onLoggedIn={refresh} />;
+  const cover = <LoginCover open={loginEnded} onLoggedIn={loggedIn} />;
   if (appearance.saved === null || settingsView === 'theme') {
     return (
       <>

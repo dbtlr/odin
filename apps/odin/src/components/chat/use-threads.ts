@@ -268,6 +268,11 @@ export function useThreads(selected?: string) {
   const [loginEnded, setLoginEnded] = useState(false);
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  // The next read decides, so a login that did not last asks again from the start.
+  const loggedIn = useCallback(() => {
+    setLoginEnded(false);
+    refresh();
+  }, [refresh]);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
@@ -321,6 +326,7 @@ export function useThreads(selected?: string) {
     error,
     /** Whether the server asks for the login again. The last view stays. */
     loginEnded,
+    loggedIn,
     refresh,
   };
 }

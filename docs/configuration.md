@@ -13,7 +13,7 @@ The built server reads these environment variables at startup. They are independ
 | `ODIN_BIND`           | `127.0.0.1`                       | IPv4 loopback `127.0.0.1`, IPv6 loopback `::1`, or `0.0.0.0` for [a container](#in-a-container).                                                                         |
 | `ODIN_PORT`           | `3000`                            | A decimal port from 1 to 65535.                                                                                                                                          |
 | `ODIN_ORIGIN`         | Local HTTP origin of the listener | The HTTPS origin on the tailnet, such as `https://odin.example.ts.net`. An optional port and trailing slash are allowed. Omit credentials, paths, queries and fragments. |
-| `ODIN_OWNER_PASSWORD` | None                              | The password of the [owner's login](#the-owners-login), 16 to 256 characters. Required with `ODIN_ORIGIN`.                                                               |
+| `ODIN_OWNER_PASSWORD` | None                              | The password of the [owner's login](#the-owners-login), 16 to 256 characters with no line break. Required with `ODIN_ORIGIN`.                                            |
 
 Unset variables take the defaults, except that `ODIN_BIND` set to `0.0.0.0` requires `ODIN_ORIGIN`, and `ODIN_ORIGIN` requires `ODIN_OWNER_PASSWORD`. A setting that is required and missing, invalid or empty fails startup, and the error names the variable. Odin validates all four settings and binds the listener before loading the server entry. A validation or bind failure leaves the Thread store untouched. If the port is busy, stop the other listener or choose another port. The server never selects a different port on its own.
 
@@ -68,7 +68,7 @@ Only these need no login, and none shows anything of yours:
 
 Leave both `ODIN_OWNER_PASSWORD` and `ODIN_ORIGIN` unset to use Odin on its own host alone, without a login. Then every program on the host that can reach the listener acts as the owner.
 
-The development and preview servers require the login too when `ODIN_OWNER_PASSWORD` is set. They have no startup check, so with a password of the wrong length, or with `ODIN_ORIGIN` and no password, they refuse everything that needs a login, and the log names the variable. They also serve files of the checkout that no login protects, the configuration file included. Use them for development on your own host only.
+The development and preview servers require the login too when `ODIN_OWNER_PASSWORD` is set. They have no startup check, so with a password that startup would refuse, or with `ODIN_ORIGIN` and no password, they refuse everything that needs a login, and the log names the variable. They also serve files of the checkout that no login protects, the configuration file included. Use them for development on your own host only.
 
 The Thread store keeps a hash of each login's token, keyed by the SHA-256 of the password. It keeps neither the token nor the password, and nothing else made from the password. The browser holds the token in a cookie that scripts cannot read, that goes only to Odin's exact host, and with `ODIN_ORIGIN` only over HTTPS. Odin refuses to be shown inside another site's page.
 

@@ -8,7 +8,7 @@ The image is `ghcr.io/dbtlr/odin`, for `linux/amd64`. Each [release](https://git
 
 You need:
 
-- A host with Docker.
+- A host with Docker 28 or newer. With an older version, other machines on the local network can reach a port that is published on the loopback address.
 - An HTTPS proxy in front of Odin, as [Phone access](configuration.md#phone-access) describes. `https://odin.example.ts.net` stands for its address here.
 - An API key for [a model provider](configuration.md#provider-menu).
 - A long, random password for [the owner's login](configuration.md#the-owners-login).
@@ -113,6 +113,8 @@ sudo sh -c 'umask 077 && tar --create --gzip --file "/var/backups/odin-$(date +%
 docker start odin
 ```
 
+If `tar` reports an error, the file is not a backup, though it can look like one. Delete it and back up again before you go on.
+
 Odin stops within a second. A Run in progress is cut off, and [recovery](thread-store.md#recovery-at-boot) continues or ends it at the next start.
 
 Keep a copy on another host. The environment file is not in this backup, so keep its secrets in a password manager.
@@ -132,7 +134,7 @@ To back up without stopping, copy the store through SQLite's backup interface, n
 
 Restore the store and its `.memory` directory together, from one backup. The restored Odin does not know what it did after the backup, so a Schedule can run a firing again.
 
-**Try this once before you rely on it.** Unpack a backup into another directory, such as `/srv/odin-trial`, made as in [Install](#install), step 1. Start a second container on it with no network and with the version you run now, so that it can reach no model, no phone and no Connection outside the container:
+**Try this once before you rely on it.** Unpack a backup into another directory, such as `/srv/odin-trial`, made as in [Install](#install), step 1. Start a second container on it with no network and with the version you run now, so that it can reach no model, no phone and no Connection outside the container. With rootless Docker, add `--user 0:0` here too:
 
 ```sh
 docker run --detach --name odin-trial --network none \
@@ -142,7 +144,7 @@ docker run --detach --name odin-trial --network none \
 docker ps --filter name=odin-trial
 ```
 
-`healthy` means that the restored configuration and store open. Otherwise `docker logs odin-trial` gives the reason. Then remove the container and its directory.
+`healthy` means that the restored configuration and store open. While it says `health: starting`, run `docker ps` again. Otherwise `docker logs odin-trial` gives the reason. Then remove the container and its directory.
 
 ## Update
 

@@ -7,6 +7,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { DEFAULT_REQUEST_TIMEOUT_MSEC } from '@modelcontextprotocol/client';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/client/validators/ajv';
 import type { JsonSchemaType } from '@modelcontextprotocol/server';
 import { createMCPClient } from '@tanstack/ai-mcp';
 import type { MCPClient } from '@tanstack/ai-mcp';
@@ -251,4 +252,64 @@ test('createMCPClient rejects when the server is unreachable', async () => {
   ).rejects.toThrow();
 
   expect(Date.now() - startedAt).toBeLessThan(5000);
+});
+
+// The input schema check of a Connection's arguments rests on these.
+
+/** A check of `schema`, which arrives as JSON text, as a server's does, whatever it holds. */
+const argumentsCheck = (schema: string) =>
+  new AjvJsonSchemaValidator().getValidator(JSON.parse(schema));
+
+/** The schema of an object with a `note` that fits `note`, and the keywords `extra`. */
+const withNote = (note: Schema.JsonObject, extra: Schema.JsonObject = {}) =>
+  JSON.stringify(Object.assign({ type: 'object', properties: { note } }, extra));
+
+test('the Ajv validator reads draft 2020-12 and draft-07 as each schema declares', () => {
+  const draft07 = { $schema: 'http://json-schema.org/draft-07/schema#' };
+  const tuple = { type: 'array', items: [{ type: 'string' }] };
+  expect(argumentsCheck(withNote(tuple, draft07))({ note: [1] }).valid).toBe(false);
+  // Without a `$schema` the dialect is 2020-12, which has `prefixItems`.
+  const prefixed = { type: 'array', prefixItems: [{ type: 'string' }] };
+  expect(argumentsCheck(withNote(prefixed))({ note: [1] }).valid).toBe(false);
+  const defined = withNote({ $ref: '#/$defs/text' }, { $defs: { text: { type: 'string' } } });
+  expect(argumentsCheck(defined)({ note: 1 }).valid).toBe(false);
+});
+
+test('the Ajv validator throws on a schema it cannot check', () => {
+  for (const schema of [
+    withNote({ type: 'strin' }),
+    withNote({ type: 'string', minLength: 'x' }),
+    JSON.stringify({ type: 'object', properties: 5 }),
+    withNote({ $ref: '#/$defs/missing' }),
+    withNote({ $ref: 'https://example.com/elsewhere.json' }),
+    withNote({ type: 'string' }, { $schema: 'https://example.com/dialect' }),
+  ]) {
+    expect(() => argumentsCheck(schema), schema).toThrow();
+  }
+});
+
+test('the Ajv validator passes unknown keywords and formats, and leaves the input as it was', () => {
+  const check = argumentsCheck(
+    JSON.stringify({
+      type: 'object',
+      properties: {
+        note: { type: 'string', format: 'odin-unknown', 'x-unknown': true },
+        count: { type: 'number', default: 3 },
+      },
+    }),
+  );
+  const input = { note: 'hi' };
+  expect(check(input).valid).toBe(true);
+  expect(input).toEqual({ note: 'hi' });
+  const text = { count: '2' };
+  expect(check(text).valid).toBe(false);
+  expect(text).toEqual({ count: '2' });
+});
+
+test('one Ajv validator reuses a compiled schema by `$id`, so each tool’s check has its own', () => {
+  const validator = new AjvJsonSchemaValidator();
+  const $id = { $id: 'https://example.com/note' };
+  validator.getValidator(JSON.parse(withNote({ type: 'string' }, $id)));
+  const second = validator.getValidator(JSON.parse(withNote({ type: 'number' }, $id)));
+  expect(second({ note: 'a' }).valid).toBe(true);
 });

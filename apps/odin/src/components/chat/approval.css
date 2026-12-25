@@ -118,13 +118,29 @@
 }
 /* The slip scrolls over its pinned buttons: DESIGN.md, "Complete arguments". */
 .slip-popup,
-.slip-popup .slip {
+.slip-popup .slip,
+.slip-view {
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
-.slip-scroll {
+/* Scrolls only when the view is at its least height. */
+.slip-popup .slip {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* What scrolls and the action under it. A flex item with a height and an
+   automatic minimum shrinks no further than that height or its content,
+   whichever is less: here the action's 48px and a 72px view, which is the fade
+   at each edge and a line of text to scroll by. One minimum for both keeps the
+   buttons where they are when the action goes, clear of a repeated press. */
+.slip-view {
   --slip-side: 20px;
+  flex: 1;
+  height: 120px;
+  min-height: auto;
+}
+.slip-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -132,6 +148,10 @@
   /* 12px under the last value, so a 44px target there is never cut. */
   padding: 0 var(--slip-side) 12px;
   outline: none;
+}
+/* When the whole slip scrolls, a scroll goes on through it from either end of the arguments. */
+.slip-scroll[data-foot] {
+  overscroll-behavior: auto;
 }
 .slip-scroll[data-above]::before {
   content: '';
@@ -144,11 +164,18 @@
   background: linear-gradient(var(--color-slip) 15%, transparent);
   pointer-events: none;
 }
+/* The space under the buttons is inside what scrolls, so a focus ring is never cut. */
 .slip-foot {
-  position: relative;
-  padding: 0 20px;
+  flex: none;
+  padding: 0 20px 18px;
 }
-.slip-foot[data-below]::before {
+/* The padding is part of the 8px that keeps this target clear of the buttons. */
+.slip-below {
+  position: relative;
+  flex: none;
+  padding: 0 var(--slip-side) 4px;
+}
+.slip-below::before {
   content: '';
   position: absolute;
   inset: auto 0 100%;
@@ -158,10 +185,6 @@
 }
 .slip-foot .slip-controls {
   margin-top: 4px;
-}
-/* The padding is part of the 8px that keeps this target clear of the buttons. */
-.slip-below {
-  padding-bottom: 4px;
 }
 .slip-below button {
   display: inline-flex;
@@ -177,7 +200,7 @@
   max-height: calc(100dvh - 48px);
   border: 1px solid var(--color-edge-control);
   border-radius: var(--radius-md);
-  padding: 18px 0;
+  padding: 18px 0 0;
 }
 .slip-pointer {
   position: absolute;
@@ -199,16 +222,16 @@
   width: 100%;
   max-height: 90dvh;
   border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  padding: 13px 0 calc(18px + env(safe-area-inset-bottom));
+  padding: 13px 0 0;
 }
 .slip-sheet .topic-grabber {
   flex: none;
 }
-.slip-sheet .slip-scroll {
+.slip-sheet .slip-view {
   --slip-side: 22px;
 }
 .slip-sheet .slip-foot {
-  padding-inline: 22px;
+  padding: 0 22px calc(18px + env(safe-area-inset-bottom));
 }
 .slip-sheet .slip-controls {
   flex-direction: column;

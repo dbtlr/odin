@@ -280,6 +280,34 @@ test.each(['review', 'ask', 'deny'])(
   },
 );
 
+const refused = (text: string) => ({ isError: true, content: [{ type: 'text', text }] });
+
+test('while a rule cannot be read a read is refused with the cause, not the rule, until the rule is removed', async () => {
+  const broken = { toolClass: 'destructive', outcome: 'deny' };
+  await withClient(['search_history'], [broken], async (client, server) => {
+    expect(await search(client)).toEqual(
+      refused(
+        'Odin did not run search_history: a rule in its Policy cannot be read, so the Policy answers ask, and a direct call runs only on allow. The owner must fix or remove that rule.',
+      ),
+    );
+    expect(await callsOf(server)).toMatchObject([
+      { decision: 'ask', raisedForUnreadableRule: true, outcome: null },
+    ]);
+    expect((await client.listTools()).tools).toHaveLength(1);
+
+    // A readable rule that refuses the call is still the cause given.
+    await server.setRules([broken, { principal: 'caller', outcome: 'deny' }]);
+    expect(await search(client)).toEqual(
+      refused(
+        'Odin did not run search_history: its Policy answers deny, and a direct call runs only on allow.',
+      ),
+    );
+
+    await server.setRules([]);
+    expect((await search(client)).isError).not.toBe(true);
+  });
+});
+
 test('a rule that names the Caller decides its calls, and one that names another does not', async () => {
   const denied = { principal: 'caller', outcome: 'deny' };
   const rules = [denied, { principal: { caller: 'ci' }, outcome: 'allow' }];
@@ -295,10 +323,13 @@ test('the log names the Caller, the tool, the outcome and the rule of each call,
     await search(client);
     await setRules([{ principal: 'caller', outcome: 'ask' }]);
     await search(client);
+    await setRules([{ toolClass: 'destructive', outcome: 'deny' }]);
+    await search(client);
   });
   expect(logged).toEqual([
     'mimir on asgard called search_history: allow, by the default row any-read.',
     'mimir on asgard called search_history: ask, by the Policy’s rule 1.',
+    'mimir on asgard called search_history: ask, by the default row any-read, raised because a rule in the Policy cannot be read.',
   ]);
 });
 

@@ -165,7 +165,9 @@ export function consolidate({
       return;
     }
     const profile = yield* condense({ store, model, key }, snapshot);
-    const saved = profile ? yield* Effect.isSuccess(memory.writeProfile(profile)) : false;
+    const saved = profile
+      ? yield* Effect.isSuccess(memory.writeProfile(profile, snapshot.profile))
+      : false;
     const result = saved ? digest(JSON.stringify({ ...snapshot, profile })) : null;
     yield* records.finish(key, result, yield* currentTime);
     if (!saved) {

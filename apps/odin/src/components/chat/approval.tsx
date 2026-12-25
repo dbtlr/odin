@@ -147,6 +147,11 @@ interface SlipProps {
   readonly heading?: (line: ReactNode) => ReactNode;
 }
 
+/** In a popover or sheet too short to pin the buttons, a refusal would appear out of view. */
+const scrollToNotice = (notice: HTMLElement | null) => {
+  notice?.scrollIntoView({ block: 'nearest' });
+};
+
 /**
  * An Approval slip: the request the tool wrote, why it asked, and a button
  * named for each action. Every piece of its text came from a tool or a model,
@@ -207,7 +212,11 @@ export function ApprovalSlip({ approval, name, asked: by, onAnswer, heading }: S
           {approval.deny}
         </Button>
       </div>
-      {refusal && <Notice text={refusal} />}
+      {refusal && (
+        <div ref={heading && scrollToNotice}>
+          <Notice text={refusal} />
+        </div>
+      )}
     </>
   );
   return (
@@ -441,7 +450,11 @@ export function AnswerAction({
         <DrawerTrigger {...trigger} />
         <DrawerBackdrop className="topic-scrim" />
         <DrawerContent className="slip-popup slip-sheet" initialFocus="content">
-          <div className="topic-grabber" />
+          <div
+            className="topic-grabber"
+            // Keeps the drag its own. Over scrolled arguments it would scroll them.
+            onPointerDown={(event) => event.currentTarget.setPointerCapture(event.pointerId)}
+          />
           {slip((line) => (
             <DrawerTitle className="slip-title">{line}</DrawerTitle>
           ))}

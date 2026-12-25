@@ -232,6 +232,9 @@
 .chat .run-stop {
   margin-top: 14px;
 }
+.schedule-page > .notice {
+  margin-left: 0;
+}
 .runs-empty {
   margin-top: 24px;
 }

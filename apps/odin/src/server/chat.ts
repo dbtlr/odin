@@ -40,6 +40,7 @@ import type {
   RequestDesk,
   RunInForce,
   RunStop,
+  RunStopResult,
 } from '@odin/core';
 import type { AnyTextAdapter } from '@tanstack/ai';
 import {
@@ -52,6 +53,7 @@ import {
   Cause,
   Context,
   Data,
+  Deferred,
   Effect,
   Exit,
   Layer,
@@ -134,14 +136,19 @@ export function connectionsFor(config: OdinConfig): ConnectionPool {
   return pool;
 }
 
-/** Drops a Run's stop handle, unless another Run with the same id has replaced it. */
+/**
+ * Drops a Run's stop handle, unless another Run with the same id has replaced
+ * it. A Run whose stream ran has settled its handle by then. One whose start
+ * failed has not, so a stop that waits on it learns that the Run is still
+ * `running`, and records the stop itself (`respondToStop`).
+ */
 function forgetLiveRun(runId: string, stop: RunStop): Effect.Effect<void> {
   return Effect.sync(() => {
     if (liveRuns.get(runId) === stop) {
       liveRuns.delete(runId);
       replying.delete(runId);
     }
-  });
+  }).pipe(Effect.andThen(Deferred.succeed(stop.outcome, 'running')), Effect.asVoid);
 }
 
 /** The owner, who is behind every chat Input and every stop so far. */
@@ -450,7 +457,8 @@ function pullRun(response: Response): Effect.Effect<void> {
  * starts its Run with no client attached (docs/thread-store.md, "Requests").
  * Nothing is recorded when the Agent cannot run. What it returns starts the
  * Run and ends once its live output has begun. A Run that cannot start is
- * recorded as failed, because nobody is there to see it stay running.
+ * recorded as failed, or as stopped when a Stop was waiting, because nobody is
+ * there to see it stay running.
  */
 function recordRequest(
   config: OdinConfig,
@@ -504,6 +512,10 @@ function recordRequest(
         Effect.gen(function* () {
           console.error(`Could not start the Run ${runId} of a Request:`, Cause.pretty(cause));
           yield* forgetLiveRun(runId, stop);
+          if (yield* Deferred.isDone(stop.requested)) {
+            // The stop that waited records how the Run ends.
+            return;
+          }
           yield* store.execute({
             _tag: 'FailRun',
             runId,
@@ -887,9 +899,6 @@ export function respondToStop(request: Request): Effect.Effect<Response> {
       }
       // A Run that no server process is running has nothing to abort: one
       // that waits for the owner holds no process.
-      const stopRecorded = store
-        .execute({ _tag: 'StopRun', runId, principal: owner })
-        .pipe(Effect.as({ tookHold: true, status: 'stopped' } as const));
       const live = liveRuns.get(runId);
       // A live Run records its own failure when its stop cannot be recorded.
       // With no process running the Run, that is done here, so that it does not
@@ -904,17 +913,20 @@ export function respondToStop(request: Request): Effect.Effect<Response> {
               ),
             ),
           );
+      const stopWithoutProcess = (current: RunStopResult['status']) =>
+        store.execute({ _tag: 'StopRun', runId, principal: owner }).pipe(
+          Effect.as({ tookHold: true, status: 'stopped' } as const),
+          Effect.tapErrorTag('StoreError', (error) =>
+            current === 'running' ? failUnstopped(error.message) : Effect.void,
+          ),
+        );
       const stopped =
-        live !== undefined
-          ? yield* live.stop(owner)
-          : yield* stopRecorded.pipe(
-              Effect.tapErrorTag('StoreError', (error) =>
-                run.status === 'running' ? failUnstopped(error.message) : Effect.void,
-              ),
-            );
-      // A Run that parked before the stop took hold is stopped while it waits.
-      const { tookHold, status } =
-        !stopped.tookHold && stopped.status === 'waiting' ? yield* stopRecorded : stopped;
+        live !== undefined ? yield* live.stop(owner) : yield* stopWithoutProcess(run.status);
+      // A Run that parked, or whose start failed, before the stop took hold has
+      // no process left to stop it.
+      const { tookHold, status } = runInProgress(stopped.status)
+        ? yield* stopWithoutProcess(stopped.status)
+        : stopped;
       return tookHold ? new Response(null, { status: 204 }) : runEnded(runId, status);
     }).pipe(Effect.provideContext(storeContext));
   }).pipe(

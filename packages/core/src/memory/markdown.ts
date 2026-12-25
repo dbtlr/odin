@@ -207,6 +207,14 @@ export function markdownMemory(file: string, agentId: string) {
     recall,
     agentId,
     snapshot: snapshot(),
-    writeProfile: (text: string) => io(() => replace(profilePath, text)),
+    /** Replaces the profile only while it still holds `expected`, so a different
+     * profile saved since it was read wins. Holds the edit lock across both. */
+    writeProfile: (text: string, expected: string) =>
+      io(async () => {
+        if ((await readProfile()) !== expected) {
+          throw new ToolError({ message: 'The memory profile changed.' });
+        }
+        await replace(profilePath, text);
+      }).pipe(Effect.uninterruptible, edits.withPermits(1)),
   };
 }

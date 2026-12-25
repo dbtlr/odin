@@ -2,15 +2,13 @@ import { Effect, Option, Schema } from 'effect';
 import type { SqlClient } from 'effect/sql';
 import type { SqlError } from 'effect/sql/SqlError';
 import { RequestedToolCall, ToolCallOutcome } from './events.ts';
+import { topicNamed } from './topic-name.ts';
 
 // Reads of a Thread's whole history and of the Agent's list of Threads, for
 // the Agent's own history tools. Every read is of one Agent's Threads: a
 // Thread of another Agent is as absent as one that does not exist.
 
 type Failure = SqlError | Schema.SchemaError;
-
-/** The name `Unfiled` stands for in a Topic filter: a Thread with no Topic. */
-export const unfiledTopic = 'Unfiled';
 
 /**
  * A given title takes precedence. Otherwise the first Input or report
@@ -213,8 +211,8 @@ export function makeHistoryPages(sql: SqlClient.SqlClient) {
 
   /**
    * The Agent's Threads, the latest activity first. `topic` is a Topic's
-   * name, compared as Topics are, or `Unfiled`; `settled` keeps the Threads
-   * that are, or are not, settled. None when `topic` names no Topic.
+   * name, found as `topicNamed` finds it, or `Unfiled`; `settled` keeps the
+   * Threads that are, or are not, settled. None when `topic` names no Topic.
    */
   const listThreads = ({
     agentName,
@@ -233,14 +231,13 @@ export function makeHistoryPages(sql: SqlClient.SqlClient) {
     Failure
   > =>
     Effect.gen(function* () {
-      const wanted = topic?.trim().toLowerCase();
       const topics = yield* decodeRows(
         TopicRow,
         yield* sql`SELECT id, name FROM topics WHERE agent_id = ${agentName}`,
       );
-      const named = topics.find(({ name }) => name.trim().toLowerCase() === wanted);
-      const unfiled = wanted === unfiledTopic.toLowerCase() && named === undefined;
-      if (wanted !== undefined && named === undefined && !unfiled) {
+      const named =
+        topic === undefined ? undefined : Option.getOrUndefined(topicNamed(topic, topics));
+      if (topic !== undefined && named === undefined) {
         return Option.none();
       }
       const found = yield* decodeRows(
@@ -263,8 +260,7 @@ export function makeHistoryPages(sql: SqlClient.SqlClient) {
               )
           )
           WHERE t.agent_name = ${agentName}
-            ${named === undefined ? sql`` : sql`AND f.topic_id = ${named.id}`}
-            ${unfiled ? sql`AND f.topic_id IS NULL` : sql``}
+            ${named === undefined ? sql`` : sql`AND f.topic_id IS ${named.id}`}
             ${settled === undefined ? sql`` : sql`AND (f.settled_at IS NOT NULL) = ${Number(settled)}`}
           ORDER BY a.sequence DESC LIMIT ${limit + 1} OFFSET ${skip}
         `,

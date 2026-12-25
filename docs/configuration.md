@@ -199,10 +199,14 @@ A rule is unreadable when it is not an object, has a field the table above does 
 An unreadable rule never fails the file. It can reach the stored table only when the file sets the table up; the Policy page refuses to save a rule it cannot read. While the stored table holds one, the server logs a warning at each start that names the rule by its place in the list, counted from 1, and says what is wrong with it, for example:
 
 ```text
-The policy’s rule 2 cannot be read: it names the Tool class "destructive", which is not read, reversible-scoped or consequential. The other rules still apply, and until the rule is fixed every tool call other than a read asks the owner first unless a rule denies it.
+The policy’s rule 2 cannot be read: it names the Tool class "destructive", which is not read, reversible-scoped or consequential. The other rules still apply. Until the rule is fixed, every tool call that is not denied asks the owner first, except reads in the owner’s chats and Schedules. Direct calls are refused.
 ```
 
-While any rule is unreadable, the readable rules and the default rows still decide each call, with one change: when the outcome for a call whose tool is not a `read` is `allow` or `review`, it becomes `ask`. A `deny` stays `deny`, and a read keeps its outcome. The unreadable rule might have denied or asked about anything, so no call other than a read that it could have covered runs unasked. A broken denial on a read therefore leaves that read allowed if the readable rules and defaults allow it. To lift this, remove the rule on the Policy page, adding a readable rule in its place when one is meant. The save takes effect at once.
+While any rule is unreadable, the readable rules and the default rows still decide each call, with one change: an outcome of `allow` or `review` becomes `ask`, because the unreadable rule might have denied or asked about anything. A `deny` stays `deny`. A read keeps its outcome when the owner in chat or a Schedule makes it, so a broken denial on such a read leaves it allowed if the readable rules and defaults allow it.
+
+A Caller's read has no such exception. In the Run of a [Request](#requests) it waits for the owner's Approval. A [direct call](#odins-mcp-server) cannot wait, so Odin refuses it and tells the Caller that a rule in the Policy cannot be read and that the owner must fix or remove it. The Caller is not told which rule or what it says.
+
+To lift this, remove the rule on the Policy page, adding a readable rule in its place when one is meant. The save takes effect at once.
 
 Each tool call is decided under the table stored when it is decided, so a save applies to the next call, also in a Run that has already started. The record of each call in a Run names the table, the rule and the outcome that decided it. See [The Policy's records](thread-store.md#the-policys-records).
 
@@ -210,7 +214,7 @@ Each tool call is decided under the table stored when it is decided, so a save a
 
 Omit `memory` for [Markdown memory](memory.md) beside the Thread store, including on upgrade. Set `"memory": false` to disable the provider, its tools and daily consolidation. The Agent still loads and can edit its [two local briefs](memory.md#agent-briefs). Changes take effect on restart. The server needs write access beside the database. Include its sibling `.memory` directory in private backups.
 
-With Markdown, on days when memory has changed, the background model receives saved notes and the profile for consolidation. Notes that outgrow the model's window are sent in [several batches](memory.md#daily-consolidation). The window comes from [`compaction.windows` and `compaction.fallbackWindow`](#compaction). By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
+With Markdown, on days when memory has changed or the latest attempt failed, the background model receives saved notes and the profile for consolidation. Notes that outgrow the model's window are sent in [several batches](memory.md#daily-consolidation). The window comes from [`compaction.windows` and `compaction.fallbackWindow`](#compaction). By default this uses the Agent's current provider and model, including later changes in Settings. To keep a fixed selection, name a [configured provider](#provider-menu) and model id.
 
 ```json
 {
@@ -325,7 +329,20 @@ Every value in `env` and `headers` is a variable name: letters, digits and under
 
 ### The tools the Agent sees
 
-The Agent sees each tool of a Connection as the Connection's name, an underscore and the server's name for the tool: the server `mimir`'s tool `create_task` is `mimir_create_task`. That full name is the one a [Policy rule](#the-table)'s `tool` names. The model is offered the server's description and input schema as the server lists them. Odin checks only that a call's arguments are a JSON object; the server checks them against its schema when the call runs.
+The Agent sees each tool of a Connection as the Connection's name, an underscore and the server's name for the tool: the server `mimir`'s tool `create_task` is `mimir_create_task`. That full name is the one a [Policy rule](#the-table)'s `tool` names. The model is offered the server's description and input schema as the server lists them. The server checks a call's arguments against its schema when the call runs.
+
+**Input schema check.** Odin checks a call's arguments against the listed input schema before it asks the owner, consults the Judge or runs the call. A call whose arguments are not a JSON object, or do not fit the schema, fails without doing any of those, and the model is told what does not fit, so it can correct the call. A call that fits is still decided by the [Policy](#the-policy). The arguments are passed on as the model wrote them: no value is converted and no default is filled in. A tool that lists no schema is not checked.
+
+Odin refuses only what cannot fit. It checks these keywords and leaves every other one to the server, among them `anyOf`, `oneOf`, `allOf`, `not`, `if`, `format`, `pattern` and `multipleOf`:
+
+- `type`, `nullable`, `required`, `properties`, `additionalProperties`, `items` and `prefixItems`.
+- `enum` and `const`, unless they name a list or an object.
+- `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minLength`, `maxLength`, `minItems` and `maxItems`.
+- `$ref`, without the keywords beside it.
+
+It does not check `additionalProperties` beside `patternProperties` or a property named `__proto__`, or the value of a property named like a member every JavaScript object has, such as `constructor`.
+
+The schema's `$schema` picks draft 2020-12, which a schema without one gets, draft 2019-09, draft-07 or draft-06. When Odin cannot check a schema, it logs one warning that names the Connection and the tool, and calls to the tool go to the Policy unchecked. That happens when a schema is malformed, points to a `$ref` Odin cannot resolve or that names a part it leaves to the server, or declares another draft.
 
 A tool is left out, with a warning that names it, when its full name is not 1 to 64 letters, digits, underscores or hyphens, or when another tool, one Odin defines included, already has that name.
 
@@ -481,7 +498,7 @@ The [Policy](#the-policy) decides each direct call when it arrives, under the ta
 
 Only `allow` runs the call. A direct call belongs to no Run, so nothing can wait for the Judge or for the owner's Approval: `review`, `ask` and `deny` all refuse it, and the Caller gets an error result that names the outcome. A tool the Policy refuses stays in the list the Caller sees.
 
-The Thread store records every decided call with its arguments and its result ([thread-store.md](thread-store.md#direct-calls)). The server's log gets a line for each, with the Caller, the tool, the outcome and the rule that gave it. The log never holds a key, a code, a secret, or a call's arguments or result.
+The Thread store records every decided call with its arguments and its result ([thread-store.md](thread-store.md#direct-calls)). The server's log gets a line for each, with the Caller, the tool, the outcome, the rule that gave it and whether an unreadable rule raised it to `ask`. The log never holds a key, a code, a secret, or a call's arguments or result.
 
 ### Requests
 
@@ -659,6 +676,6 @@ A request that cannot read the configuration fails, and its error says what to f
 - **The file is not valid JSON, or a field outside the exceptions below is missing, misspelled, or of the wrong type.** The error names the path and each field at fault.
 - **The Judge's selection names a provider that is not configured.** The error names the path, the provider and the configured providers.
 
-An unreadable [Compaction](#compaction) section logs a warning and uses defaults. An unreadable [memory](#memory) section logs a warning and disables only the memory provider. Requests can still start Runs. An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable rule in the stored Policy table, which only the file can bring in when it sets the table up, does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call other than a read unless a readable rule denies it, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes. Nor does a Connection that cannot be read or started: it logs a warning, and the Agent runs without its tools, as [Connections](#connections) describes. Nor does an `mcp` section that cannot be read, or a name in it that Odin cannot serve: it logs a warning when the server opens its Thread store, and Odin serves nothing or leaves that tool out, as [Odin's MCP server](#odins-mcp-server) describes.
+An unreadable [Compaction](#compaction) section logs a warning and uses defaults. An unreadable [memory](#memory) section logs a warning and disables only the memory provider. Requests can still start Runs. An invalid avatar URL or file does not fail a request. It logs a warning and falls back, as [The Agent's identity](#the-agents-identity) describes. An unreadable rule in the stored Policy table, which only the file can bring in when it sets the table up, does not fail a request either: it logs a warning when the server opens its Thread store, and the server asks before every call that is not denied, except reads in the owner's chats and Schedules, and refuses direct calls, as [The Policy](#the-policy) describes. Nor does a `notification` section the server cannot read: it logs a warning when the server opens its Thread store, and Odin sends no notifications, as [Notifications](#notifications) describes. Nor does a Connection that cannot be read or started: it logs a warning, and the Agent runs without its tools, as [Connections](#connections) describes. Nor does an `mcp` section that cannot be read, or a name in it that Odin cannot serve: it logs a warning when the server opens its Thread store, and Odin serves nothing or leaves that tool out, as [Odin's MCP server](#odins-mcp-server) describes.
 
 A Run also does not start when the key variable is not set or is empty, and the error names the variable. The file has already been read successfully by then, so fixing this one takes a restart: set the variable in the server's environment, or change `apiKeyEnv` in the file, then restart the server.

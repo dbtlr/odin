@@ -96,6 +96,15 @@ test('of two values under one name, the slip shows the one the tool receives', (
   expect(valueOf('to')).toBe('eve');
 });
 
+test('an argument nested thousands deep opens, and leaves the buttons', async () => {
+  const user = userEvent.setup();
+  const deep = 100_000;
+  slip({ ...send, arguments: `{"filter":${'['.repeat(deep)}${']'.repeat(deep)}}` });
+  await user.click(screen.getByRole('button', { name: 'Show all 17 lines' }));
+  expect(valueOf('filter')?.match(/\[/g)).toHaveLength(deep);
+  expect(screen.getByRole('button', { name: 'Run it' })).toBeTruthy();
+});
+
 test('markup in an argument is text', () => {
   slip({ ...send, arguments: '{"body":"<b>now</b> https://example.com"}' });
   expect(valueOf('body')).toBe('<b>now</b> https://example.com');

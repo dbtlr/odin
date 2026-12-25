@@ -50,6 +50,17 @@ test.each([
   expect(await mailQuestion(args)).toBe(asks);
 });
 
+test('a Connection request leaves out a value nested deeper than JSON can be written', () => {
+  const deep = 100_000;
+  expect(
+    leftOut({
+      toolName: mail.name,
+      request: `Let mail run send_message with ${shown('filter')} “${shown('['.repeat(deep))}”?`,
+      argumentsText: `{"filter":${'['.repeat(deep)}${']'.repeat(deep)}}`,
+    }),
+  ).toBe(asks);
+});
+
 const builtIn = (toolName: string, request: string, args: unknown) =>
   leftOut({ toolName, request, argumentsText: JSON.stringify(args) });
 const long = 'Fleet restart plan for valhalla, asgard and midgard, Saturday 07:00';
@@ -67,6 +78,16 @@ test('saving a memory note always leaves the note out', () => {
       },
     ),
   ).toBe('Save this shared memory note and update the profile?');
+});
+
+test('saving a memory note leaves the note out when its id reads the same', () => {
+  expect(
+    builtIn('save_memory', `Save the shared memory note ${shown('hello')}?`, {
+      id: 'hello',
+      when: 'hello',
+      text: 'hello',
+    }),
+  ).toBe('Save this shared memory note?');
 });
 
 test('a question keeps what the request says beyond the arguments', () => {

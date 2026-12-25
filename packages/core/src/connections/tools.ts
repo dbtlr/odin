@@ -2,6 +2,8 @@ import type { SchemaInput } from '@tanstack/ai';
 import { Effect, Schema } from 'effect';
 import { ToolError, ToolOutput, approvalArgument } from '../tools.ts';
 import type { ApprovalText, OdinTool, ToolClass } from '../tools.ts';
+import { inputCheck } from './input-schema.ts';
+import type { InputCheck } from './input-schema.ts';
 
 // A Connection's tools as Odin defines them (docs/configuration.md, "The tools
 // the Agent sees"). The server lists each tool's name, description and input
@@ -149,16 +151,35 @@ export function connectionTool({
   listed,
   tools,
   call,
+  check = inputCheck(),
 }: {
   readonly connection: string;
   readonly listed: ListedTool;
   readonly tools: Readonly<Record<string, ToolClass>>;
   readonly call: ConnectionCall;
+  /** Shared by a pool's tools, so each schema compiles once and warns once. */
+  readonly check?: InputCheck;
 }): OdinTool {
   const name = `${connection}_${listed.name}`;
   const toolClass: ToolClass = Object.hasOwn(tools, listed.name)
     ? (tools[listed.name] ?? 'consequential')
     : 'consequential';
+  const { inputSchema } = listed;
+  // The call's arguments as the model wrote them, once they fit the listed schema.
+  const checkedArguments = (argumentsText: string) =>
+    Effect.flatMap(argumentsOf(name, argumentsText), (args) => {
+      const problem =
+        inputSchema === undefined
+          ? undefined
+          : check({ connection, tool: listed.name, inputSchema }, args);
+      return problem === undefined
+        ? Effect.succeed(args)
+        : Effect.fail(
+            new ToolError({
+              message: `The arguments of ${name} do not fit its input schema: ${problem}`,
+            }),
+          );
+    });
   return {
     name,
     description: listed.description,
@@ -168,7 +189,7 @@ export function connectionTool({
     ...(listed.version !== undefined && { version: listed.version }),
     ...(listed.title !== undefined && { title: listed.title }),
     prepare: (argumentsText, _recorded, _approved, expectedVersion) =>
-      Effect.map(argumentsOf(name, argumentsText), (args) => ({
+      Effect.map(checkedArguments(argumentsText), (args) => ({
         approval: approvalOf(connection, listed.name, args),
         run: Effect.tryPromise({
           try: (signal) => call(listed.name, args, signal, expectedVersion),

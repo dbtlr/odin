@@ -35,7 +35,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Every tool the server could name, those it must not serve included. */
+/** Tools of Odin's own and of Connections, those it must not serve to Callers included. */
 const serverTools = (store: typeof ThreadStore.Service) => [
   ...historyTools({ store, agentName: agent.name }),
   ...filingTools({ store, agentName: agent.name, threadId: '', runId: '' }),

@@ -442,7 +442,7 @@ Odin serves the shared memory tools of the provider in use, so a change of provi
 
 Each tool keeps the name, description, input and result it has for the Agent. Any other tool that changes something, a Connection's tool and `read_attachment`, which reads only the Thread that calls it, cannot be served.
 
-**Upgrading from a version that used an `mcp` section.** Earlier versions served only the tools and Requests that this section listed, and served nothing when it was missing, empty or unreadable. The section now has no effect, whatever it holds. While the file has one, the server logs a warning each time it opens the Thread store. Every Caller keeps the grants it has, so a grant that the file hid works again, for Requests and for every tool that Odin serves now. That is also true when your file has no `mcp` section, and then no warning is logged. Check your Callers in Settings, and revoke the key of any that should have no access.
+**Upgrading from a version that used an `mcp` section.** Earlier versions served only the tools and Requests that this section listed, and served nothing when it was missing, empty or unreadable. The section now has no effect, whatever tools it lists. While the file has one, the server logs a warning each time it opens the Thread store. Every Caller keeps the grants it has, so a grant that the file hid works again, for Requests and for every tool that Odin serves now. That is also true when your file has no `mcp` section, and then no warning is logged. Check your Callers in Settings, and revoke the key of any that should have no access.
 
 ### Pair a Caller
 
@@ -537,7 +537,7 @@ A Request asks the Agent to do some work and send back a reply. A Caller with th
 
 `send_request` answers as soon as the work is recorded and does not wait for the reply. A Request opens a new Thread, or goes on in the Thread of the one it `continues`. `read_reply` with no `request` lists the Caller's ten newest Requests, each with its id, the start of its text and its state, for a session that lost an id.
 
-Each result is JSON text with the `request`, its `state` and a `note` that says what to do next. A state is `working`, `waiting-for-owner`, `replied`, `failed` or `stopped`, and `replied` adds the `reply` ([thread-store.md](thread-store.md#reading-a-reply)). Claude Code gives up on a tool call after 60 seconds by default, so a wait never lasts longer than 45. Call again for longer work.
+Each result about one Request is JSON text with the `request`, its `state` and a `note` that says what to do next. The list is JSON text with a `requests` array, whose entries have the `request`, its `state` and the start of its `text`. A state is `working`, `waiting-for-owner`, `replied`, `failed` or `stopped`, and `replied` adds the `reply` ([thread-store.md](thread-store.md#reading-a-reply)). Claude Code gives up on a tool call after 60 seconds by default, so a wait never lasts longer than 45. Call again for longer work.
 
 **What the Agent may do.** The [Policy](#the-policy) decides every tool call the Agent makes for a Request, with the Caller as the Principal. With the default rows a read runs and everything else asks you. A rule for the Caller, or for `caller`, loosens or tightens that. Unlike a direct call, a Request's Run can wait for the Judge and for you. The Policy does not decide `send_request` or `read_reply` themselves: the grant does.
 

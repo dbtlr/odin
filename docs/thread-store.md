@@ -204,6 +204,8 @@ The store splits the body into an envelope (the body with empty `messages` and `
 - Odin never uses a recorded Context to build a later request.
 - Neither a provider key's value nor any request header is recorded.
 
+The table of the [owner's logins](configuration.md#the-owners-login) is not a projection either. It holds the keyed hash of each login's token, when it began and when it was last used, to the hour. Logging out deletes its row, and a login deletes the rows that have expired. The log records no login.
+
 The Model call and Context tables are not projections. Rebuilding the projections neither clears nor reads them, and the store never deletes a row.
 
 ## Compaction
@@ -889,7 +891,7 @@ The store opens the file in SQLite's write-ahead log (WAL) journal mode, with a 
 
 One server process at a time works on a store. Before it opens or migrates the store, a server claims it by taking SQLite's exclusive lock on an empty file beside it, named by appending `.lock` to the store's path with symbolic links resolved. It holds the lock until its process ends. The operating system releases the lock then, after a crash too, so a lock file left behind never blocks a restart. A second opening in the same process, such as after a module reload, keeps the claim.
 
-A second server is refused before it changes anything in the store. It logs a message that names the store and says to stop the other server, or to set a different `store.file` and restart. API requests for Threads, chat, Settings, Schedules and the Policy answer with the same message. The chat page still loads, without the saved identity, and the avatar route answers 404. The refused server keeps running and tries to claim the store again on the next request that needs it, so it takes over once the other server has stopped. A changed `store.file` takes effect only at a restart, as every configuration change does.
+A second server is refused before it changes anything in the store. It logs a message that names the store and says to stop the other server, or to set a different `store.file` and restart. API requests for Threads, chat, Settings, Schedules and the Policy answer with the same message. With no [login](configuration.md#the-owners-login), the chat page still loads, without the saved identity, and the avatar route answers 404. With one, the server cannot check it: pages lead to `/login`, which says that Odin cannot log you in now, and API requests answer 503 without the message. The refused server keeps running and tries to claim the store again on the next request that needs it, so it takes over once the other server has stopped. A changed `store.file` takes effect only at a restart, as every configuration change does.
 
 The claim covers Odin servers alone. Reading the file needs none. A server version from before the claim neither takes it nor checks it, so stop such a server before starting a newer one. Do not delete the lock file while a server runs: the next server would create a new file and claim the store as well. Do not reach one store through a hard link either. The claim is named by path, and only symbolic links are resolved, so a server on each name would claim the same store.
 

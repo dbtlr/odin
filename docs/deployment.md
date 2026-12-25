@@ -71,7 +71,7 @@ docker stop odin
 docker rm odin
 ```
 
-Then run the `docker run` command from [Install](#install), step 5, again. After a change to `odin.config.json`, `docker restart odin` is enough.
+Then run the `docker run` command from [Install](#install), step 5, again, with the version you run now. After a change to `odin.config.json`, `docker restart odin` is enough.
 
 ## What the image sets
 
@@ -86,7 +86,7 @@ Then run the `docker run` command from [Install](#install), step 5, again. After
 
 [Configuration](configuration.md) describes every setting. The image also has a health check that Docker shows in `docker ps`. It allows a minute for a start, because [recovery](thread-store.md#recovery-at-boot) comes first.
 
-A [Connection](configuration.md#connections) that starts a program needs that program in the container. The image has Node and nothing else for this, so prefer a Connection over HTTP.
+A [Connection](configuration.md#connections) that starts a program needs that program in the container. The image has only Node and its package managers for this, so prefer a Connection over HTTP.
 
 ## Data
 
@@ -132,7 +132,7 @@ To back up without stopping, copy the store through SQLite's backup interface, n
 
 Restore the store and its `.memory` directory together, from one backup. The restored Odin does not know what it did after the backup, so a Schedule can run a firing again.
 
-**Try this once before you rely on it.** Unpack a backup into another directory, such as `/srv/odin-trial`, made as in [Install](#install), step 1. Start a second container on it with no network, so that it can reach no model, Connection or phone:
+**Try this once before you rely on it.** Unpack a backup into another directory, such as `/srv/odin-trial`, made as in [Install](#install), step 1. Start a second container on it with no network and with the version you run now, so that it can reach no model, no phone and no Connection outside the container:
 
 ```sh
 docker run --detach --name odin-trial --network none \

@@ -20,6 +20,11 @@ Tenth.
 
 First, and **what to do**.
 
+\`\`\`sh
+## stop Odin
+docker stop odin
+\`\`\`
+
 ### A part of it
 
 - One.
@@ -27,7 +32,7 @@ First, and **what to do**.
 
 test('the notes are the version’s own section of the changelog', () => {
   expect(releaseNotes({ tag: 'v0.1.0', version: '0.1.0', changelog })).toBe(
-    'First, and **what to do**.\n\n### A part of it\n\n- One.\n',
+    'First, and **what to do**.\n\n```sh\n## stop Odin\ndocker stop odin\n```\n\n### A part of it\n\n- One.\n',
   );
   expect(releaseNotes({ tag: 'v0.10.0', version: '0.10.0', changelog })).toBe('Tenth.\n');
 });

@@ -5,8 +5,11 @@ import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import packageJson from '../package.json' with { type: 'json' };
 
-// Starts an image on an empty store, as docs/deployment.md does, and fails
-// unless it works: `node apps/odin/release/check-image.ts <image>`.
+// Starts an image on an empty store, with the hardening flags of
+// docs/deployment.md, a named volume, and the example configuration mounted
+// beside it. Fails when a check below does.
+//
+//   node apps/odin/release/check-image.ts <image>
 
 const [image] = process.argv.slice(2);
 if (image === undefined) {

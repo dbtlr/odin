@@ -1,5 +1,6 @@
-# Only what the image is built from. Everything else stays out, and so does what
-# a checkout can hold of a real Odin: its configuration, its store and its keys.
+# The workspace's packages, and the root files that their build needs. Of what a
+# checkout can hold of a real Odin, files with the usual names stay out:
+# `odin.config.json`, `.env*` and `*.db*`.
 *
 !apps
 !packages

@@ -19,7 +19,7 @@ export function releaseNotes({ tag, version, changelog }: Release): string {
       `The tag ${tag} is not v${version}, the version in apps/odin/package.json, so nothing is published.`,
     );
   }
-  const [, ...sections] = changelog.split(/^## /m);
+  const [, ...sections] = changelog.split(/^## (?=\d+\.\d+\.\d+)/m);
   const section = sections.find((each) => each.startsWith(`${version}\n`));
   const notes = section?.slice(version.length).trim() ?? '';
   if (notes === '') {

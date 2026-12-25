@@ -3,8 +3,7 @@ import { McpServer, createMcpHandler } from '@modelcontextprotocol/server';
 import type { CallToolResult, StandardSchemaWithJSON } from '@modelcontextprotocol/server';
 import { convertSchemaToJsonSchema } from '@tanstack/ai';
 import type { SchemaInput } from '@tanstack/ai';
-import { Cause, Clock, Effect, Option, Result, Schema } from 'effect';
-import type { OdinConfig } from './agent-config.ts';
+import { Cause, Clock, Effect, Option, Schema } from 'effect';
 import type { CallerRecord } from './callers/decide.ts';
 import { hashOf } from './callers/pairing.ts';
 import { decidePolicy } from './policy.ts';
@@ -19,8 +18,8 @@ import { toolResultText } from './tools.ts';
 import type { OdinTool } from './tools.ts';
 
 // Odin's MCP server (docs/configuration.md, "Odin's MCP server"): the tools
-// the configuration names, served to paired Callers from the same definitions
-// the Agent calls. Each direct call is decided and recorded
+// it can serve, served to paired Callers from the same definitions the Agent
+// calls. Each direct call is decided and recorded
 // (docs/thread-store.md, "Direct calls").
 
 /**
@@ -42,62 +41,14 @@ export const servableTools: ReadonlySet<string> = new Set([
   'hindsight_reflect',
 ]);
 
-// A Connection can list a tool whose full name is one of these, such as the
-// tool `recall` of a Connection named `hindsight`.
-const canServe = (tool: OdinTool) =>
-  servableTools.has(tool.name) && tool.toolClass === 'read' && tool.connection === undefined;
-
-/** The tools Callers can be granted, and what to warn of in the section that names them. */
-export interface ServedTools {
-  readonly tools: ReadonlyArray<OdinTool>;
-  /** Whether Callers can be granted Requests, which the section names as `send_request`. */
-  readonly requests: boolean;
-  readonly warnings: ReadonlyArray<string>;
-}
-
-const decodeSection = Schema.decodeUnknownResult(
-  Schema.Struct({ tools: Schema.Array(Schema.String) }),
-  { onExcessProperty: 'error', errors: 'all' },
-);
-
-/**
- * The tools of `available` that the file's `mcp` section names and Odin can
- * serve, with a warning for each other name, or for a section it cannot read,
- * which serves nothing. A bad section never fails the file.
- */
-export function servedTools(
-  config: Pick<OdinConfig, 'mcp'>,
-  available: ReadonlyArray<OdinTool>,
-): ServedTools {
-  if (config.mcp === undefined) {
-    return { tools: [], requests: false, warnings: [] };
-  }
-  const section = decodeSection(config.mcp);
-  if (Result.isFailure(section)) {
-    return {
-      tools: [],
-      requests: false,
-      warnings: [
-        `The mcp section cannot be read, so Odin serves no tools to Callers until it is fixed:\n${section.failure.message}`,
-      ],
-    };
-  }
-  const tools: Array<OdinTool> = [];
-  const warnings: Array<string> = [];
-  const names = new Set(section.success.tools);
-  const requests = names.delete(sendRequestName);
-  for (const name of names) {
-    const tool = available.find((each) => each.name === name && canServe(each));
-    if (tool === undefined) {
-      warnings.push(
-        `The mcp section names the tool ${name}, which Odin cannot serve to Callers, so it is left out. docs/configuration.md lists the tools it can serve.`,
-      );
-    } else {
-      tools.push(tool);
-    }
-  }
-  return { tools, requests, warnings };
-}
+/** The tools of `available` that Odin serves to Callers. Each Caller gets only those the owner ticked for it. */
+export const servedTools = (available: ReadonlyArray<OdinTool>): ReadonlyArray<OdinTool> =>
+  available.filter(
+    ({ name, toolClass, connection }) =>
+      // A Connection can list a tool whose full name is one of these, such as
+      // the tool `recall` of a Connection named `hindsight`.
+      servableTools.has(name) && toolClass === 'read' && connection === undefined,
+  );
 
 const textResult = (text: string): CallToolResult => ({ content: [{ type: 'text', text }] });
 const errorResult = (text: string): CallToolResult => ({ ...textResult(text), isError: true });
@@ -345,7 +296,11 @@ export function mcpHandler({
   // The library passes authInfo from the request to this factory: the
   // Caller's name, the hash of its key, never the key, and its grants.
   const handler = createMcpHandler(({ authInfo }) => {
-    const server = new McpServer({ name: 'odin', version }, { instructions });
+    // The capability is stated, because a Caller may have no tool that Odin serves now.
+    const server = new McpServer(
+      { name: 'odin', version },
+      { instructions, capabilities: { tools: {} } },
+    );
     for (const { tool, inputSchema } of registered) {
       if (authInfo === undefined || !authInfo.scopes.includes(tool.name)) {
         continue;

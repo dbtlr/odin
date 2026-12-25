@@ -4,7 +4,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { Context, Effect, Schema } from 'effect';
 import { afterEach, beforeEach, expect, test, vi } from 'vite-plus/test';
 import { hashOf } from '../src/callers/pairing.ts';
-import { mcpHandler, servedTools } from '../src/mcp-server.ts';
+import { mcpHandler } from '../src/mcp-server.ts';
 import { requestTools } from '../src/requests/tools.ts';
 import type { RequestDesk } from '../src/requests/tools.ts';
 import type { Command } from '../src/thread-store/decider.ts';
@@ -127,16 +127,7 @@ const reply = (runId: string, text: string): Command => ({
   text,
 });
 
-test('the file’s send_request is served as both tools', async () => {
-  expect(servedTools({ mcp: { tools: ['send_request'] } }, [])).toEqual({
-    tools: [],
-    requests: true,
-    warnings: [],
-  });
-  const unnamed = servedTools({ mcp: { tools: ['read_reply'] } }, []);
-  expect(unnamed.requests).toBe(false);
-  expect(unnamed.warnings).toEqual([expect.stringContaining('read_reply')]);
-
+test('the one grant gives both tools', async () => {
   await atDesk(async ({ client }) => {
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toEqual(['send_request', 'read_reply']);

@@ -103,7 +103,6 @@ beforeEach(async () => {
         },
       },
       store: { file: join(directory, 'odin.db') },
-      mcp: { tools: ['send_request'] },
       notification: { ntfy: { url: `http://127.0.0.1:${port}/ntfy`, topic: 'approvals' } },
     }),
   );

@@ -29,9 +29,8 @@ export interface McpServer {
 
 /**
  * Odin's MCP server (docs/configuration.md, "Odin's MCP server") over the
- * tools the file names, with a warning logged for each it leaves out, or
- * undefined when it has none to serve. No Run or Thread is behind a client's
- * call, so only tools that need neither are offered to it.
+ * tools it can serve. No Run or Thread is behind a client's call, so only
+ * tools that need neither are served.
  */
 export function openMcpServer({
   config,
@@ -46,10 +45,15 @@ export function openMcpServer({
   readonly agentName: string;
   readonly memory: MemoryProvider<never>;
   readonly connections: ConnectionPool;
-  /** Records and starts the Requests of Callers, when the file names `send_request`. */
+  /** Records and starts the Requests of Callers. */
   readonly requests: RequestDesk;
-}): McpServer | undefined {
-  const section = servedTools(config, [
+}): McpServer {
+  if (config.mcp !== undefined) {
+    console.error(
+      'The mcp section of the configuration no longer has any effect, so remove it. You decide in Settings what each Caller may use (docs/configuration.md, “Odin’s MCP server”).',
+    );
+  }
+  const tools = servedTools([
     ...historyTools({ store, agentName }),
     scheduleHistoryTool(store, { kind: 'owner', agentName }),
     // Of these only list_schedules can be served, and it uses neither the
@@ -63,21 +67,9 @@ export function openMcpServer({
     }),
     ...memory.tools,
   ]);
-  const { tools } = section;
-  for (const warning of section.warnings) {
-    console.error(warning);
-  }
-  const served = [...(section.requests ? [sendRequestName] : []), ...tools.map(({ name }) => name)];
-  if (served.length === 0) {
-    return undefined;
-  }
+  const served = [sendRequestName, ...tools.map(({ name }) => name)];
   return {
-    answer: mcpHandler({
-      tools,
-      store,
-      version: serverVersion,
-      ...(section.requests && { requests }),
-    }),
+    answer: mcpHandler({ tools, requests, store, version: serverVersion }),
     pairing: makePairing({ store, served }),
     served,
   };

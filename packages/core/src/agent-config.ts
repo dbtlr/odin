@@ -217,9 +217,8 @@ export const OdinConfig = Schema.Struct({
    */
   connections: Schema.optionalKey(Schema.Json),
   /**
-   * The tools Odin serves to MCP clients, read by `servedTools`. A section the
-   * server cannot read warns and never fails the file (docs/configuration.md,
-   * "Odin's MCP server").
+   * Listed the tools for Callers in earlier versions. It has no effect now, and
+   * the server warns of it (docs/configuration.md, "Odin's MCP server").
    */
   mcp: Schema.optionalKey(Schema.Json),
 });

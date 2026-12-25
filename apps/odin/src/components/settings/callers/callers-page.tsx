@@ -81,25 +81,16 @@ interface ChoicesProps {
 
 /**
  * Whether a Caller may send Requests: a section of its own, because it opens
- * up more than any one tool. Absent when Odin does not serve them and the
- * Caller was not granted them.
+ * up more than any one tool.
  */
-function RequestsChoice({ served, granted, ticked, change, agent }: ChoicesProps) {
-  const serves = served.includes(sendRequestName);
-  if (!serves && !granted.includes(sendRequestName)) {
-    return null;
-  }
+function RequestsChoice({ ticked, change, agent }: ChoicesProps) {
   return (
     <section className="caller-requests" aria-labelledby="caller-requests-heading">
       <h2 id="caller-requests-heading">Requests</h2>
       <p className="hint-line">A Request asks {agent} to do some work and send back a reply.</p>
       <Check
         label="Let it send Requests"
-        hint={
-          serves
-            ? `${agent} answers with everything it can read: every Thread, memory, the briefs and your Connections. It asks you before it changes anything, unless a Policy rule says otherwise.`
-            : notServed
-        }
+        hint={`${agent} answers with everything it can read: every Thread, memory, the briefs and your Connections. It asks you before it changes anything, unless a Policy rule says otherwise.`}
         checked={ticked.includes(sendRequestName)}
         disabled={!change}
         onChange={(checked) =>
@@ -120,9 +111,6 @@ function RequestsChoice({ served, granted, ticked, change, agent }: ChoicesProps
  */
 function ToolChoices({ served, granted, ticked, change, agent }: ChoicesProps) {
   const names = [...new Set([...served, ...granted])].filter((name) => name !== sendRequestName);
-  if (names.length === 0) {
-    return null;
-  }
   const all = names.every((name) => ticked.includes(name));
   const requests = ticked.filter((name) => name === sendRequestName);
   return (
@@ -166,20 +154,8 @@ function ToolChoices({ served, granted, ticked, change, agent }: ChoicesProps) {
 }
 
 /** What to tick before Approve or Save can be pressed. `doing` is what the button does. */
-function NothingTicked({
-  served,
-  doing,
-}: {
-  readonly served: ReadonlyArray<string>;
-  readonly doing: 'approve' | 'save';
-}) {
-  return (
-    <span className="blocked">
-      {served.includes(sendRequestName)
-        ? `To ${doing}, let it send Requests or choose a tool.`
-        : `Choose at least one tool to ${doing}.`}
-    </span>
-  );
+function NothingTicked({ doing }: { readonly doing: 'approve' | 'save' }) {
+  return <span className="blocked">To {doing}, let it send Requests or choose a tool.</span>;
 }
 
 function Pending({ children }: { readonly children: ReactNode }) {
@@ -281,7 +257,7 @@ function ApprovalPage({
           <Button className="outline-action" onClick={() => void decline()}>
             Decline
           </Button>
-          {tools.length === 0 && <NothingTicked served={view.tools} doing="approve" />}
+          {tools.length === 0 && <NothingTicked doing="approve" />}
         </div>
       )}
     </>
@@ -431,7 +407,7 @@ function CallerPage({
             <Button className="text-action" onClick={() => state.discardTools(name)}>
               Discard
             </Button>
-            {tools.length === 0 && !stale && <NothingTicked served={view.tools} doing="save" />}
+            {tools.length === 0 && !stale && <NothingTicked doing="save" />}
           </div>
         )
       )}
@@ -497,7 +473,7 @@ function CallerList({
   thread,
   go,
 }: Pick<PageProps, 'thread' | 'go'> & { readonly view: CallersView }) {
-  const { waiting, callers, tools } = view;
+  const { waiting, callers } = view;
   return (
     <>
       {waiting.map((request) => (
@@ -539,9 +515,7 @@ function CallerList({
         thread={thread}
       />
       <p className="hint-line callers-how">
-        {tools.length === 0
-          ? 'Odin serves no tools to Callers. To pair a project, list tools in the mcp section of Odin’s configuration and restart it.'
-          : 'To pair a project, start from a session in it. Its request shows here with a code.'}
+        To pair a project, start from a session in it. Its request shows here with a code.
       </p>
     </>
   );

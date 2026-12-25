@@ -1,0 +1,18 @@
+# The workspace's packages, and the root files that their build needs. Of what a
+# checkout can hold of a real Odin, files with the usual names stay out:
+# `odin.config.json`, `.env*` and `*.db*`.
+*
+!apps
+!packages
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!vite.config.ts
+**/node_modules
+**/dist
+**/test-results
+**/.scratch
+**/.env*
+**/*.db*
+**/odin.config.json

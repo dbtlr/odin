@@ -8,7 +8,7 @@ The larger idea is **a chief of staff across your projects**. Suppose Claude Cod
 
 Today, you can bring both reports into one Thread and ask what to fix first. The goal is for Odin to spot the connection while you’re away and follow up with both agents.
 
-[Run Odin locally](#run-odin-locally) · [Install on your phone](#install-on-your-phone) · [How Odin works](#how-odin-works)
+[Run Odin locally](#run-odin-locally) · [Run Odin on a server](#run-odin-on-a-server) · [Install on your phone](#install-on-your-phone) · [How Odin works](#how-odin-works)
 
 ## What you can do today
 
@@ -72,6 +72,10 @@ Open `/chat` at the address the server prints. Choose a theme and send a message
 
 The file sets the Agent’s initial values and defines the available providers. After the first start, use the gear in the Thread list to edit the Agent in **Settings**. Odin saves those changes in the Thread store.
 
+## Run Odin on a server
+
+[Deploy Odin](docs/deployment.md) installs the published container image on a host of yours, and covers backup, update and rollback.
+
 ## Install on your phone
 
 Use a [dedicated HTTPS address on your tailnet](docs/configuration.md#phone-access), and choose a long, random password for [your login](docs/configuration.md#the-owners-login). Odin does not start with an address and no password.
@@ -109,7 +113,7 @@ pnpm run ready
 
 [Vite+](https://viteplus.dev) checks formatting, lint, and types, then tests and builds each package. CI also checks for changes to tracked files. If the build updates `apps/odin/src/routeTree.gen.ts`, commit the generated file.
 
-CI then runs the browser suite, which `pnpm run ready` leaves out. Run it yourself when you change the chat page’s UI:
+CI also builds the container image and starts it on an empty store ([Release Odin](docs/releasing.md)), and it runs the browser suite. `pnpm run ready` leaves out both. Run the browser suite yourself when you change the chat page’s UI:
 
 ```sh
 pnpm run test:browser

@@ -12,7 +12,7 @@ Keep a rule only if it guides recurring choices or protects a boundary the code 
 
 ## Checks
 
-Run `pnpm run ready` from the repository root before you report work as done. CI runs the same three steps, fails if the build changed a tracked file, then runs the browser suite.
+Run `pnpm run ready` from the repository root before you report work as done. CI runs the same three steps, fails if the build changed a tracked file, then runs the browser suite. It also builds the container image and starts it on an empty store.
 
 Run the app’s tests from `apps/odin`, so its `vite.config.ts` applies. There, `pnpm exec vp test tests/chat-page.test.ts` runs one file. A path given from the root, such as `pnpm exec vp test apps/odin`, skips the app’s configuration: a test with no timeout of its own gets the default 5 seconds in place of the app’s 2 minutes, and the slower ones fail.
 

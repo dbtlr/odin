@@ -442,7 +442,7 @@ Odin serves the shared memory tools of the provider in use, so a change of provi
 
 Each tool keeps the name, description, input and result it has for the Agent. Any other tool that changes something, a Connection's tool and `read_attachment`, which reads only the Thread that calls it, cannot be served.
 
-**Upgrading a file with an `mcp` section.** Earlier versions served only the tools that this section listed. It now has no effect, whatever it holds, and the server logs a warning each time it opens the Thread store, until you remove it. Every Caller keeps the grants it has. If you granted a Caller a tool and later took it off the list, the Caller can use that tool again, so check its page in Settings.
+**Upgrading from a version that used an `mcp` section.** Earlier versions served only the tools and Requests that this section listed, and served nothing when it was missing, empty or unreadable. The section now has no effect, whatever it holds. While the file has one, the server logs a warning each time it opens the Thread store. Every Caller keeps the grants it has, so a grant that the file hid works again, for Requests and for every tool that Odin serves now. That is also true when your file has no `mcp` section, and then no warning is logged. Check your Callers in Settings, and revoke the key of any that should have no access.
 
 ### Pair a Caller
 

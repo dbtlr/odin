@@ -21,6 +21,8 @@ Unset variables take the defaults, except that `ODIN_BIND` set to `0.0.0.0` requ
 
 ### In a container
 
+[Deploy Odin](deployment.md) runs the published image, which sets this up. In a container of your own, note the following.
+
 Inside a container, loopback cannot be reached from outside it. Set `ODIN_BIND` to `0.0.0.0` there, and set `ODIN_ORIGIN` and `ODIN_OWNER_PASSWORD`. Without either, startup fails and names it. Publish the port on the host's loopback address only, for the [proxy](#phone-access) to forward to, because the port itself has no encryption. The Host and Origin checks below apply as they do on loopback.
 
 ### Health

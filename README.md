@@ -8,7 +8,7 @@ The larger idea is **a chief of staff across your projects**. Suppose Claude Cod
 
 Today, you can bring both reports into one Thread and ask what to fix first. The goal is for Odin to spot the connection while you’re away and follow up with both agents.
 
-[Run Odin locally](#run-odin-locally) · [Install on your phone](#install-on-your-phone) · [How Odin works](#how-odin-works)
+[Run Odin locally](#run-odin-locally) · [Run Odin on a server](#run-odin-on-a-server) · [Install on your phone](#install-on-your-phone) · [How Odin works](#how-odin-works)
 
 ## What you can do today
 
@@ -71,6 +71,10 @@ pnpm dev
 Open `/chat` at the address the server prints. Choose a theme and send a message. On desktop, select **New Thread** to start another. On a phone, write in the field at the bottom of the Thread list.
 
 The file sets the Agent’s initial values and defines the available providers. After the first start, use the gear in the Thread list to edit the Agent in **Settings**. Odin saves those changes in the Thread store.
+
+## Run Odin on a server
+
+[Deploy Odin](docs/deployment.md) installs the published container image on a host of yours, and covers backup, update and rollback.
 
 ## Install on your phone
 

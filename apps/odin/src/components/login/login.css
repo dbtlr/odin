@@ -9,15 +9,18 @@ main.login {
   min-height: 100dvh;
 }
 /* Over the chat page, whose login ended. It covers the window, so it needs no scrim. */
-dialog.login {
+.login[role='dialog'] {
+  position: fixed;
+  inset: 0;
   width: 100%;
   max-width: none;
   height: 100%;
   max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  outline: none;
   overflow-y: auto;
-}
-dialog.login::backdrop {
-  background: var(--color-list);
 }
 .login-stack {
   display: flex;

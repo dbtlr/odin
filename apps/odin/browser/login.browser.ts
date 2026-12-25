@@ -68,6 +68,48 @@ test('a login that ends covers the open page and keeps its draft', async ({
   await expect(composer(page)).toBeFocused();
 });
 
+test('a title being typed outlasts a login that ends, and the first press logs in', async ({
+  page,
+  press,
+  model,
+  context,
+}) => {
+  await page.goto('/login');
+  await field(page).fill(password);
+  await press(logIn(page));
+  model.reply({ text: 'The ferry leaves at nine.' });
+  await composer(page).fill('Ferry times');
+  await press(page.getByRole('button', { name: 'Send', exact: true }));
+  await expect(page.getByText('The ferry leaves at nine.')).toBeVisible();
+  await press(page.getByRole('button', { name: 'Thread menu' }));
+  await press(page.getByRole('button', { name: 'Rename Thread' }));
+  const title = page.getByRole('textbox', { name: 'Thread title' });
+  await title.fill('Half a title');
+
+  await context.clearCookies();
+  const cover = page.getByRole('dialog', { name: 'Log in to Odin' });
+  await expect(cover).toBeVisible();
+  await expect(field(page)).toBeFocused();
+  await page.keyboard.type(password);
+  await press(logIn(page));
+  await expect(cover).toBeHidden();
+  await expect(title).toHaveValue('Half a title');
+  await press(page.getByRole('button', { name: 'Save title' }));
+  await expect(page.getByRole('heading', { level: 1, name: 'Half a title' })).toBeVisible();
+});
+
+test('no other site can embed an answer, an open file or a refusal included', async ({ page }) => {
+  const refused = await page.request.get('/health', {
+    headers: { origin: 'https://evil.example' },
+  });
+  expect(refused.status()).toBe(403);
+  expect(refused.headers()['cross-origin-resource-policy']).toBe('same-origin');
+  for (const path of ['/manifest.json', '/icons/odin-192.png', '/login']) {
+    const response = await page.request.get(path);
+    expect(response.headers()['cross-origin-resource-policy'], path).toBe('same-origin');
+  }
+});
+
 test('going back while the login has ended keeps the page behind the cover', async ({
   page,
   press,

@@ -146,7 +146,7 @@ function RowStatus({ mark, summary }: { readonly mark?: Marker; readonly summary
   );
 }
 
-/** Logs this browser out at once: logging in again undoes it (DESIGN.md, "Login page"). */
+/** Logs this browser out at once: logging in again undoes it (DESIGN.md, "The index"). */
 function LogOut() {
   const [state, setState] = useState<'rest' | 'pending' | 'failed'>('rest');
   async function logOut() {

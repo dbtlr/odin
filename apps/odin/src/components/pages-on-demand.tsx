@@ -79,11 +79,6 @@ export const ScheduleRegion = onDemand(() =>
   import('./schedules/schedule-region.tsx').then((module) => module.ScheduleRegion),
 );
 
-// The page over the chat when a login ends. Its code needs no login to load.
-export const LoginPage = onDemand(() =>
-  import('./login/login-page.tsx').then((module) => module.LoginPage),
-);
-
 /** Loads every on-demand page's code. */
 export async function loadPages(): Promise<void> {
   await Promise.all([
@@ -91,7 +86,6 @@ export async function loadPages(): Promise<void> {
     CallersPage.preload(),
     SectionPage.preload(),
     ScheduleRegion.preload(),
-    LoginPage.preload(),
   ]);
 }
 

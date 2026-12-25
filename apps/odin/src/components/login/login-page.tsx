@@ -34,7 +34,7 @@ async function logIn(password: string): Promise<State | undefined> {
       return { kind: 'refused', until: Date.now() + retryAfterSeconds * 1000 };
     }
     switch (response.status) {
-      // 400 is a password too long to be read, so it is not the right one.
+      // 400 is a password longer than Odin accepts as its own, so it is not the right one.
       case 400:
       case 401:
         return { kind: 'wrong' };

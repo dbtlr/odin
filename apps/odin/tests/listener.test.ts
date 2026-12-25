@@ -23,6 +23,7 @@ test.each([
   ['ODIN_ORIGIN', 'https://user@odin.example'],
   ['ODIN_OWNER_PASSWORD', ''],
   ['ODIN_OWNER_PASSWORD', 'fifteen letters'],
+  ['ODIN_OWNER_PASSWORD', 'x'.repeat(257)],
 ])('rejects %s=%s before loading the store', async (key, value) => {
   const open = vi.fn(load);
   await expect(listen({ [key]: value }, open)).rejects.toThrow(key);

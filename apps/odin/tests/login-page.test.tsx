@@ -9,17 +9,7 @@ import { openChat } from './chat-fixture.tsx';
 import { setupPopups } from './popup-fixture.ts';
 import { sampleSettings } from './settings-fixture.ts';
 
-// jsdom has no modal dialogs.
-function showModal(this: HTMLDialogElement) {
-  this.open = true;
-}
-function close(this: HTMLDialogElement) {
-  this.open = false;
-}
-beforeAll(() => {
-  setupPopups();
-  Object.assign(HTMLDialogElement.prototype, { showModal, close });
-});
+beforeAll(setupPopups);
 afterEach(() => {
   cleanup();
   localStorage.clear();

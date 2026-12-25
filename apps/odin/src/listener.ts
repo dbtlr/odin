@@ -66,16 +66,18 @@ export async function listen(env: NodeJS.ProcessEnv, load: () => Promise<Handler
     hostname,
     port,
     middleware: [
-      (request, next) => {
+      async (request, next) => {
         const source = request.headers.get('origin');
         const host = request.headers.get('host')?.toLowerCase() ?? '';
-        if (
+        const unexpected =
           (host !== origin.host && !isLoopbackHealthCheck(request, host)) ||
-          (source !== null && source !== origin.origin)
-        ) {
-          return new Response('Unexpected host or origin.', { status: 403 });
-        }
-        return next();
+          (source !== null && source !== origin.origin);
+        const response = unexpected
+          ? new Response('Unexpected host or origin.', { status: 403 })
+          : await next();
+        // The guard sets it as well, but it sees neither this refusal nor a static file.
+        response.headers.set('cross-origin-resource-policy', 'same-origin');
+        return response;
       },
       staticMiddleware({ dir: fileURLToPath(new URL('../dist/client/', import.meta.url)) }),
     ],

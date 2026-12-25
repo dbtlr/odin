@@ -4,13 +4,14 @@ import { expect, test } from 'vite-plus/test';
 import app from '../package.json' with { type: 'json' };
 
 // The build leaves a package that the app names for Node to load at run time,
-// and `@odin/core` is built into the app. So a package that either one's source
-// loads must not be one a production install of the app leaves out.
+// and `@odin/core` is built into the app. A production install leaves out what
+// the app lists only for development, so neither one's source may load that.
+// The build itself fails on a package that the app does not list at all.
 const repository = fileURLToPath(new URL('../../..', import.meta.url));
 const loaded =
   /^(?:import|export)\s+(?!type\b)(?:[^'";]*?\sfrom\s+)?'((?:@[^/']+\/)?[^./'][^/']*)/gm;
 
-test('no source the server runs loads a package that a production install leaves out', () => {
+test('no source the server runs loads a package that the app lists only for development', () => {
   const sources = globSync(['apps/odin/src/**/*.{ts,tsx}', 'packages/core/src/**/*.ts'], {
     cwd: repository,
   });

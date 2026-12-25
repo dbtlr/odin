@@ -148,3 +148,31 @@ test.each([
     'The mcp section of the configuration no longer has any effect, so remove it. You decide in Settings what each Caller may use (docs/configuration.md, “Odin’s MCP server”).',
   ]);
 });
+
+/** The owner's Callers as they are saved. */
+const savedCallers = async (url: (path: string) => URL) =>
+  (await fetch(url('/api/callers'))).text();
+
+test('after an upgrade a Caller keeps its saved grants, and uses the ones the old section hid', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const before = await startOdin();
+  const key = await pairCaller(before, ['list_threads', 'search_history', 'send_request']);
+  const callers = await savedCallers(before);
+  await app?.close();
+
+  const url = await startOdin({ tools: ['list_threads'] });
+  expect(await savedCallers(url)).toEqual(callers);
+  const client = new Client({ name: 'test-client', version: '0.0.0' });
+  await client.connect(
+    new StreamableHTTPClientTransport(url('/mcp'), {
+      requestInit: { headers: { authorization: `Bearer ${key}` } },
+    }),
+  );
+  const listed = (await client.listTools()).tools.map(({ name }) => name);
+  expect(new Set(listed)).toEqual(
+    new Set(['list_threads', 'search_history', 'send_request', 'read_reply']),
+  );
+  const found = await client.callTool({ name: 'search_history', arguments: { query: 'ferry' } });
+  expect(found.isError).not.toBe(true);
+  await client.close();
+});

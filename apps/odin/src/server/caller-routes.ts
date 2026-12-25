@@ -5,6 +5,7 @@ import { CallerChange } from '../callers-api.ts';
 import type { CallersView } from '../callers-api.ts';
 import { mcpServerFor, threadStoreFor } from './chat.ts';
 import type { McpServer } from './mcp-server.ts';
+import { shortBody } from './short-body.ts';
 import { loadConfig } from './config.ts';
 
 // Pairing for a session (docs/configuration.md, "Pair a Caller") and the
@@ -15,8 +16,12 @@ const noStore = { 'Cache-Control': 'no-store' };
 const answer = (body: Schema.JsonObject, status: number) =>
   Response.json(body, { status, headers: noStore });
 
-const decodeStart = Schema.decodeUnknownOption(Schema.Struct({ name: Schema.String }));
-const decodeCollect = Schema.decodeUnknownOption(Schema.Struct({ secret: Schema.String }));
+const decodeStart = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ name: Schema.String })),
+);
+const decodeCollect = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ secret: Schema.String })),
+);
 const decodeChange = Schema.decodeUnknownOption(CallerChange);
 
 const bodyOf = (request: Request) => Effect.promise(() => request.json().catch(() => null));
@@ -40,7 +45,7 @@ function withPairing(respond: (pairing: Pairing) => Effect.Effect<Response>) {
 export function respondToPair(request: Request): Effect.Effect<Response> {
   return withPairing((pairing) =>
     Effect.gen(function* () {
-      const body = decodeStart(yield* bodyOf(request));
+      const body = decodeStart(yield* shortBody(request));
       if (Option.isNone(body)) {
         return answer({ error: 'Send the name you want the Caller to have, as “name”.' }, 400);
       }
@@ -69,7 +74,7 @@ export function respondToPair(request: Request): Effect.Effect<Response> {
 export function respondToPairKey(request: Request): Effect.Effect<Response> {
   return withPairing((pairing) =>
     Effect.gen(function* () {
-      const body = decodeCollect(yield* bodyOf(request));
+      const body = decodeCollect(yield* shortBody(request));
       if (Option.isNone(body)) {
         return answer({ error: 'Send the secret that starting the pairing gave you.' }, 400);
       }

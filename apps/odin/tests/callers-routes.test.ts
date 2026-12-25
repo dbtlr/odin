@@ -166,6 +166,10 @@ test('a request Odin cannot take says why', async () => {
   for (const secret of [undefined, 7]) {
     expect((await odin.post('/mcp/pair/key', { secret })).status).toBe(400);
   }
+  // Anyone can send these two, so Odin stops reading one that is too long.
+  const padding = 'x'.repeat(5000);
+  expect((await odin.post('/mcp/pair', { name, padding })).status).toBe(400);
+  expect((await odin.post('/mcp/pair/key', { secret: 'x', padding })).status).toBe(400);
   expect((await odin.collect('never given out')).status).toBe(410);
   expect((await odin.post('/api/callers', { action: 'adopt', name })).status).toBe(400);
   for (let request = 0; request < 10; request += 1) {
